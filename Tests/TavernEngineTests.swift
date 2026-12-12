@@ -411,4 +411,78 @@ final class TavernEngineTests: XCTestCase {
         XCTAssertTrue(session.memorySummaryPrompt.contains("虚构文学连续性档案员"))
         XCTAssertTrue(session.memorySummaryPrompt.contains("中性"))
     }
+
+    func testHugePresetNeverWipesRecentChatHistoryContext() {
+        let ws = SampleDataFactory.makeInitialWorkspace()
+        var hugePreset = ws.presets[0]
+        hugePreset.maxContextTokens = 8192
+        // Simulate a massive 12,000-char community preset that previously collapsed historyBudget to 512 tokens
+        hugePreset.promptBlocks[0].content = String(repeating: "超长文风与规则预设内容。", count: 1200)
+
+        var msgs: [ChatMessage] = []
+        for i in 1...10 {
+            msgs.append(ChatMessage(role: .user, senderName: "旅人", content: "第\(i)轮用户消息：我在吧台点了一杯酒。"))
+            msgs.append(ChatMessage(role: .assistant, senderName: "苏晚晴", content: "第\(i)轮角色回复：她笑着把酒杯推过来。"))
+        }
+        let session = ChatSession(title: "长预设上下文保底", characterIds: [ws.characters[0].id], messages: msgs)
+
+        let result = PromptAssembler.assemble(
+            session: session,
+            activeCharacter: ws.characters[0],
+            groupCharacters: [ws.characters[0]],
+            persona: ws.personas[0],
+            preset: hugePreset,
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+
+        // Must preserve substantial history (well above 1 message) and consolidate system prompts to a single leading block
+        XCTAssertGreaterThanOrEqual(result.includedHistoryCount, 12)
+        let systemMessages = result.messages.filter { $0.role == .system }
+        XCTAssertEqual(systemMessages.count, 1)
+        XCTAssertEqual(result.messages.first?.role, .system)
+        XCTAssertNotEqual(result.messages.last?.role, .system)
+    }
+
+    func testLLMClientNormalizesAlternationAndLeadingGreeting() {
+        let raw = [
+            AssembledPromptMessage(role: .system, content: "系统A"),
+            AssembledPromptMessage(role: .assistant, content: "角色开场白"),
+            AssembledPromptMessage(role: .user, content: "你好"),
+            AssembledPromptMessage(role: .user, content: "补充一句"),
+            AssembledPromptMessage(role: .system, content: "中途指令"),
+            AssembledPromptMessage(role: .assistant, content: "回复一"),
+            AssembledPromptMessage(role: .assistant, content: "回复二")
+        ]
+
+        let normalized = LLMClient.normalizeMessages(raw, ensureLeadingUserTurn: true)
+        XCTAssertTrue(normalized.systemPrompt.contains("系统A"))
+        XCTAssertTrue(normalized.systemPrompt.contains("中途指令"))
+        // Expected alternating roles: user([剧情开始]) -> assistant(开场白) -> user(合并) -> assistant(合并)
+        XCTAssertEqual(normalized.dialogue.map(\.role), [.user, .assistant, .user, .assistant])
+        XCTAssertTrue(normalized.dialogue[2].content.contains("你好") && normalized.dialogue[2].content.contains("补充一句"))
+        XCTAssertTrue(normalized.dialogue[3].content.contains("回复一") && normalized.dialogue[3].content.contains("回复二"))
+    }
+
+    func testContextTokensOverrideTakesEffect() {
+        let ws = SampleDataFactory.makeInitialWorkspace()
+        let session = ChatSession(
+            title: "128K测试",
+            characterIds: [ws.characters[0].id],
+            messages: [ChatMessage(role: .user, senderName: "旅人", content: "测试")],
+            maxContextTokensOverride: 131072
+        )
+        let result = PromptAssembler.assemble(
+            session: session,
+            activeCharacter: ws.characters[0],
+            groupCharacters: [ws.characters[0]],
+            persona: ws.personas[0],
+            preset: ws.presets[0],
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+        XCTAssertEqual(result.effectiveContextLimit, 131072)
+    }
 }

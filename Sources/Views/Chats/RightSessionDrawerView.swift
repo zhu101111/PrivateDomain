@@ -9,6 +9,7 @@ private enum RightDrawerSheet: Identifiable {
     case themeOverride
     case longMemory
     case longOutputAndRender
+    case contextInspector
     case addMember
     case statsDialog
     case searchHistory
@@ -24,6 +25,7 @@ private enum RightDrawerSheet: Identifiable {
         case .themeOverride: return "theme"
         case .longMemory: return "memory"
         case .longOutputAndRender: return "longOutput"
+        case .contextInspector: return "contextInspector"
         case .addMember: return "addMember"
         case .statsDialog: return "stats"
         case .searchHistory: return "search"
@@ -142,8 +144,18 @@ struct RightSessionDrawerView: View {
                             }
 
                             VelvetCard(padding: 0) {
-                                drawerItemRow(icon: "doc.text", title: "作者注释与 .jsonl 导出", value: "") {
-                                    activeSheet = .advancedConfig
+                                VStack(spacing: 0) {
+                                    drawerItemRow(
+                                        icon: "text.alignleft",
+                                        title: "上下文窗口与透视",
+                                        value: "\(max(8192, session.maxContextTokensOverride ?? preset.maxContextTokens) / 1024)K"
+                                    ) {
+                                        activeSheet = .contextInspector
+                                    }
+                                    hairlineInset
+                                    drawerItemRow(icon: "doc.text", title: "作者注释与 .jsonl 导出", value: "") {
+                                        activeSheet = .advancedConfig
+                                    }
                                 }
                             }
                         }
@@ -192,6 +204,8 @@ struct RightSessionDrawerView: View {
                         SessionLongMemorySheet(sessionId: sessionId)
                     case .longOutputAndRender:
                         SessionLongOutputRenderSheet(sessionId: sessionId)
+                    case .contextInspector:
+                        SessionContextInspectorSheet(sessionId: sessionId)
                     case .addMember:
                         AddCharacterToSessionSheet(sessionId: sessionId)
                             .presentationDetents([.medium])
@@ -1173,6 +1187,127 @@ private struct SessionLongOutputRenderSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Button("关闭") { dismiss() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 12. Context Window Config & Live Prompt Inspector
+
+private struct SessionContextInspectorSheet: View {
+    @EnvironmentObject private var store: TavernStore
+    @Environment(\.dismiss) private var dismiss
+    let sessionId: UUID
+
+    private let contextChoices: [(label: String, tokens: Int?)] = [
+        ("跟随预设", nil),
+        ("16K", 16384),
+        ("32K", 32768),
+        ("64K", 65536),
+        ("128K", 131072),
+        ("200K", 200000)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
+                let preview = store.previewAssembledContext(for: sessionId)
+                let normalized = preview.map { LLMClient.normalizeMessages($0.messages, ensureLeadingUserTurn: true) }
+
+                List {
+                    Section {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(contextChoices, id: \.label) { item in
+                                    let active = store.workspace.sessions[idx].maxContextTokensOverride == item.tokens
+                                    Button {
+                                        store.workspace.sessions[idx].maxContextTokensOverride = item.tokens
+                                        store.scheduleSave()
+                                        Haptics.selection()
+                                    } label: {
+                                        Text(item.label)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.textPrimary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(
+                                                Group {
+                                                    if active {
+                                                        TavoPalette.primaryGradient
+                                                    } else {
+                                                        TavoPalette.cardElevated
+                                                    }
+                                                }
+                                            )
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+
+                        if let preview = preview {
+                            HStack {
+                                Text("历史记录携带情况")
+                                Spacer()
+                                Text("\(preview.includedHistoryCount) / \(preview.totalHistoryCount) 条")
+                                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                                    .foregroundColor(TavoPalette.champagne)
+                            }
+                            HStack {
+                                Text("预估本次请求 Token")
+                                Spacer()
+                                Text("~\(preview.estimatedPromptTokens) / \(preview.effectiveContextLimit)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    } header: {
+                        Text("上下文窗口上限")
+                    } footer: {
+                        Text("已启用单条 System 合并与角色交替规范化，并设历史保底预算，确保 DeepSeek / Claude / Gemini 及各类中转接口完整接收对话上下文。")
+                    }
+
+                    if let normalized = normalized {
+                        if !normalized.systemPrompt.isEmpty {
+                            Section("实际发送 · SYSTEM（合并为 1 条）") {
+                                Text(normalized.systemPrompt)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(12)
+                            }
+                        }
+
+                        Section("实际发送 · 对话上下文（共 \(normalized.dialogue.count) 轮）") {
+                            ForEach(Array(normalized.dialogue.enumerated()), id: \.offset) { index, msg in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text("#\(index + 1) · \(msg.role.rawValue.uppercased())")
+                                            .font(.caption2.bold().monospaced())
+                                            .foregroundColor(msg.role == .user ? TavoPalette.champagne : TavoPalette.plumMuted)
+                                        Spacer()
+                                        Text("~\(LorebookMatcher.estimateTokens(msg.content)) tok")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Text(msg.content)
+                                        .font(.caption)
+                                        .foregroundColor(TavoPalette.textPrimary)
+                                        .lineLimit(6)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("上下文与发送透视")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("完成") { dismiss() }
                     }
                 }
             }

@@ -188,7 +188,12 @@ struct ChatRoomView: View {
                 parts.append(store.resolvedAPIDisplayLabel(for: session))
             }
             if loreCount > 0 { parts.append("世界书 \(loreCount)") }
-            if store.workspace.showTokenCounter && tokens > 0 { parts.append("~\(tokens) tok") }
+            if store.workspace.showTokenCounter {
+                if let cov = store.lastHistoryCoverageBySession[sessionId], cov.total > 0 {
+                    parts.append("上下文 \(cov.included)/\(cov.total) 条")
+                }
+                if tokens > 0 { parts.append("~\(tokens) tok") }
+            }
             return parts.joined(separator: " · ")
         }()
 

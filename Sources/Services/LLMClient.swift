@@ -204,6 +204,50 @@ enum LLMClient {
         throw LLMClientError.emptyResponse
     }
 
+    // MARK: - Message Normalization (Strict Alternation & Single System Safety)
+
+    /// Consolidates system prompts to a single leading block and merges consecutive same-role dialogue turns.
+    /// Ensures DeepSeek, Claude, Gemini, and OpenAI-compatible proxies preserve the entire conversation context.
+    static func normalizeMessages(
+        _ messages: [AssembledPromptMessage],
+        ensureLeadingUserTurn: Bool
+    ) -> (systemPrompt: String, dialogue: [AssembledPromptMessage]) {
+        var systemParts: [String] = []
+        var dialogue: [AssembledPromptMessage] = []
+
+        for msg in messages {
+            let trimmed = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty && msg.imageFileNames.isEmpty {
+                continue
+            }
+            if msg.role == .system {
+                systemParts.append(trimmed)
+                continue
+            }
+
+            if var last = dialogue.last, last.role == msg.role {
+                let mergedText = [last.content, msg.content]
+                    .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    .joined(separator: "\n\n")
+                last.content = mergedText
+                last.imageFileNames.append(contentsOf: msg.imageFileNames)
+                dialogue[dialogue.count - 1] = last
+            } else {
+                dialogue.append(msg)
+            }
+        }
+
+        if ensureLeadingUserTurn, let first = dialogue.first, first.role == .assistant {
+            dialogue.insert(AssembledPromptMessage(role: .user, content: "[剧情开始]"), at: 0)
+        }
+
+        if dialogue.isEmpty {
+            dialogue.append(AssembledPromptMessage(role: .user, content: "请开始。"))
+        }
+
+        return (systemParts.joined(separator: "\n\n"), dialogue)
+    }
+
     // MARK: - Request Builders
 
     private static func buildRequest(
@@ -232,7 +276,13 @@ enum LLMClient {
                 req.setValue(v, forHTTPHeaderField: k)
             }
 
-            let apiMessages: [[String: Any]] = messages.map { msg in
+            // Consolidate system prompt and merge consecutive turns for maximum proxy/DeepSeek/Claude-via-OpenAI compatibility
+            let normalized = normalizeMessages(messages, ensureLeadingUserTurn: true)
+            var apiMessages: [[String: Any]] = []
+            if !normalized.systemPrompt.isEmpty {
+                apiMessages.append(["role": "system", "content": normalized.systemPrompt])
+            }
+            for msg in normalized.dialogue {
                 if connection.supportsVision && !msg.imageFileNames.isEmpty {
                     var parts: [[String: Any]] = []
                     if !msg.content.isEmpty {
@@ -246,9 +296,10 @@ enum LLMClient {
                             ])
                         }
                     }
-                    return ["role": msg.role.rawValue, "content": parts]
+                    apiMessages.append(["role": msg.role.rawValue, "content": parts])
+                } else {
+                    apiMessages.append(["role": msg.role.rawValue, "content": msg.content])
                 }
-                return ["role": msg.role.rawValue, "content": msg.content]
             }
 
             var body: [String: Any] = [
@@ -275,9 +326,9 @@ enum LLMClient {
             req.setValue(trimmedKey, forHTTPHeaderField: "x-api-key")
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
 
-            let systemParts = messages.filter { $0.role == .system }.map { $0.content }
+            let normalized = normalizeMessages(messages, ensureLeadingUserTurn: true)
             var convo: [[String: Any]] = []
-            for msg in messages where msg.role != .system {
+            for msg in normalized.dialogue {
                 let roleStr = (msg.role == .user) ? "user" : "assistant"
                 if connection.supportsVision && !msg.imageFileNames.isEmpty {
                     var blocks: [[String: Any]] = []
@@ -301,9 +352,6 @@ enum LLMClient {
                     convo.append(["role": roleStr, "content": msg.content])
                 }
             }
-            if convo.isEmpty {
-                convo.append(["role": "user", "content": "继续"])
-            }
 
             var body: [String: Any] = [
                 "model": connection.modelName,
@@ -312,8 +360,8 @@ enum LLMClient {
                 "messages": convo,
                 "stream": stream
             ]
-            if !systemParts.isEmpty {
-                body["system"] = systemParts.joined(separator: "\n\n")
+            if !normalized.systemPrompt.isEmpty {
+                body["system"] = normalized.systemPrompt
             }
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
             return req
@@ -330,9 +378,9 @@ enum LLMClient {
             req.timeoutInterval = 120
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-            let systemParts = messages.filter { $0.role == .system }.map { $0.content }
+            let normalized = normalizeMessages(messages, ensureLeadingUserTurn: true)
             var contents: [[String: Any]] = []
-            for msg in messages where msg.role != .system {
+            for msg in normalized.dialogue {
                 let roleStr = (msg.role == .user) ? "user" : "model"
                 var parts: [[String: Any]] = []
                 if !msg.content.isEmpty {
@@ -354,9 +402,6 @@ enum LLMClient {
                     contents.append(["role": roleStr, "parts": parts])
                 }
             }
-            if contents.isEmpty {
-                contents.append(["role": "user", "parts": [["text": "继续"]]])
-            }
 
             var body: [String: Any] = [
                 "contents": contents,
@@ -366,9 +411,9 @@ enum LLMClient {
                     "maxOutputTokens": preset.maxResponseTokens
                 ]
             ]
-            if !systemParts.isEmpty {
+            if !normalized.systemPrompt.isEmpty {
                 body["system_instruction"] = [
-                    "parts": [["text": systemParts.joined(separator: "\n\n")]]
+                    "parts": [["text": normalized.systemPrompt]]
                 ]
             }
             req.httpBody = try JSONSerialization.data(withJSONObject: body)

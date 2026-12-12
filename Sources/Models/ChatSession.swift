@@ -253,6 +253,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var stripHTMLFromStoryContext: Bool
     var targetMinWordCountOverride: Int?
     var maxAutoContinueRoundsOverride: Int?
+    var maxContextTokensOverride: Int?
     var chatVariables: [String: String]
     var isPinned: Bool
     var createdAt: Date
@@ -290,6 +291,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         stripHTMLFromStoryContext: Bool = true,
         targetMinWordCountOverride: Int? = nil,
         maxAutoContinueRoundsOverride: Int? = nil,
+        maxContextTokensOverride: Int? = nil,
         chatVariables: [String: String] = [:],
         isPinned: Bool = false,
         createdAt: Date = Date(),
@@ -326,6 +328,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.stripHTMLFromStoryContext = stripHTMLFromStoryContext
         self.targetMinWordCountOverride = targetMinWordCountOverride
         self.maxAutoContinueRoundsOverride = maxAutoContinueRoundsOverride
+        self.maxContextTokensOverride = maxContextTokensOverride
         self.chatVariables = chatVariables
         self.isPinned = isPinned
         self.createdAt = createdAt
@@ -365,6 +368,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.stripHTMLFromStoryContext = try c.decodeIfPresent(Bool.self, forKey: .stripHTMLFromStoryContext) ?? true
         self.targetMinWordCountOverride = try c.decodeIfPresent(Int.self, forKey: .targetMinWordCountOverride)
         self.maxAutoContinueRoundsOverride = try c.decodeIfPresent(Int.self, forKey: .maxAutoContinueRoundsOverride)
+        self.maxContextTokensOverride = try c.decodeIfPresent(Int.self, forKey: .maxContextTokensOverride)
         self.chatVariables = try c.decodeIfPresent([String: String].self, forKey: .chatVariables) ?? [:]
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()

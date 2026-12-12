@@ -1,11 +1,13 @@
 import Foundation
 
-struct AssembledPromptMessage: Sendable {
+struct AssembledPromptMessage: Identifiable, Sendable {
+    let id: UUID
     var role: MessageRole
     var content: String
     var imageFileNames: [String]
 
-    init(role: MessageRole, content: String, imageFileNames: [String] = []) {
+    init(id: UUID = UUID(), role: MessageRole, content: String, imageFileNames: [String] = []) {
+        self.id = id
         self.role = role
         self.content = content
         self.imageFileNames = imageFileNames
@@ -15,6 +17,9 @@ struct AssembledPromptMessage: Sendable {
 struct AssembledPromptResult: Sendable {
     var messages: [AssembledPromptMessage]
     var estimatedPromptTokens: Int
+    var effectiveContextLimit: Int
+    var includedHistoryCount: Int
+    var totalHistoryCount: Int
     var triggeredLorebookCount: Int
     var updatedChatVariables: [String: String]
     var updatedGlobalVariables: [String: String]
@@ -66,9 +71,12 @@ enum PromptAssembler {
             .map { MacroEngine.render($0.content, context: &macroCtx) }
             .joined(separator: "\n\n")
 
-        // Build non-history blocks before & after chatHistory
-        var prefixMessages: [AssembledPromptMessage] = []
-        var suffixMessages: [AssembledPromptMessage] = []
+        // Collect all system prompt sections into ONE consolidated leading system prompt
+        // so DeepSeek, Claude, Gemini, and OpenAI-compatible reverse proxies NEVER drop history due to multiple/trailing system messages.
+        var systemSections: [String] = []
+        var nonSystemPrefix: [AssembledPromptMessage] = []
+        var trailingSystemGuidance: [String] = []
+        var trailingNonSystem: [AssembledPromptMessage] = []
         var passedChatHistory = false
 
         for block in preset.promptBlocks where block.isEnabled {
@@ -99,55 +107,34 @@ enum PromptAssembler {
                 }
             }()
 
-            let msg = AssembledPromptMessage(role: role, content: trimmed)
-            if passedChatHistory {
-                suffixMessages.append(msg)
+            if role == .system {
+                if passedChatHistory {
+                    trailingSystemGuidance.append(trimmed)
+                } else {
+                    systemSections.append(trimmed)
+                }
             } else {
-                prefixMessages.append(msg)
+                let msg = AssembledPromptMessage(role: role, content: trimmed)
+                if passedChatHistory {
+                    trailingNonSystem.append(msg)
+                } else {
+                    nonSystemPrefix.append(msg)
+                }
             }
         }
 
-        // Group chat coordination guidance when multiple characters participate
-        if session.isGroupChat && groupCharacters.count > 1 {
-            let memberSummary = groupCharacters.map { card -> String in
-                let desc = card.personality.isEmpty ? String(card.description.prefix(120)) : card.personality
-                return "- \(card.displayName)：\(desc)"
-            }.joined(separator: "\n")
-            let groupNote = """
-            [群聊模式] 当前在场角色：
-            \(memberSummary)
-            现在请仅以「\(activeCharacter.displayName)」的身份发言，不要替其他角色或 \(persona.name) 发言。
-            """
-            prefixMessages.append(AssembledPromptMessage(role: .system, content: groupNote))
+        // Depth-positioned lorebook entries & Author's Note & Latest 1-2 Objective Visual Facts
+        for entry in matchedLore.atDepth {
+            let rendered = MacroEngine.render(entry.content, context: &macroCtx).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rendered.isEmpty {
+                trailingSystemGuidance.append(rendered)
+            }
         }
 
-        // Calculate token budget for chat history
-        let fixedTokens = (prefixMessages + suffixMessages).reduce(0) { $0 + LorebookMatcher.estimateTokens($1.content) + 4 }
-        let reserveResponse = max(256, min(preset.maxResponseTokens, preset.maxContextTokens / 2))
-        let historyBudget = max(512, preset.maxContextTokens - fixedTokens - reserveResponse)
-
-        // Trim chat history from newest to oldest within budget
-        var selectedHistory: [AssembledPromptMessage] = []
-        var historyTokens = 0
-
-        for msg in visibleHistory.reversed() {
-            var content = msg.content
-            if session.stripHTMLFromStoryContext {
-                content = AutoContinueMerger.stripHTMLForStoryContext(content)
-            }
-            let placement: RegexPlacement = (msg.role == .user) ? .userInput : .aiOutput
-            content = RegexEngine.apply(regexScripts, to: content, placement: placement, forPrompt: true, macroContext: &macroCtx)
-            if session.isGroupChat && msg.role == .assistant && !msg.senderName.isEmpty {
-                content = "\(msg.senderName): \(content)"
-            }
-            let cost = LorebookMatcher.estimateTokens(content) + 4
-            if !selectedHistory.isEmpty && historyTokens + cost > historyBudget {
-                break
-            }
-            selectedHistory.append(AssembledPromptMessage(role: msg.role, content: content, imageFileNames: msg.imageFileNames))
-            historyTokens += cost
+        let trimmedAuthorNote = MacroEngine.render(session.authorNote, context: &macroCtx).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedAuthorNote.isEmpty {
+            trailingSystemGuidance.append("[作者注释]\n\(trimmedAuthorNote)")
         }
-        selectedHistory.reverse()
 
         // Inject ONLY the latest 1-2 ultra-compact objective visual facts (zero HTML/CSS markup, stale ones auto-dropped)
         var recentFacts: [String] = []
@@ -162,26 +149,76 @@ enum PromptAssembler {
         if !recentFacts.isEmpty {
             recentFacts.reverse()
             let joined = recentFacts.map { "• \($0)" }.joined(separator: "\n")
-            selectedHistory.append(AssembledPromptMessage(
-                role: .system,
-                content: "[客观画面与空间信息（仅同步时间/布局/位置/菜单等视觉事实，供剧情对齐，勿复述此提示）]\n\(joined)"
-            ))
+            trailingSystemGuidance.append("[客观画面与空间信息（仅同步时间/布局/位置/菜单等视觉事实，供剧情对齐，勿复述此提示）]\n\(joined)")
         }
 
-        // Inject depth-positioned lorebook entries and optional Author's Note into history
-        for entry in matchedLore.atDepth {
-            let rendered = MacroEngine.render(entry.content, context: &macroCtx).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !rendered.isEmpty else { continue }
-            let insertIndex = max(0, selectedHistory.count - max(0, entry.depth))
-            selectedHistory.insert(AssembledPromptMessage(role: .system, content: rendered), at: insertIndex)
+        // Group chat coordination guidance when multiple characters participate
+        if session.isGroupChat && groupCharacters.count > 1 {
+            let memberSummary = groupCharacters.map { card -> String in
+                let desc = card.personality.isEmpty ? String(card.description.prefix(120)) : card.personality
+                return "- \(card.displayName)：\(desc)"
+            }.joined(separator: "\n")
+            let groupNote = """
+            [群聊模式] 当前在场角色：
+            \(memberSummary)
+            现在请仅以「\(activeCharacter.displayName)」的身份发言，不要替其他角色或 \(persona.name) 发言。
+            """
+            trailingSystemGuidance.append(groupNote)
         }
 
-        let trimmedAuthorNote = MacroEngine.render(session.authorNote, context: &macroCtx).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedAuthorNote.isEmpty {
-            let insertIndex = max(0, selectedHistory.count - max(0, session.authorNoteDepth))
-            selectedHistory.insert(AssembledPromptMessage(role: .system, content: "[作者注释]\n\(trimmedAuthorNote)"), at: insertIndex)
+        // Merge trailing system directives cleanly into the single leading system message
+        // (eliminating trailing role="system" messages that cause many gateways to discard conversation history)
+        if !trailingSystemGuidance.isEmpty {
+            systemSections.append("[当前回合特别指令]\n" + trailingSystemGuidance.joined(separator: "\n\n"))
         }
 
+        var prefixMessages: [AssembledPromptMessage] = []
+        let consolidatedSystem = systemSections.joined(separator: "\n\n")
+        if !consolidatedSystem.isEmpty {
+            prefixMessages.append(AssembledPromptMessage(role: .system, content: consolidatedSystem))
+        }
+        prefixMessages.append(contentsOf: nonSystemPrefix)
+
+        // Effective context window with strong minimum history protection so long presets NEVER wipe chat history
+        let effectiveContextLimit = max(8192, session.maxContextTokensOverride ?? preset.maxContextTokens)
+        let fixedTokens = (prefixMessages + trailingNonSystem).reduce(0) { $0 + LorebookMatcher.estimateTokens($1.content) + 4 }
+        let reserveResponse = max(256, min(preset.maxResponseTokens, effectiveContextLimit / 4))
+        let minimumGuaranteedHistory = max(4096, effectiveContextLimit / 3)
+        let historyBudget = max(minimumGuaranteedHistory, effectiveContextLimit - fixedTokens - reserveResponse)
+
+        // Trim chat history from newest to oldest within budget, always keeping full recent conversation
+        var selectedHistory: [AssembledPromptMessage] = []
+        var historyTokens = 0
+
+        for msg in visibleHistory.reversed() {
+            var content = msg.content
+            if session.stripHTMLFromStoryContext {
+                content = AutoContinueMerger.stripHTMLForStoryContext(content)
+            }
+            let placement: RegexPlacement = (msg.role == .user) ? .userInput : .aiOutput
+            content = RegexEngine.apply(regexScripts, to: content, placement: placement, forPrompt: true, macroContext: &macroCtx)
+
+            // Guard against misconfigured regex wiping an entire message to empty when original text was non-empty
+            if content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                content = AutoContinueMerger.stripHTMLForStoryContext(msg.content)
+            }
+            if content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && msg.imageFileNames.isEmpty {
+                continue
+            }
+
+            if session.isGroupChat && msg.role == .assistant && !msg.senderName.isEmpty {
+                content = "\(msg.senderName): \(content)"
+            }
+            let cost = LorebookMatcher.estimateTokens(content) + 4
+            if selectedHistory.count >= 4 && historyTokens + cost > historyBudget {
+                break
+            }
+            selectedHistory.append(AssembledPromptMessage(role: msg.role, content: content, imageFileNames: msg.imageFileNames))
+            historyTokens += cost
+        }
+        selectedHistory.reverse()
+
+        var suffixMessages = trailingNonSystem
         if isContinueMode {
             suffixMessages.append(AssembledPromptMessage(
                 role: .user,
@@ -195,6 +232,9 @@ enum PromptAssembler {
         return AssembledPromptResult(
             messages: finalMessages,
             estimatedPromptTokens: totalTokens,
+            effectiveContextLimit: effectiveContextLimit,
+            includedHistoryCount: selectedHistory.count,
+            totalHistoryCount: visibleHistory.count,
             triggeredLorebookCount: matchedLore.totalCount,
             updatedChatVariables: macroCtx.chatVariables,
             updatedGlobalVariables: macroCtx.globalVariables

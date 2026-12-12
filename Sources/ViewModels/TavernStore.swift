@@ -13,6 +13,7 @@ final class TavernStore: ObservableObject {
     @Published var isGeneratingSessionIds: Set<UUID> = []
     @Published var autoContinueProgressBySession: [UUID: AutoContinueProgress] = [:]
     @Published var lastEstimatedTokensBySession: [UUID: Int] = [:]
+    @Published var lastHistoryCoverageBySession: [UUID: (included: Int, total: Int)] = [:]
     @Published var lastLoreCountBySession: [UUID: Int] = [:]
     @Published var toast: ToastBanner?
     @Published var storageStats: StorageStats = StorageStats(workspaceBytes: 0, mediaBytes: 0, mediaFileCount: 0, dropFolderFileCount: 0)
@@ -704,15 +705,19 @@ final class TavernStore: ObservableObject {
             return
         }
         let session = workspace.sessions[sIdx]
-        let transcript = session.messages.suffix(24).map { "\($0.senderName): \($0.content)" }.joined(separator: "\n")
+        let transcript = session.messages.suffix(36).compactMap { msg -> String? in
+            let plain = AutoContinueMerger.stripHTMLForStoryContext(msg.content)
+            guard !plain.isEmpty else { return nil }
+            return "\(msg.senderName): \(plain)"
+        }.joined(separator: "\n")
         let systemPrompt = session.memorySummaryPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? ChatSession.defaultMemorySummaryPrompt
             : session.memorySummaryPrompt
         let prompt = [
             AssembledPromptMessage(role: .system, content: systemPrompt),
-            AssembledPromptMessage(role: .user, content: "【已有连续性档案】\n\(session.memorySummary.isEmpty ? "无" : session.memorySummary)\n\n【最新虚构剧本片段】\n\(transcript)\n\n请合并并更新上述档案条目，每行一条客观中文记录。")
+            AssembledPromptMessage(role: .user, content: "【已有连续性档案】\n\(session.memorySummary.isEmpty ? "无" : session.memorySummary)\n\n【最新虚构剧本片段（共 \(min(36, session.messages.count)) 条近期对话）】\n\(transcript)\n\n请合并并更新上述档案条目，每行一条客观中文记录。")
         ]
-        let summaryPreset = ChatPreset(name: "Summary", temperature: 0.4, maxResponseTokens: 600, maxContextTokens: 8192, streamResponse: false)
+        let summaryPreset = ChatPreset(name: "Summary", temperature: 0.4, maxResponseTokens: 1200, maxContextTokens: 32768, streamResponse: false)
         do {
             let reply = try await LLMClient.sendOnce(connection: connection, preset: summaryPreset, messages: prompt, imageBase64Lookup: { _ in nil })
             let cleaned = RegexEngine.extractThinking(from: reply.contentDelta, externalReasoning: reply.reasoningDelta).visibleContent
@@ -829,6 +834,7 @@ final class TavernStore: ObservableObject {
         workspace.sessions[sIdx].chatVariables = assembled.updatedChatVariables
         workspace.globalVariables = assembled.updatedGlobalVariables
         lastEstimatedTokensBySession[sessionId] = assembled.estimatedPromptTokens
+        lastHistoryCoverageBySession[sessionId] = (assembled.includedHistoryCount, assembled.totalHistoryCount)
         lastLoreCountBySession[sessionId] = assembled.triggeredLorebookCount
         isGeneratingSessionIds.insert(sessionId)
 
@@ -1009,12 +1015,19 @@ final class TavernStore: ObservableObject {
                             phaseLabel: "检查客观场景并按需生成视觉卡片"
                         )
 
+                        let recentPlainContext = basePromptSession.messages.suffix(4).compactMap { msg -> String? in
+                            let clean = AutoContinueMerger.stripHTMLForStoryContext(msg.content)
+                            guard !clean.isEmpty else { return nil }
+                            return "\(msg.senderName): \(String(clean.prefix(600)))"
+                        }.joined(separator: "\n")
+
                         let rendered = await self.invokeDedicatedHTMLRenderer(
                             connection: htmlConn,
                             systemInstruction: htmlRendererPrompt,
                             characterName: speaker.displayName,
                             userName: persona.name,
                             previousStateDigest: previousStateDigest,
+                            recentContext: recentPlainContext,
                             latestStoryText: finalVisible
                         )
 
@@ -1121,12 +1134,35 @@ final class TavernStore: ObservableObject {
         generationTasks[sessionId] = task
     }
 
+    func previewAssembledContext(for sessionId: UUID) -> AssembledPromptResult? {
+        guard let session = workspace.sessions.first(where: { $0.id == sessionId }) else { return nil }
+        let groupChars = characters(for: session)
+        let speaker = resolveSpeaker(in: session, preferredId: nil) ?? CharacterCard(name: session.title)
+        let persona = resolvedPersona(for: session)
+        let preset = resolvedPreset(for: session)
+        let lorebooks = activeLorebooks(for: session)
+        let activeRegex = activeRegexScripts(for: session)
+
+        return PromptAssembler.assemble(
+            session: session,
+            activeCharacter: speaker,
+            groupCharacters: groupChars,
+            persona: persona,
+            preset: preset,
+            lorebooks: lorebooks,
+            regexScripts: activeRegex,
+            globalVariables: workspace.globalVariables,
+            isContinueMode: false
+        )
+    }
+
     private func invokeDedicatedHTMLRenderer(
         connection: APIConnection,
         systemInstruction: String,
         characterName: String,
         userName: String,
         previousStateDigest: String,
+        recentContext: String,
         latestStoryText: String
     ) async -> (skipped: Bool, html: String, visualFacts: String)? {
         let promptText = systemInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1136,10 +1172,13 @@ final class TavernStore: ObservableObject {
         角色：\(characterName) | 用户：\(userName)
         已有客观视角事实：\(previousStateDigest.isEmpty ? "无" : previousStateDigest)
 
+        近期对话上下文（纯文本）：
+        \(recentContext.isEmpty ? "无" : recentContext)
+
         本轮最新剧情：
         \(String(latestStoryText.suffix(2200)))
 
-        请判断本轮是否包含需要视觉辅助的客观场景（看时间/房间布局缩略图/位置方位/纯文字菜单或票据等）；若无（或为日常聊天/亲密大尺度描写），请直接输出 <skip/>。
+        请结合近期上下文判断本轮是否包含需要视觉辅助的客观场景（看时间/房间布局缩略图/位置方位/纯文字菜单或票据等）；若无（或为日常聊天/亲密大尺度描写），请直接输出 <skip/>。
         """
         let rendererPreset = ChatPreset(
             name: "HTMLRenderer",

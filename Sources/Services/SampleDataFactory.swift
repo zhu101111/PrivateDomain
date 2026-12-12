@@ -83,7 +83,7 @@ enum SampleDataFactory {
             frequencyPenalty: 0.1,
             presencePenalty: 0.1,
             maxResponseTokens: 1400,
-            maxContextTokens: 16384,
+            maxContextTokens: 65536,
             streamResponse: true,
             promptBlocks: ChatPreset.defaultBlocks(),
             isBuiltIn: true
