@@ -352,4 +352,21 @@ final class TavernEngineTests: XCTestCase {
         XCTAssertTrue(combined.contains("房间缩略图：南门、东窗、中央吧台"))
         XCTAssertTrue(combined.contains("表盘显示23:47"))
     }
+
+    func testLocalObjectiveVisualPreFilterBlocksPlainChatAndAllowsObjectiveCues() {
+        // Plain emotional / intimate dialogue must NOT trigger HTML API calls
+        XCTAssertFalse(AutoContinueMerger.shouldTriggerObjectiveVisualScene("她轻轻靠过来，声音低得几乎听不见：「别走好吗？」"))
+        XCTAssertFalse(AutoContinueMerger.shouldTriggerObjectiveVisualScene("两人沉默地对视许久，呼吸交织在一起。"))
+
+        // Objective visual cues MUST trigger
+        XCTAssertTrue(AutoContinueMerger.shouldTriggerObjectiveVisualScene("他低头看了一眼怀表，指针刚好停在 23:47。"))
+        XCTAssertTrue(AutoContinueMerger.shouldTriggerObjectiveVisualScene("推开门，这个房间的布局一览无余：南侧是入口，东侧是一整面落地窗。"))
+        XCTAssertTrue(AutoContinueMerger.shouldTriggerObjectiveVisualScene("侍者微笑着递来一张烫金菜单，上面列着几道招牌菜。"))
+    }
+
+    func testNewSessionDefaultsHTMLRendererDisabled() {
+        let session = ChatSession(title: "普通对话", characterIds: [])
+        XCTAssertNil(session.htmlRendererConnectionId)
+        XCTAssertTrue(session.htmlAutoPreFilterEnabled)
+    }
 }

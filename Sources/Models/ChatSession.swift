@@ -232,6 +232,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var htmlRendererConnectionId: UUID?
     var htmlRendererPrompt: String
     var htmlTriggersStoryContinue: Bool
+    var htmlAutoPreFilterEnabled: Bool
     var stripHTMLFromStoryContext: Bool
     var targetMinWordCountOverride: Int?
     var maxAutoContinueRoundsOverride: Int?
@@ -265,6 +266,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         htmlRendererConnectionId: UUID? = nil,
         htmlRendererPrompt: String = ChatSession.defaultHTMLRendererPrompt,
         htmlTriggersStoryContinue: Bool = false,
+        htmlAutoPreFilterEnabled: Bool = true,
         stripHTMLFromStoryContext: Bool = true,
         targetMinWordCountOverride: Int? = nil,
         maxAutoContinueRoundsOverride: Int? = nil,
@@ -297,6 +299,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.htmlRendererConnectionId = htmlRendererConnectionId
         self.htmlRendererPrompt = htmlRendererPrompt
         self.htmlTriggersStoryContinue = htmlTriggersStoryContinue
+        self.htmlAutoPreFilterEnabled = htmlAutoPreFilterEnabled
         self.stripHTMLFromStoryContext = stripHTMLFromStoryContext
         self.targetMinWordCountOverride = targetMinWordCountOverride
         self.maxAutoContinueRoundsOverride = maxAutoContinueRoundsOverride
@@ -332,6 +335,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.htmlRendererConnectionId = try c.decodeIfPresent(UUID.self, forKey: .htmlRendererConnectionId)
         self.htmlRendererPrompt = try c.decodeIfPresent(String.self, forKey: .htmlRendererPrompt) ?? ChatSession.defaultHTMLRendererPrompt
         self.htmlTriggersStoryContinue = try c.decodeIfPresent(Bool.self, forKey: .htmlTriggersStoryContinue) ?? false
+        self.htmlAutoPreFilterEnabled = try c.decodeIfPresent(Bool.self, forKey: .htmlAutoPreFilterEnabled) ?? true
         self.stripHTMLFromStoryContext = try c.decodeIfPresent(Bool.self, forKey: .stripHTMLFromStoryContext) ?? true
         self.targetMinWordCountOverride = try c.decodeIfPresent(Int.self, forKey: .targetMinWordCountOverride)
         self.maxAutoContinueRoundsOverride = try c.decodeIfPresent(Int.self, forKey: .maxAutoContinueRoundsOverride)

@@ -1021,6 +1021,7 @@ private struct SessionLongOutputRenderSheet: View {
                             }
 
                             if store.workspace.sessions[idx].htmlRendererConnectionId != nil {
+                                Toggle("仅检测到客观场景线索时才请求（强烈推荐）", isOn: $store.workspace.sessions[idx].htmlAutoPreFilterEnabled)
                                 Toggle("HTML 输出完毕后激发剧情模型继续写故事", isOn: $store.workspace.sessions[idx].htmlTriggersStoryContinue)
 
                                 VStack(alignment: .leading, spacing: 6) {

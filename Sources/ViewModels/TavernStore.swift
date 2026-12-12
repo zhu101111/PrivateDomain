@@ -820,6 +820,7 @@ final class TavernStore: ObservableObject {
         }
         let htmlRendererPrompt = sessionSnapshot.htmlRendererPrompt
         let htmlTriggersStoryContinue = sessionSnapshot.htmlTriggersStoryContinue
+        let htmlAutoPreFilterEnabled = sessionSnapshot.htmlAutoPreFilterEnabled
         let previousStateDigest = sessionSnapshot.messages.reversed().first(where: { !$0.stateDigest.isEmpty })?.stateDigest ?? ""
         let basePromptSession = promptSession
 
@@ -975,8 +976,9 @@ final class TavernStore: ObservableObject {
                     self.workspace.sessions[liveSIdx].updatedAt = Date()
                     self.scheduleSave()
 
-                    // Stage 2 (Optional): Dedicated HTML Renderer Model (zero context pollution)
-                    if let htmlConn = htmlRendererConn, !Task.isCancelled, !finalVisible.isEmpty {
+                    // Stage 2 (Optional): Dedicated HTML Renderer Model (per-session opt-in + local pre-filter + <skip/> gate)
+                    let passesLocalGate = !htmlAutoPreFilterEnabled || AutoContinueMerger.shouldTriggerObjectiveVisualScene(finalVisible)
+                    if let htmlConn = htmlRendererConn, passesLocalGate, !Task.isCancelled, !finalVisible.isEmpty {
                         self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
                             currentRound: 1,
                             maxRounds: htmlTriggersStoryContinue ? 2 : 1,
