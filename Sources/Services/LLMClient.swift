@@ -1,0 +1,467 @@
+import Foundation
+
+struct LLMStreamDelta: Sendable {
+    var contentDelta: String
+    var reasoningDelta: String
+}
+
+enum LLMClientError: LocalizedError {
+    case invalidBaseURL
+    case missingAPIKey
+    case httpError(Int, String)
+    case emptyResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidBaseURL:
+            return "API 接口地址格式无效，请在「设置 → API 连接」中检查。"
+        case .missingAPIKey:
+            return "尚未配置 API 密钥，请先前往「设置 → API 连接」填写。"
+        case .httpError(let code, let body):
+            let clipped = String(body.prefix(240))
+            return "接口返回错误（HTTP \(code)）：\(clipped)"
+        case .emptyResponse:
+            return "模型未返回有效文本内容，请检查模型名或参数配置。"
+        }
+    }
+}
+
+enum LLMClient {
+    static func normalizedBaseURL(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        return trimmed
+    }
+
+    // MARK: - Fetch Available Models
+
+    static func fetchModels(connection: APIConnection) async throws -> [String] {
+        let base = normalizedBaseURL(connection.baseURL)
+        guard !base.isEmpty else { throw LLMClientError.invalidBaseURL }
+
+        switch connection.provider {
+        case .openAICompatible:
+            let urlString = base.hasSuffix("/models") ? base : "\(base)/models"
+            guard let url = URL(string: urlString) else { throw LLMClientError.invalidBaseURL }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 20
+            if !connection.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                req.setValue("Bearer \(connection.apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
+            }
+            for (k, v) in connection.customHeaders {
+                req.setValue(v, forHTTPHeaderField: k)
+            }
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            try validateHTTP(resp, data: data)
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let list = obj["data"] as? [[String: Any]] else {
+                return []
+            }
+            return list.compactMap { $0["id"] as? String }.sorted()
+
+        case .anthropicClaude:
+            let urlString = "\(base)/models"
+            guard let url = URL(string: urlString) else { throw LLMClientError.invalidBaseURL }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 20
+            req.setValue(connection.apiKey.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "x-api-key")
+            req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            try validateHTTP(resp, data: data)
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let list = obj["data"] as? [[String: Any]] else {
+                return ["claude-3-7-sonnet-latest", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest"]
+            }
+            return list.compactMap { $0["id"] as? String }.sorted()
+
+        case .googleGemini:
+            let key = connection.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { throw LLMClientError.missingAPIKey }
+            guard let url = URL(string: "\(base)/models?key=\(key)") else { throw LLMClientError.invalidBaseURL }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 20
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            try validateHTTP(resp, data: data)
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let list = obj["models"] as? [[String: Any]] else {
+                return ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+            }
+            return list.compactMap { ($0["name"] as? String)?.replacingOccurrences(of: "models/", with: "") }.sorted()
+        }
+    }
+
+    // MARK: - Test Connection
+
+    static func testConnection(_ connection: APIConnection) async throws -> String {
+        let start = Date()
+        let pingPreset = ChatPreset(name: "Ping", temperature: 0.2, maxResponseTokens: 32, maxContextTokens: 2048, streamResponse: false)
+        let messages = [AssembledPromptMessage(role: .user, content: "Reply with OK.")]
+        let reply = try await sendOnce(connection: connection, preset: pingPreset, messages: messages, imageBase64Lookup: { _ in nil })
+        let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
+        return "连接成功（\(elapsedMs)ms）：\(reply.contentDelta.prefix(60))"
+    }
+
+    // MARK: - Streaming & Non-Streaming Generation
+
+    static func streamCompletion(
+        connection: APIConnection,
+        preset: ChatPreset,
+        messages: [AssembledPromptMessage],
+        imageBase64Lookup: @escaping @Sendable (String) -> String?
+    ) -> AsyncThrowingStream<LLMStreamDelta, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    if !preset.streamResponse {
+                        let single = try await sendOnce(
+                            connection: connection,
+                            preset: preset,
+                            messages: messages,
+                            imageBase64Lookup: imageBase64Lookup
+                        )
+                        continuation.yield(single)
+                        continuation.finish()
+                        return
+                    }
+
+                    let request = try buildRequest(
+                        connection: connection,
+                        preset: preset,
+                        messages: messages,
+                        stream: true,
+                        imageBase64Lookup: imageBase64Lookup
+                    )
+
+                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                        var errorBody = ""
+                        for try await line in bytes.lines {
+                            errorBody += line + "\n"
+                            if errorBody.count > 512 { break }
+                        }
+                        throw LLMClientError.httpError(http.statusCode, errorBody)
+                    }
+
+                    var emittedAny = false
+                    for try await rawLine in bytes.lines {
+                        if Task.isCancelled { break }
+                        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !line.isEmpty else { continue }
+
+                        if line.hasPrefix("data:") {
+                            let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if payload == "[DONE]" { break }
+                            if let delta = parseSSEPayload(payload, provider: connection.provider) {
+                                if !delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty {
+                                    emittedAny = true
+                                    continuation.yield(delta)
+                                }
+                            }
+                        } else if line.hasPrefix("{") {
+                            // Some reverse proxies return plain JSON even when stream=true
+                            if let delta = parseSingleJSONResponse(Data(line.utf8), provider: connection.provider),
+                               (!delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty) {
+                                emittedAny = true
+                                continuation.yield(delta)
+                            }
+                        }
+                    }
+
+                    if !emittedAny && !Task.isCancelled {
+                        throw LLMClientError.emptyResponse
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    static func sendOnce(
+        connection: APIConnection,
+        preset: ChatPreset,
+        messages: [AssembledPromptMessage],
+        imageBase64Lookup: (String) -> String?
+    ) async throws -> LLMStreamDelta {
+        let request = try buildRequest(
+            connection: connection,
+            preset: preset,
+            messages: messages,
+            stream: false,
+            imageBase64Lookup: imageBase64Lookup
+        )
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try validateHTTP(response, data: data)
+        if let parsed = parseSingleJSONResponse(data, provider: connection.provider) {
+            return parsed
+        }
+        throw LLMClientError.emptyResponse
+    }
+
+    // MARK: - Request Builders
+
+    private static func buildRequest(
+        connection: APIConnection,
+        preset: ChatPreset,
+        messages: [AssembledPromptMessage],
+        stream: Bool,
+        imageBase64Lookup: (String) -> String?
+    ) throws -> URLRequest {
+        let base = normalizedBaseURL(connection.baseURL)
+        guard !base.isEmpty else { throw LLMClientError.invalidBaseURL }
+        let trimmedKey = connection.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        switch connection.provider {
+        case .openAICompatible:
+            let endpoint = base.hasSuffix("/chat/completions") ? base : "\(base)/chat/completions"
+            guard let url = URL(string: endpoint) else { throw LLMClientError.invalidBaseURL }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 120
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if !trimmedKey.isEmpty {
+                req.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+            }
+            for (k, v) in connection.customHeaders {
+                req.setValue(v, forHTTPHeaderField: k)
+            }
+
+            let apiMessages: [[String: Any]] = messages.map { msg in
+                if connection.supportsVision && !msg.imageFileNames.isEmpty {
+                    var parts: [[String: Any]] = []
+                    if !msg.content.isEmpty {
+                        parts.append(["type": "text", "text": msg.content])
+                    }
+                    for imgName in msg.imageFileNames {
+                        if let b64 = imageBase64Lookup(imgName) {
+                            parts.append([
+                                "type": "image_url",
+                                "image_url": ["url": "data:image/jpeg;base64,\(b64)"]
+                            ])
+                        }
+                    }
+                    return ["role": msg.role.rawValue, "content": parts]
+                }
+                return ["role": msg.role.rawValue, "content": msg.content]
+            }
+
+            var body: [String: Any] = [
+                "model": connection.modelName,
+                "messages": apiMessages,
+                "temperature": preset.temperature,
+                "top_p": preset.topP,
+                "max_tokens": preset.maxResponseTokens,
+                "stream": stream
+            ]
+            if preset.frequencyPenalty != 0 { body["frequency_penalty"] = preset.frequencyPenalty }
+            if preset.presencePenalty != 0 { body["presence_penalty"] = preset.presencePenalty }
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            return req
+
+        case .anthropicClaude:
+            guard !trimmedKey.isEmpty else { throw LLMClientError.missingAPIKey }
+            let endpoint = base.hasSuffix("/messages") ? base : "\(base)/messages"
+            guard let url = URL(string: endpoint) else { throw LLMClientError.invalidBaseURL }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 120
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(trimmedKey, forHTTPHeaderField: "x-api-key")
+            req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+
+            let systemParts = messages.filter { $0.role == .system }.map { $0.content }
+            var convo: [[String: Any]] = []
+            for msg in messages where msg.role != .system {
+                let roleStr = (msg.role == .user) ? "user" : "assistant"
+                if connection.supportsVision && !msg.imageFileNames.isEmpty {
+                    var blocks: [[String: Any]] = []
+                    for imgName in msg.imageFileNames {
+                        if let b64 = imageBase64Lookup(imgName) {
+                            blocks.append([
+                                "type": "image",
+                                "source": [
+                                    "type": "base64",
+                                    "media_type": "image/jpeg",
+                                    "data": b64
+                                ]
+                            ])
+                        }
+                    }
+                    if !msg.content.isEmpty {
+                        blocks.append(["type": "text", "text": msg.content])
+                    }
+                    convo.append(["role": roleStr, "content": blocks])
+                } else {
+                    convo.append(["role": roleStr, "content": msg.content])
+                }
+            }
+            if convo.isEmpty {
+                convo.append(["role": "user", "content": "继续"])
+            }
+
+            var body: [String: Any] = [
+                "model": connection.modelName,
+                "max_tokens": preset.maxResponseTokens,
+                "temperature": min(1.0, max(0.0, preset.temperature)),
+                "messages": convo,
+                "stream": stream
+            ]
+            if !systemParts.isEmpty {
+                body["system"] = systemParts.joined(separator: "\n\n")
+            }
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            return req
+
+        case .googleGemini:
+            guard !trimmedKey.isEmpty else { throw LLMClientError.missingAPIKey }
+            let action = stream ? "streamGenerateContent?alt=sse&key=\(trimmedKey)" : "generateContent?key=\(trimmedKey)"
+            let cleanModel = connection.modelName.replacingOccurrences(of: "models/", with: "")
+            guard let url = URL(string: "\(base)/models/\(cleanModel):\(action)") else {
+                throw LLMClientError.invalidBaseURL
+            }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 120
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+            let systemParts = messages.filter { $0.role == .system }.map { $0.content }
+            var contents: [[String: Any]] = []
+            for msg in messages where msg.role != .system {
+                let roleStr = (msg.role == .user) ? "user" : "model"
+                var parts: [[String: Any]] = []
+                if !msg.content.isEmpty {
+                    parts.append(["text": msg.content])
+                }
+                if connection.supportsVision {
+                    for imgName in msg.imageFileNames {
+                        if let b64 = imageBase64Lookup(imgName) {
+                            parts.append([
+                                "inline_data": [
+                                    "mime_type": "image/jpeg",
+                                    "data": b64
+                                ]
+                            ])
+                        }
+                    }
+                }
+                if !parts.isEmpty {
+                    contents.append(["role": roleStr, "parts": parts])
+                }
+            }
+            if contents.isEmpty {
+                contents.append(["role": "user", "parts": [["text": "继续"]]])
+            }
+
+            var body: [String: Any] = [
+                "contents": contents,
+                "generationConfig": [
+                    "temperature": preset.temperature,
+                    "topP": preset.topP,
+                    "maxOutputTokens": preset.maxResponseTokens
+                ]
+            ]
+            if !systemParts.isEmpty {
+                body["system_instruction"] = [
+                    "parts": [["text": systemParts.joined(separator: "\n\n")]]
+                ]
+            }
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            return req
+        }
+    }
+
+    // MARK: - Response Parsers
+
+    private static func parseSSEPayload(_ jsonString: String, provider: APIProviderType) -> LLMStreamDelta? {
+        guard let data = jsonString.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        switch provider {
+        case .openAICompatible:
+            guard let choices = obj["choices"] as? [[String: Any]], let first = choices.first else { return nil }
+            if let delta = first["delta"] as? [String: Any] {
+                let content = (delta["content"] as? String) ?? ""
+                let reasoning = (delta["reasoning_content"] as? String)
+                    ?? (delta["reasoning"] as? String)
+                    ?? ""
+                return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning)
+            }
+            if let message = first["message"] as? [String: Any] {
+                return LLMStreamDelta(
+                    contentDelta: (message["content"] as? String) ?? "",
+                    reasoningDelta: (message["reasoning_content"] as? String) ?? ""
+                )
+            }
+            return nil
+
+        case .anthropicClaude:
+            if let delta = obj["delta"] as? [String: Any] {
+                let type = (delta["type"] as? String) ?? ""
+                if type == "thinking_delta", let t = delta["thinking"] as? String {
+                    return LLMStreamDelta(contentDelta: "", reasoningDelta: t)
+                }
+                if let text = delta["text"] as? String {
+                    return LLMStreamDelta(contentDelta: text, reasoningDelta: "")
+                }
+            }
+            return nil
+
+        case .googleGemini:
+            guard let candidates = obj["candidates"] as? [[String: Any]],
+                  let content = candidates.first?["content"] as? [String: Any],
+                  let parts = content["parts"] as? [[String: Any]] else { return nil }
+            let text = parts.compactMap { $0["text"] as? String }.joined()
+            return LLMStreamDelta(contentDelta: text, reasoningDelta: "")
+        }
+    }
+
+    private static func parseSingleJSONResponse(_ data: Data, provider: APIProviderType) -> LLMStreamDelta? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        switch provider {
+        case .openAICompatible:
+            if let choices = obj["choices"] as? [[String: Any]],
+               let msg = choices.first?["message"] as? [String: Any] {
+                return LLMStreamDelta(
+                    contentDelta: (msg["content"] as? String) ?? "",
+                    reasoningDelta: (msg["reasoning_content"] as? String) ?? ""
+                )
+            }
+            return nil
+        case .anthropicClaude:
+            if let contentArr = obj["content"] as? [[String: Any]] {
+                var textOut = ""
+                var thinkOut = ""
+                for item in contentArr {
+                    if let t = item["thinking"] as? String { thinkOut += t }
+                    if let txt = item["text"] as? String { textOut += txt }
+                }
+                return LLMStreamDelta(contentDelta: textOut, reasoningDelta: thinkOut)
+            }
+            return nil
+        case .googleGemini:
+            if let candidates = obj["candidates"] as? [[String: Any]],
+               let content = candidates.first?["content"] as? [String: Any],
+               let parts = content["parts"] as? [[String: Any]] {
+                let text = parts.compactMap { $0["text"] as? String }.joined()
+                return LLMStreamDelta(contentDelta: text, reasoningDelta: "")
+            }
+            return nil
+        }
+    }
+
+    private static func validateHTTP(_ response: URLResponse, data: Data) throws {
+        guard let http = response as? HTTPURLResponse else { return }
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? "Unknown error"
+            throw LLMClientError.httpError(http.statusCode, body)
+        }
+    }
+}

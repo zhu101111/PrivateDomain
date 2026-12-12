@@ -1,0 +1,22 @@
+# 私人邻域（PrivateDomain）项目索引
+
+- **项目名称**：私人邻域（`PrivateDomain`）
+- **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
+- **最后更新**：2026-12-12
+- **当前版本**：`1.0.0` (Build `1`)
+- **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
+
+## 目录与关键文件
+
+| 路径 | 用途 | 性质 |
+| :--- | :--- | :--- |
+| `project.yml` | XcodeGen 工程定义（iOS 16.0 / Swift 5.0 / App + UnitTest 双 Target） | 原件 |
+| `Sources/Info.plist` | 应用展示名（私人邻域）、文件类型声明（`.charx`/`.jsonl`/`.thm`）、相册权限 | 原件（防 XcodeGen 覆写） |
+| `Sources/Models/` | 角色卡、世界书、预设、正则、会话/群聊/人设、API 连接、主题与备份模型 | 原件 |
+| `Sources/Services/` | 零依赖 ZIP/CHARX 编解码、PNG `chara`/`ccv3` 块编解码、全格式解析导出、宏/正则/世界书/提示词引擎、多协议 SSE LLM 客户端、本地存储 | 原件 |
+| `Sources/ViewModels/TavernStore.swift` | `@MainActor` 全局状态中心（异步冷启动、全格式导入、单聊/群聊流式调度） | 原件 |
+| `Sources/Views/` | 4 Tab 原生 SwiftUI 界面（对话 / 角色 / 工坊 / 设置） | 原件 |
+| `Sources/Resources/Assets.xcassets/` | 1024×1024 纯 RGB 无 Alpha 应用图标与主题色 | 原件 |
+| `Tests/` | 格式解析往返测试与引擎核心测试（18 个 XCTest 用例） | 原件 |
+| `.github/workflows/build-ipa.yml` | `macos-15` 全自动单测、Release 构建、`Info.plist` 门禁校验与无签名 `.ipa` 打包 | 原件 |
+| `build/PrivateDomain-unsigned.ipa` | 云编译产出的无签名侧载安装包 | 可重跑生成 |

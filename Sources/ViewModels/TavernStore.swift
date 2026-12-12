@@ -1,0 +1,866 @@
+import Foundation
+import SwiftUI
+
+struct ToastBanner: Equatable, Sendable {
+    var message: String
+    var isError: Bool
+}
+
+@MainActor
+final class TavernStore: ObservableObject {
+    @Published var workspace: TavernWorkspaceData
+    @Published var isLoaded: Bool = false
+    @Published var isGeneratingSessionIds: Set<UUID> = []
+    @Published var lastEstimatedTokensBySession: [UUID: Int] = [:]
+    @Published var lastLoreCountBySession: [UUID: Int] = [:]
+    @Published var toast: ToastBanner?
+    @Published var storageStats: StorageStats = StorageStats(workspaceBytes: 0, mediaBytes: 0, mediaFileCount: 0)
+
+    let storage: StorageService
+    private var generationTasks: [UUID: Task<Void, Never>] = [:]
+    private var saveWorkItem: Task<Void, Never>?
+
+    init(storage: StorageService? = nil) {
+        self.storage = storage ?? StorageService.shared
+        self.workspace = SampleDataFactory.makeInitialWorkspace()
+        loadInitialDataAsync()
+    }
+
+    // MARK: - Cold Start Async Load & Debounced Save
+
+    private func loadInitialDataAsync() {
+        let svc = self.storage
+        Task.detached(priority: .userInitiated) {
+            let loaded = svc.loadWorkspace()
+            let stats = svc.computeStats()
+            await MainActor.run { [loaded, stats] in
+                if let loaded = loaded {
+                    self.workspace = loaded
+                } else {
+                    self.scheduleSave()
+                }
+                self.storageStats = stats
+                self.isLoaded = true
+            }
+        }
+    }
+
+    func scheduleSave() {
+        let snapshot = self.workspace
+        let svc = self.storage
+        saveWorkItem?.cancel()
+        saveWorkItem = Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+            try? svc.saveWorkspace(snapshot)
+            let stats = svc.computeStats()
+            await MainActor.run { [stats] in
+                self.storageStats = stats
+            }
+        }
+    }
+
+    func saveImmediately() {
+        let snapshot = self.workspace
+        let svc = self.storage
+        Task.detached(priority: .utility) {
+            try? svc.saveWorkspace(snapshot)
+            let stats = svc.computeStats()
+            await MainActor.run { [stats] in
+                self.storageStats = stats
+            }
+        }
+    }
+
+    func showToast(_ message: String, isError: Bool = false) {
+        if isError { Haptics.error() } else { Haptics.success() }
+        withAnimation(.easeOut(duration: 0.2)) {
+            self.toast = ToastBanner(message: message, isError: isError)
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            if self.toast?.message == message {
+                withAnimation(.easeIn(duration: 0.2)) {
+                    self.toast = nil
+                }
+            }
+        }
+    }
+
+    // MARK: - Resolution Helpers
+
+    func character(for id: UUID?) -> CharacterCard? {
+        guard let id = id else { return nil }
+        return workspace.characters.first(where: { $0.id == id })
+    }
+
+    func characters(for session: ChatSession) -> [CharacterCard] {
+        session.characterIds.compactMap { cid in workspace.characters.first(where: { $0.id == cid }) }
+    }
+
+    func resolvedPersona(for session: ChatSession? = nil) -> UserPersona {
+        if let pid = session?.personaId, let found = workspace.personas.first(where: { $0.id == pid }) {
+            return found
+        }
+        if let aid = workspace.activePersonaId, let found = workspace.personas.first(where: { $0.id == aid }) {
+            return found
+        }
+        return workspace.personas.first ?? UserPersona(name: "旅人")
+    }
+
+    func resolvedPreset(for session: ChatSession? = nil) -> ChatPreset {
+        if let pid = session?.presetId, let found = workspace.presets.first(where: { $0.id == pid }) {
+            return found
+        }
+        if let primaryChar = character(for: session?.primaryCharacterId),
+           let charPresetId = primaryChar.defaultPresetId,
+           let found = workspace.presets.first(where: { $0.id == charPresetId }) {
+            return found
+        }
+        if let aid = workspace.activePresetId, let found = workspace.presets.first(where: { $0.id == aid }) {
+            return found
+        }
+        return workspace.presets.first ?? ChatPreset(name: "默认预设")
+    }
+
+    func resolvedConnection(for session: ChatSession? = nil) -> APIConnection? {
+        if let cid = session?.apiConnectionId, let found = workspace.apiConnections.first(where: { $0.id == cid }) {
+            return found
+        }
+        if let aid = workspace.activeConnectionId, let found = workspace.apiConnections.first(where: { $0.id == aid }) {
+            return found
+        }
+        return workspace.apiConnections.first
+    }
+
+    func resolvedTheme(for session: ChatSession? = nil) -> ChatTheme {
+        if let tid = session?.themeId, let found = workspace.themes.first(where: { $0.id == tid }) {
+            return found
+        }
+        if let primaryChar = character(for: session?.primaryCharacterId),
+           let charThemeId = primaryChar.defaultThemeId,
+           let found = workspace.themes.first(where: { $0.id == charThemeId }) {
+            return found
+        }
+        if let aid = workspace.activeThemeId, let found = workspace.themes.first(where: { $0.id == aid }) {
+            return found
+        }
+        return workspace.themes.first ?? ChatTheme(name: "午夜酒馆")
+    }
+
+    func activeLorebooks(for session: ChatSession) -> [Lorebook] {
+        var ids = Set<UUID>()
+        var result: [Lorebook] = []
+
+        func appendIfPresent(_ id: UUID?) {
+            guard let id = id, !ids.contains(id),
+                  let book = workspace.lorebooks.first(where: { $0.id == id }) else { return }
+            ids.insert(id)
+            result.append(book)
+        }
+
+        for book in workspace.lorebooks where book.isGlobalActive {
+            appendIfPresent(book.id)
+        }
+        for cid in session.characterIds {
+            if let card = character(for: cid) {
+                appendIfPresent(card.embeddedLorebookId)
+            }
+        }
+        for lid in session.attachedLorebookIds {
+            appendIfPresent(lid)
+        }
+        return result
+    }
+
+    // MARK: - Unified Import Handlers (File / Photos PNG / URL)
+
+    func handleIncomingFileURL(_ url: URL) async {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            try importRawData(data, fileName: url.lastPathComponent)
+        } catch {
+            showToast("导入失败：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func importRawData(_ data: Data, fileName: String, targetSessionId: UUID? = nil) throws {
+        let payload = try TavernFormatParser.parseFile(data: data, fileName: fileName)
+        applyImportPayload(payload, targetSessionId: targetSessionId)
+    }
+
+    func importFromURLString(_ urlString: String) async {
+        do {
+            let payload = try await TavernFormatParser.importFromURL(urlString)
+            applyImportPayload(payload, targetSessionId: nil)
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func applyImportPayload(_ payload: TavernImportPayload, targetSessionId: UUID?) {
+        switch payload {
+        case .character(var parsed):
+            if let avatarData = parsed.avatarData {
+                let ext = PNGChunkCodec.isPNG(avatarData) ? "png" : "jpg"
+                parsed.character.avatarFileName = storage.saveMedia(avatarData, preferredExtension: ext)
+            }
+            var savedAssets: [CharacterAssetReference] = []
+            for asset in parsed.extraAssets {
+                if let savedName = storage.saveMedia(asset.data, preferredExtension: asset.ext) {
+                    savedAssets.append(CharacterAssetReference(
+                        type: asset.type,
+                        name: asset.name,
+                        ext: asset.ext,
+                        localFileName: savedName
+                    ))
+                }
+            }
+            parsed.character.assets = savedAssets
+
+            var loreNote = ""
+            if let embedded = parsed.embeddedLorebook {
+                workspace.lorebooks.insert(embedded, at: 0)
+                parsed.character.embeddedLorebookId = embedded.id
+                loreNote = "（含 \(embedded.entries.count) 条内嵌世界书）"
+            }
+
+            workspace.characters.insert(parsed.character, at: 0)
+            scheduleSave()
+            showToast("已导入角色「\(parsed.character.displayName)」[\(parsed.character.sourceSpec.displayLabel)]\(loreNote)")
+
+        case .lorebook(let book):
+            workspace.lorebooks.insert(book, at: 0)
+            scheduleSave()
+            showToast("已导入世界书「\(book.name)」（\(book.entries.count) 条条目）")
+
+        case .preset(let preset):
+            workspace.presets.insert(preset, at: 0)
+            workspace.activePresetId = preset.id
+            scheduleSave()
+            showToast("已导入并启用预设「\(preset.name)」")
+
+        case .regexScripts(let scripts):
+            workspace.regexScripts.insert(contentsOf: scripts, at: 0)
+            scheduleSave()
+            showToast("已导入 \(scripts.count) 条正则脚本")
+
+        case .chatHistory(let history):
+            if let sid = targetSessionId, let idx = workspace.sessions.firstIndex(where: { $0.id == sid }) {
+                workspace.sessions[idx].messages = history.messages
+                workspace.sessions[idx].updatedAt = Date()
+                scheduleSave()
+                showToast("已导入 \(history.messages.count) 条聊天记录到当前会话")
+            } else {
+                let matchedChar = history.characterName.flatMap { name in
+                    workspace.characters.first(where: { $0.name.localizedCaseInsensitiveContains(name) })
+                } ?? workspace.characters.first
+                let title = history.characterName.map { "\($0) · 导入存档" } ?? "导入聊天记录"
+                let session = ChatSession(
+                    title: title,
+                    characterIds: matchedChar.map { [$0.id] } ?? [],
+                    isGroupChat: false,
+                    messages: history.messages,
+                    presetId: workspace.activePresetId,
+                    apiConnectionId: workspace.activeConnectionId,
+                    personaId: workspace.activePersonaId,
+                    themeId: workspace.activeThemeId
+                )
+                workspace.sessions.insert(session, at: 0)
+                scheduleSave()
+                showToast("已导入 \(history.messages.count) 条聊天记录为新会话")
+            }
+
+        case .theme(let theme):
+            workspace.themes.insert(theme, at: 0)
+            workspace.activeThemeId = theme.id
+            scheduleSave()
+            showToast("已导入并应用主题「\(theme.name)」")
+
+        case .backup(let bundle):
+            storage.restoreMedia(from: bundle)
+            workspace = bundle.workspace
+            scheduleSave()
+            showToast("已从备份恢复数据（\(workspace.characters.count) 个角色，\(workspace.sessions.count) 个会话）")
+        }
+    }
+
+    // MARK: - Session Management (Single & Group Chat)
+
+    @discardableResult
+    func createSession(for character: CharacterCard, greetingIndex: Int = 0) -> ChatSession {
+        let persona = resolvedPersona()
+        let greetings = character.allGreetings
+        var initialMessages: [ChatMessage] = []
+        if !greetings.isEmpty {
+            let ctx = MacroContext(
+                charName: character.displayName,
+                userName: persona.name,
+                personaDescription: persona.description,
+                charDescription: character.description,
+                charPersonality: character.personality,
+                scenario: character.scenario,
+                chatVariables: [:],
+                globalVariables: workspace.globalVariables
+            )
+            let renderedSwipes = greetings.map { MacroEngine.renderReadOnly($0, context: ctx) }
+            let safeIdx = min(max(0, greetingIndex), renderedSwipes.count - 1)
+            initialMessages.append(ChatMessage(
+                role: .assistant,
+                senderName: character.displayName,
+                speakerCharacterId: character.id,
+                content: renderedSwipes[safeIdx],
+                swipes: renderedSwipes,
+                currentSwipeIndex: safeIdx
+            ))
+        }
+
+        let session = ChatSession(
+            title: character.displayName,
+            characterIds: [character.id],
+            isGroupChat: false,
+            messages: initialMessages,
+            presetId: character.defaultPresetId ?? workspace.activePresetId,
+            apiConnectionId: workspace.activeConnectionId,
+            personaId: workspace.activePersonaId,
+            themeId: character.defaultThemeId ?? workspace.activeThemeId,
+            attachedLorebookIds: character.embeddedLorebookId.map { [$0] } ?? []
+        )
+        workspace.sessions.insert(session, at: 0)
+        scheduleSave()
+        Haptics.light()
+        return session
+    }
+
+    @discardableResult
+    func createGroupSession(title: String, characters: [CharacterCard]) -> ChatSession {
+        let persona = resolvedPersona()
+        var initialMessages: [ChatMessage] = []
+        if let first = characters.first, let firstGreeting = first.allGreetings.first {
+            let ctx = MacroContext(charName: first.displayName, userName: persona.name)
+            let text = MacroEngine.renderReadOnly(firstGreeting, context: ctx)
+            initialMessages.append(ChatMessage(
+                role: .assistant,
+                senderName: first.displayName,
+                speakerCharacterId: first.id,
+                content: text
+            ))
+        }
+
+        let loreIds = characters.compactMap { $0.embeddedLorebookId }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = cleanTitle.isEmpty ? characters.map { $0.displayName }.joined(separator: " · ") : cleanTitle
+
+        let session = ChatSession(
+            title: resolvedTitle,
+            characterIds: characters.map { $0.id },
+            isGroupChat: true,
+            messages: initialMessages,
+            presetId: workspace.activePresetId,
+            apiConnectionId: workspace.activeConnectionId,
+            personaId: workspace.activePersonaId,
+            themeId: workspace.activeThemeId,
+            attachedLorebookIds: loreIds
+        )
+        workspace.sessions.insert(session, at: 0)
+        scheduleSave()
+        Haptics.light()
+        return session
+    }
+
+    func branchSession(from sessionId: UUID, upToMessageId: UUID) -> ChatSession? {
+        guard let original = workspace.sessions.first(where: { $0.id == sessionId }),
+              let cutIndex = original.messages.firstIndex(where: { $0.id == upToMessageId }) else {
+            return nil
+        }
+        var copy = original
+        copy.id = UUID()
+        copy.title = "\(original.title)（分支）"
+        copy.messages = Array(original.messages.prefix(cutIndex + 1))
+        copy.createdAt = Date()
+        copy.updatedAt = Date()
+        workspace.sessions.insert(copy, at: 0)
+        scheduleSave()
+        showToast("已从该楼层创建对话分支")
+        return copy
+    }
+
+    func deleteSession(id: UUID) {
+        stopGeneration(for: id)
+        workspace.sessions.removeAll(where: { $0.id == id })
+        scheduleSave()
+    }
+
+    func togglePinSession(id: UUID) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == id }) else { return }
+        workspace.sessions[idx].isPinned.toggle()
+        scheduleSave()
+        Haptics.selection()
+    }
+
+    // MARK: - Chat Messaging, Streaming, Swipe, Continue, Group Speaker
+
+    func sendUserMessage(
+        in sessionId: UUID,
+        text: String,
+        attachedImageData: [Data] = [],
+        designatedSpeakerId: UUID? = nil
+    ) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachedImageData.isEmpty else { return }
+
+        let persona = resolvedPersona(for: workspace.sessions[idx])
+        var savedImages: [String] = []
+        for data in attachedImageData {
+            if let name = storage.saveMedia(data, preferredExtension: "jpg") {
+                savedImages.append(name)
+            }
+        }
+
+        let activeChar = resolveSpeaker(in: workspace.sessions[idx], preferredId: designatedSpeakerId)
+        var macroCtx = MacroContext(
+            charName: activeChar?.displayName ?? "角色",
+            userName: persona.name,
+            chatVariables: workspace.sessions[idx].chatVariables,
+            globalVariables: workspace.globalVariables
+        )
+        let processedUserText = RegexEngine.apply(
+            workspace.regexScripts,
+            to: MacroEngine.render(trimmed, context: &macroCtx),
+            placement: .userInput,
+            forPrompt: false,
+            macroContext: &macroCtx
+        )
+
+        workspace.sessions[idx].chatVariables = macroCtx.chatVariables
+        workspace.globalVariables = macroCtx.globalVariables
+
+        let userMsg = ChatMessage(
+            role: .user,
+            senderName: persona.name,
+            content: processedUserText,
+            imageFileNames: savedImages
+        )
+        workspace.sessions[idx].messages.append(userMsg)
+        workspace.sessions[idx].updatedAt = Date()
+        scheduleSave()
+        Haptics.light()
+
+        generateAssistantReply(in: sessionId, mode: .newMessage, designatedSpeakerId: designatedSpeakerId)
+    }
+
+    func triggerGroupSpeakerReply(in sessionId: UUID, speakerId: UUID) {
+        generateAssistantReply(in: sessionId, mode: .newMessage, designatedSpeakerId: speakerId)
+    }
+
+    func regenerateLastMessage(in sessionId: UUID) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+              let last = workspace.sessions[idx].messages.last,
+              last.role == .assistant else {
+            return
+        }
+        generateAssistantReply(in: sessionId, mode: .newSwipe(messageId: last.id), designatedSpeakerId: last.speakerCharacterId)
+    }
+
+    func continueLastMessage(in sessionId: UUID) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+              let last = workspace.sessions[idx].messages.last,
+              last.role == .assistant else {
+            return
+        }
+        generateAssistantReply(in: sessionId, mode: .continueMessage(messageId: last.id), designatedSpeakerId: last.speakerCharacterId)
+    }
+
+    func stopGeneration(for sessionId: UUID) {
+        generationTasks[sessionId]?.cancel()
+        generationTasks[sessionId] = nil
+        isGeneratingSessionIds.remove(sessionId)
+    }
+
+    func swipeMessage(in sessionId: UUID, messageId: UUID, delta: Int) {
+        guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+              let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == messageId }) else {
+            return
+        }
+        let count = workspace.sessions[sIdx].messages[mIdx].swipes.count
+        guard count > 1 else { return }
+        let next = (workspace.sessions[sIdx].messages[mIdx].currentSwipeIndex + delta + count) % count
+        workspace.sessions[sIdx].messages[mIdx].currentSwipeIndex = next
+        scheduleSave()
+        Haptics.selection()
+    }
+
+    func updateMessageContent(in sessionId: UUID, messageId: UUID, newContent: String) {
+        guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+              let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == messageId }) else {
+            return
+        }
+        workspace.sessions[sIdx].messages[mIdx].content = newContent
+        workspace.sessions[sIdx].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func deleteMessage(in sessionId: UUID, messageId: UUID) {
+        guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        workspace.sessions[sIdx].messages.removeAll(where: { $0.id == messageId })
+        workspace.sessions[sIdx].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func generateMemorySummary(for sessionId: UUID) async {
+        guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        guard let connection = resolvedConnection(for: workspace.sessions[sIdx]) else {
+            showToast("请先配置 API 连接再生成长记忆总结", isError: true)
+            return
+        }
+        let session = workspace.sessions[sIdx]
+        let transcript = session.messages.suffix(24).map { "\($0.senderName): \($0.content)" }.joined(separator: "\n")
+        let prompt = [
+            AssembledPromptMessage(role: .system, content: "你是专业的剧情档案员。请将以下角色扮演对话提炼为简明、客观的中文长记忆摘要（200-350字），记录关键事件、关系变化、人物状态与未解伏笔。"),
+            AssembledPromptMessage(role: .user, content: "已有记忆：\n\(session.memorySummary)\n\n近期对话：\n\(transcript)")
+        ]
+        let summaryPreset = ChatPreset(name: "Summary", temperature: 0.4, maxResponseTokens: 600, maxContextTokens: 8192, streamResponse: false)
+        do {
+            let reply = try await LLMClient.sendOnce(connection: connection, preset: summaryPreset, messages: prompt, imageBase64Lookup: { _ in nil })
+            let cleaned = RegexEngine.extractThinking(from: reply.contentDelta, externalReasoning: reply.reasoningDelta).visibleContent
+            if let freshIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }), !cleaned.isEmpty {
+                workspace.sessions[freshIdx].memorySummary = cleaned
+                scheduleSave()
+                showToast("长记忆摘要已更新")
+            }
+        } catch {
+            showToast("生成总结失败：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    private enum GenerationMode {
+        case newMessage
+        case newSwipe(messageId: UUID)
+        case continueMessage(messageId: UUID)
+    }
+
+    private func resolveSpeaker(in session: ChatSession, preferredId: UUID?) -> CharacterCard? {
+        if let pid = preferredId, let c = character(for: pid) { return c }
+        let chars = characters(for: session)
+        guard !chars.isEmpty else { return nil }
+        if session.isGroupChat && chars.count > 1 {
+            let lastSpeaker = session.messages.last(where: { $0.role == .assistant })?.speakerCharacterId
+            if let last = lastSpeaker, let lastIdx = chars.firstIndex(where: { $0.id == last }) {
+                return chars[(lastIdx + 1) % chars.count]
+            }
+        }
+        return chars.first
+    }
+
+    private func generateAssistantReply(in sessionId: UUID, mode: GenerationMode, designatedSpeakerId: UUID?) {
+        stopGeneration(for: sessionId)
+
+        guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        guard let connection = resolvedConnection(for: workspace.sessions[sIdx]) else {
+            showToast("请先前往「设置 → API 连接」配置模型接口", isError: true)
+            return
+        }
+
+        let groupChars = characters(for: workspace.sessions[sIdx])
+        let speaker = resolveSpeaker(in: workspace.sessions[sIdx], preferredId: designatedSpeakerId)
+            ?? CharacterCard(name: workspace.sessions[sIdx].title)
+        let persona = resolvedPersona(for: workspace.sessions[sIdx])
+        let preset = resolvedPreset(for: workspace.sessions[sIdx])
+        let lorebooks = activeLorebooks(for: workspace.sessions[sIdx])
+
+        // Build prompt snapshot (for swipe regeneration, exclude the target assistant message being replaced)
+        var promptSession = workspace.sessions[sIdx]
+        var targetMessageId: UUID
+        var existingPrefix = ""
+
+        switch mode {
+        case .newMessage:
+            let placeholder = ChatMessage(
+                role: .assistant,
+                senderName: speaker.displayName,
+                speakerCharacterId: speaker.id,
+                content: ""
+            )
+            targetMessageId = placeholder.id
+            workspace.sessions[sIdx].messages.append(placeholder)
+
+        case .newSwipe(let msgId):
+            targetMessageId = msgId
+            if let mIdx = promptSession.messages.firstIndex(where: { $0.id == msgId }) {
+                promptSession.messages.remove(at: mIdx)
+            }
+            if let liveIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) {
+                workspace.sessions[sIdx].messages[liveIdx].appendSwipe("")
+            }
+
+        case .continueMessage(let msgId):
+            targetMessageId = msgId
+            if let liveIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) {
+                existingPrefix = workspace.sessions[sIdx].messages[liveIdx].content
+            }
+        }
+
+        let assembled = PromptAssembler.assemble(
+            session: promptSession,
+            activeCharacter: speaker,
+            groupCharacters: groupChars,
+            persona: persona,
+            preset: preset,
+            lorebooks: lorebooks,
+            regexScripts: workspace.regexScripts,
+            globalVariables: workspace.globalVariables,
+            isContinueMode: {
+                if case .continueMessage = mode { return true }
+                return false
+            }()
+        )
+
+        workspace.sessions[sIdx].chatVariables = assembled.updatedChatVariables
+        workspace.globalVariables = assembled.updatedGlobalVariables
+        lastEstimatedTokensBySession[sessionId] = assembled.estimatedPromptTokens
+        lastLoreCountBySession[sessionId] = assembled.triggeredLorebookCount
+        isGeneratingSessionIds.insert(sessionId)
+
+        let svc = self.storage
+        let regexScriptsSnapshot = workspace.regexScripts
+
+        let task = Task { [weak self] in
+            guard let self = self else { return }
+            var rawContent = existingPrefix
+            var rawReasoning = ""
+
+            let stream = LLMClient.streamCompletion(
+                connection: connection,
+                preset: preset,
+                messages: assembled.messages,
+                imageBase64Lookup: { fileName in
+                    svc.loadCompressedJPEGBase64(fileName: fileName)
+                }
+            )
+
+            do {
+                for try await delta in stream {
+                    if Task.isCancelled { break }
+                    rawContent += delta.contentDelta
+                    rawReasoning += delta.reasoningDelta
+
+                    let extracted = RegexEngine.extractThinking(from: rawContent, externalReasoning: rawReasoning)
+                    if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                       let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
+                        self.workspace.sessions[liveSIdx].messages[liveMIdx].content = extracted.visibleContent
+                        self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = extracted.thinking
+                    }
+                }
+
+                // Final pass: apply AI output regex & macro rendering
+                if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                   let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
+                    let extracted = RegexEngine.extractThinking(from: rawContent, externalReasoning: rawReasoning)
+                    var macroCtx = MacroContext(
+                        charName: speaker.displayName,
+                        userName: persona.name,
+                        chatVariables: self.workspace.sessions[liveSIdx].chatVariables,
+                        globalVariables: self.workspace.globalVariables
+                    )
+                    let finalVisible = RegexEngine.apply(
+                        regexScriptsSnapshot,
+                        to: extracted.visibleContent,
+                        placement: .aiOutput,
+                        forPrompt: false,
+                        macroContext: &macroCtx
+                    )
+                    self.workspace.sessions[liveSIdx].messages[liveMIdx].content = finalVisible
+                    self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = extracted.thinking
+                    self.workspace.sessions[liveSIdx].chatVariables = macroCtx.chatVariables
+                    self.workspace.globalVariables = macroCtx.globalVariables
+                    self.workspace.sessions[liveSIdx].updatedAt = Date()
+                    self.scheduleSave()
+                }
+            } catch {
+                if !Task.isCancelled {
+                    self.showToast(error.localizedDescription, isError: true)
+                    // Remove empty placeholder if nothing streamed
+                    if rawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                       let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
+                        if self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count > 1 {
+                            self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.removeLast()
+                            self.workspace.sessions[liveSIdx].messages[liveMIdx].currentSwipeIndex = max(0, self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count - 1)
+                        } else {
+                            self.workspace.sessions[liveSIdx].messages.remove(at: liveMIdx)
+                        }
+                    }
+                }
+            }
+
+            self.isGeneratingSessionIds.remove(sessionId)
+            self.generationTasks[sessionId] = nil
+        }
+
+        generationTasks[sessionId] = task
+    }
+
+    // MARK: - Character, Lorebook, Preset, Regex, Persona, Theme, API CRUD
+
+    func upsertCharacter(_ card: CharacterCard, avatarData: Data? = nil) {
+        var updated = card
+        updated.updatedAt = Date()
+        if let avatarData = avatarData {
+            let ext = PNGChunkCodec.isPNG(avatarData) ? "png" : "jpg"
+            updated.avatarFileName = storage.saveMedia(avatarData, preferredExtension: ext)
+        }
+        if let idx = workspace.characters.firstIndex(where: { $0.id == updated.id }) {
+            workspace.characters[idx] = updated
+        } else {
+            workspace.characters.insert(updated, at: 0)
+        }
+        scheduleSave()
+    }
+
+    func deleteCharacter(id: UUID) {
+        workspace.characters.removeAll(where: { $0.id == id })
+        scheduleSave()
+    }
+
+    func upsertLorebook(_ book: Lorebook) {
+        var updated = book
+        updated.updatedAt = Date()
+        if let idx = workspace.lorebooks.firstIndex(where: { $0.id == updated.id }) {
+            workspace.lorebooks[idx] = updated
+        } else {
+            workspace.lorebooks.insert(updated, at: 0)
+        }
+        scheduleSave()
+    }
+
+    func deleteLorebook(id: UUID) {
+        workspace.lorebooks.removeAll(where: { $0.id == id })
+        scheduleSave()
+    }
+
+    func upsertPreset(_ preset: ChatPreset) {
+        var updated = preset
+        updated.updatedAt = Date()
+        if let idx = workspace.presets.firstIndex(where: { $0.id == updated.id }) {
+            workspace.presets[idx] = updated
+        } else {
+            workspace.presets.insert(updated, at: 0)
+        }
+        scheduleSave()
+    }
+
+    func deletePreset(id: UUID) {
+        workspace.presets.removeAll(where: { $0.id == id })
+        if workspace.activePresetId == id {
+            workspace.activePresetId = workspace.presets.first?.id
+        }
+        scheduleSave()
+    }
+
+    func upsertRegex(_ script: RegexScript) {
+        if let idx = workspace.regexScripts.firstIndex(where: { $0.id == script.id }) {
+            workspace.regexScripts[idx] = script
+        } else {
+            workspace.regexScripts.insert(script, at: 0)
+        }
+        scheduleSave()
+    }
+
+    func deleteRegex(id: UUID) {
+        workspace.regexScripts.removeAll(where: { $0.id == id })
+        scheduleSave()
+    }
+
+    func upsertPersona(_ persona: UserPersona, avatarData: Data? = nil) {
+        var updated = persona
+        if let avatarData = avatarData {
+            updated.avatarFileName = storage.saveMedia(avatarData, preferredExtension: "jpg")
+        }
+        if let idx = workspace.personas.firstIndex(where: { $0.id == updated.id }) {
+            workspace.personas[idx] = updated
+        } else {
+            workspace.personas.insert(updated, at: 0)
+        }
+        if updated.isDefault || workspace.activePersonaId == nil {
+            workspace.activePersonaId = updated.id
+        }
+        scheduleSave()
+    }
+
+    func deletePersona(id: UUID) {
+        guard workspace.personas.count > 1 else {
+            showToast("至少保留一个用户身份", isError: true)
+            return
+        }
+        workspace.personas.removeAll(where: { $0.id == id })
+        if workspace.activePersonaId == id {
+            workspace.activePersonaId = workspace.personas.first?.id
+        }
+        scheduleSave()
+    }
+
+    func upsertConnection(_ connection: APIConnection) {
+        var updated = connection
+        updated.updatedAt = Date()
+        if let idx = workspace.apiConnections.firstIndex(where: { $0.id == updated.id }) {
+            workspace.apiConnections[idx] = updated
+        } else {
+            workspace.apiConnections.insert(updated, at: 0)
+        }
+        if updated.isDefault || workspace.activeConnectionId == nil {
+            workspace.activeConnectionId = updated.id
+        }
+        scheduleSave()
+    }
+
+    func deleteConnection(id: UUID) {
+        workspace.apiConnections.removeAll(where: { $0.id == id })
+        if workspace.activeConnectionId == id {
+            workspace.activeConnectionId = workspace.apiConnections.first?.id
+        }
+        scheduleSave()
+    }
+
+    func upsertTheme(_ theme: ChatTheme, backgroundData: Data? = nil) {
+        var updated = theme
+        if let bg = backgroundData {
+            updated.backgroundImageFileName = storage.saveMedia(bg, preferredExtension: "jpg")
+        }
+        if let idx = workspace.themes.firstIndex(where: { $0.id == updated.id }) {
+            workspace.themes[idx] = updated
+        } else {
+            workspace.themes.insert(updated, at: 0)
+        }
+        scheduleSave()
+    }
+
+    func duplicateTheme(_ theme: ChatTheme) -> ChatTheme {
+        var copy = theme
+        copy.id = UUID()
+        copy.name = "\(theme.name) 副本"
+        copy.isBuiltIn = false
+        workspace.themes.insert(copy, at: 0)
+        scheduleSave()
+        showToast("已复制主题「\(copy.name)」")
+        return copy
+    }
+
+    func deleteTheme(id: UUID) {
+        guard workspace.themes.count > 1 else { return }
+        workspace.themes.removeAll(where: { $0.id == id })
+        if workspace.activeThemeId == id {
+            workspace.activeThemeId = workspace.themes.first?.id
+        }
+        scheduleSave()
+    }
+
+    func cleanupUnusedMedia() {
+        let refs = storage.collectReferencedMedia(in: workspace)
+        let removed = storage.cleanupOrphanMedia(referencedFileNames: refs)
+        storageStats = storage.computeStats()
+        showToast("已清理 \(removed) 个未引用的图片缓存")
+    }
+}
