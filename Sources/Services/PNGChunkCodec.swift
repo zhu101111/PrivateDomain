@@ -195,7 +195,6 @@ enum PNGChunkCodec {
         let size = CGSize(width: 512, height: 512)
         let renderer = UIGraphicsImageRenderer(size: size)
         let image = renderer.image { ctx in
-            let rect = CGRect(origin: .zero, size: size)
             let colors = [
                 UIColor(red: 0.16, green: 0.14, blue: 0.30, alpha: 1).cgColor,
                 UIColor(red: 0.36, green: 0.24, blue: 0.56, alpha: 1).cgColor

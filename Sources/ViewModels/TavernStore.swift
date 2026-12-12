@@ -705,9 +705,12 @@ final class TavernStore: ObservableObject {
         }
         let session = workspace.sessions[sIdx]
         let transcript = session.messages.suffix(24).map { "\($0.senderName): \($0.content)" }.joined(separator: "\n")
+        let systemPrompt = session.memorySummaryPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ChatSession.defaultMemorySummaryPrompt
+            : session.memorySummaryPrompt
         let prompt = [
-            AssembledPromptMessage(role: .system, content: "你是专业的剧情档案员。请将以下角色扮演对话提炼为简明、客观的中文长记忆摘要，每行一条核心记忆，记录关键事件、关系进展、人物状态与伏笔。"),
-            AssembledPromptMessage(role: .user, content: "已有长记忆：\n\(session.memorySummary)\n\n近期对话：\n\(transcript)")
+            AssembledPromptMessage(role: .system, content: systemPrompt),
+            AssembledPromptMessage(role: .user, content: "【已有连续性档案】\n\(session.memorySummary.isEmpty ? "无" : session.memorySummary)\n\n【最新虚构剧本片段】\n\(transcript)\n\n请合并并更新上述档案条目，每行一条客观中文记录。")
         ]
         let summaryPreset = ChatPreset(name: "Summary", temperature: 0.4, maxResponseTokens: 600, maxContextTokens: 8192, streamResponse: false)
         do {

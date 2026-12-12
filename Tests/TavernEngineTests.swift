@@ -387,9 +387,9 @@ final class TavernEngineTests: XCTestCase {
             title: "路由测试",
             characterIds: [],
             apiConnectionId: storyConn.id,
-            htmlRendererConnectionId: htmlConn.id,
             memorySummaryModelSource: .storyModel,
-            memorySummaryConnectionId: memoryConn.id
+            memorySummaryConnectionId: memoryConn.id,
+            htmlRendererConnectionId: htmlConn.id
         )
         XCTAssertEqual(store.resolvedMemorySummaryConnection(for: session)?.id, storyConn.id)
 
@@ -403,5 +403,12 @@ final class TavernEngineTests: XCTestCase {
         session.htmlRendererConnectionId = nil
         session.memorySummaryModelSource = .htmlRendererModel
         XCTAssertEqual(store.resolvedMemorySummaryConnection(for: session)?.id, storyConn.id)
+    }
+
+    func testDefaultMemorySummaryPromptUsesNeutralArchivistFraming() throws {
+        let session = try JSONDecoder().decode(ChatSession.self, from: Data("{\"title\":\"旧存档\"}".utf8))
+        XCTAssertFalse(session.memorySummaryPrompt.isEmpty)
+        XCTAssertTrue(session.memorySummaryPrompt.contains("虚构文学连续性档案员"))
+        XCTAssertTrue(session.memorySummaryPrompt.contains("中性"))
     }
 }

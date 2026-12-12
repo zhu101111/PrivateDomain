@@ -815,7 +815,7 @@ private struct SessionLongMemorySheet: View {
 
                         Section {
                             TextEditor(text: $store.workspace.sessions[idx].memorySummary)
-                                .frame(minHeight: 180)
+                                .frame(minHeight: 170)
                         } header: {
                             Text("长记忆内容")
                         } footer: {
@@ -824,6 +824,29 @@ private struct SessionLongMemorySheet: View {
                                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                                 .count
                             Text("可随时手改记忆内容，每行一条，共 \(lineCount) 条。")
+                        }
+
+                        Section {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("总结系统提示词（支持自定义高包容度模板）")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Button("恢复默认") {
+                                        store.workspace.sessions[idx].memorySummaryPrompt = ChatSession.defaultMemorySummaryPrompt
+                                        Haptics.selection()
+                                    }
+                                    .font(.caption2)
+                                }
+                                TextEditor(text: $store.workspace.sessions[idx].memorySummaryPrompt)
+                                    .font(.caption)
+                                    .frame(minHeight: 130)
+                            }
+                        } header: {
+                            Text("总结提示词配置")
+                        } footer: {
+                            Text("默认采用客观中立的虚构文学档案员视角，面对亲密、冲突或高张力剧情以中性大纲方式如实记录进展，减少模型拒答。")
                         }
                     }
 

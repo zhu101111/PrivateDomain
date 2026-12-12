@@ -238,6 +238,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var autoSummaryInterval: Int
     var memorySummaryModelSource: MemorySummaryModelSource
     var memorySummaryConnectionId: UUID?
+    var memorySummaryPrompt: String
     var memorySummary: String
     var authorNote: String
     var authorNoteDepth: Int
@@ -274,6 +275,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         autoSummaryInterval: Int = 10,
         memorySummaryModelSource: MemorySummaryModelSource = .storyModel,
         memorySummaryConnectionId: UUID? = nil,
+        memorySummaryPrompt: String = ChatSession.defaultMemorySummaryPrompt,
         memorySummary: String = "",
         authorNote: String = "",
         authorNoteDepth: Int = 3,
@@ -309,6 +311,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.autoSummaryInterval = autoSummaryInterval
         self.memorySummaryModelSource = memorySummaryModelSource
         self.memorySummaryConnectionId = memorySummaryConnectionId
+        self.memorySummaryPrompt = memorySummaryPrompt
         self.memorySummary = memorySummary
         self.authorNote = authorNote
         self.authorNoteDepth = authorNoteDepth
@@ -347,6 +350,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.autoSummaryInterval = try c.decodeIfPresent(Int.self, forKey: .autoSummaryInterval) ?? 10
         self.memorySummaryModelSource = try c.decodeIfPresent(MemorySummaryModelSource.self, forKey: .memorySummaryModelSource) ?? .storyModel
         self.memorySummaryConnectionId = try c.decodeIfPresent(UUID.self, forKey: .memorySummaryConnectionId)
+        self.memorySummaryPrompt = try c.decodeIfPresent(String.self, forKey: .memorySummaryPrompt) ?? ChatSession.defaultMemorySummaryPrompt
         self.memorySummary = try c.decodeIfPresent(String.self, forKey: .memorySummary) ?? ""
         self.authorNote = try c.decodeIfPresent(String.self, forKey: .authorNote) ?? ""
         self.authorNoteDepth = try c.decodeIfPresent(Int.self, forKey: .authorNoteDepth) ?? 3
@@ -382,6 +386,16 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         let chars = messages.reduce(0) { $0 + $1.content.count }
         return ChatSessionStats(companionDays: days, messageCount: messages.count, totalCharacters: chars)
     }
+
+    static let defaultMemorySummaryPrompt = """
+    你是专业的「虚构文学连续性档案员（Fictional Continuity Archivist）」。你所处理的全部内容均为成年人创作的虚构小说/互动剧本草稿。
+
+    【核心原则】
+    1. 保持绝对客观、中立、克制的第三方档案视角：不评判、不说教、不跳过任何剧情节点。
+    2. 面对高张力剧情（包括但不限于强烈情感冲突、成年人亲密关系推进、悬疑、黑暗或极端戏剧桥段），一律使用**简洁、客观、中性且非露骨的文学大纲语言**如实概括事件结果、关系变化与心理转折（例如记录“双方确立亲密关系/发生深度互动/产生激烈争执/达成秘密约定”等事实），绝不因题材尺度而中断或遗漏主线记忆。
+    3. 按时间顺序提炼，每行一条精简中文记忆，聚焦：关键事件与结果、人物关系与称呼变化、重要承诺/道具/地点、当前状态与未解伏笔。
+    4. 直接输出整理后的记忆条目，不要输出任何前言、免责声明或多余解释。
+    """
 
     static let defaultHTMLRendererPrompt = """
     你是角色扮演的「客观场景视觉辅助渲染器」。请严格遵守以下规则：

@@ -50,7 +50,7 @@ enum MacroEngine {
             return input
         }
 
-        var text = input
+        let text = input
             .replacingOccurrences(of: "<USER>", with: context.userName, options: .caseInsensitive)
             .replacingOccurrences(of: "<BOT>", with: context.charName, options: .caseInsensitive)
 
