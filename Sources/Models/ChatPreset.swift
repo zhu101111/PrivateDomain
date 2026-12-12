@@ -111,6 +111,9 @@ struct ChatPreset: Identifiable, Codable, Hashable, Sendable {
     var maxResponseTokens: Int
     var maxContextTokens: Int
     var streamResponse: Bool
+    var autoContinueEnabled: Bool
+    var targetMinWordCount: Int
+    var maxAutoContinueRounds: Int
     var promptBlocks: [PromptBlock]
     var isBuiltIn: Bool
     var updatedAt: Date
@@ -127,6 +130,9 @@ struct ChatPreset: Identifiable, Codable, Hashable, Sendable {
         maxResponseTokens: Int = 1200,
         maxContextTokens: Int = 16384,
         streamResponse: Bool = true,
+        autoContinueEnabled: Bool = false,
+        targetMinWordCount: Int = 2000,
+        maxAutoContinueRounds: Int = 5,
         promptBlocks: [PromptBlock] = ChatPreset.defaultBlocks(),
         isBuiltIn: Bool = false,
         updatedAt: Date = Date()
@@ -142,6 +148,9 @@ struct ChatPreset: Identifiable, Codable, Hashable, Sendable {
         self.maxResponseTokens = maxResponseTokens
         self.maxContextTokens = maxContextTokens
         self.streamResponse = streamResponse
+        self.autoContinueEnabled = autoContinueEnabled
+        self.targetMinWordCount = targetMinWordCount
+        self.maxAutoContinueRounds = maxAutoContinueRounds
         self.promptBlocks = promptBlocks
         self.isBuiltIn = isBuiltIn
         self.updatedAt = updatedAt
@@ -160,6 +169,9 @@ struct ChatPreset: Identifiable, Codable, Hashable, Sendable {
         self.maxResponseTokens = try c.decodeIfPresent(Int.self, forKey: .maxResponseTokens) ?? 1200
         self.maxContextTokens = try c.decodeIfPresent(Int.self, forKey: .maxContextTokens) ?? 16384
         self.streamResponse = try c.decodeIfPresent(Bool.self, forKey: .streamResponse) ?? true
+        self.autoContinueEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoContinueEnabled) ?? false
+        self.targetMinWordCount = try c.decodeIfPresent(Int.self, forKey: .targetMinWordCount) ?? 2000
+        self.maxAutoContinueRounds = try c.decodeIfPresent(Int.self, forKey: .maxAutoContinueRounds) ?? 5
         self.promptBlocks = try c.decodeIfPresent([PromptBlock].self, forKey: .promptBlocks) ?? ChatPreset.defaultBlocks()
         self.isBuiltIn = try c.decodeIfPresent(Bool.self, forKey: .isBuiltIn) ?? false
         self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()

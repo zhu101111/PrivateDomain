@@ -29,29 +29,50 @@ extension Color {
 }
 
 enum TavoPalette {
-    static let surfaceDark = Color(hex: "#121215")
-    static let drawerDark = Color(hex: "#17171B")
-    static let cardDark = Color(hex: "#212127")
-    static let dividerDark = Color.white.opacity(0.08)
+    // 5-tone Obsidian Silk & Warm Champagne Gold system
+    static let surfaceDark = Color(hex: "#0B0B0F")
+    static let drawerDark = Color(hex: "#121218")
+    static let cardDark = Color(hex: "#1A1A22")
+    static let cardElevated = Color(hex: "#23232E")
+    static let dividerDark = Color.white.opacity(0.07)
+    static let hairline = Color.white.opacity(0.09)
+
+    static let champagne = Color(hex: "#D9B073")
+    static let champagneSoft = Color(hex: "#EBD0A0")
+    static let champagneInk = Color(hex: "#17141C")
+    static let plumMuted = Color(hex: "#8E82AD")
+
+    static let textPrimary = Color(hex: "#F4F2EC")
+    static let textSecondary = Color(hex: "#9B98A6")
+    static let textTertiary = Color(hex: "#6B6878")
+
     static let primaryGradient = LinearGradient(
-        colors: [Color(hex: "#7C3AED"), Color(hex: "#A855F7"), Color(hex: "#F59E0B")],
+        colors: [Color(hex: "#E6C78E"), Color(hex: "#CFA15E")],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    static let brandTextGradient = LinearGradient(
+        colors: [Color(hex: "#F5E4C3"), Color(hex: "#D9B073")],
         startPoint: .leading,
         endPoint: .trailing
     )
-    static let brandTextGradient = LinearGradient(
-        colors: [Color(hex: "#818CF8"), Color(hex: "#C084FC"), Color(hex: "#F59E0B")],
-        startPoint: .leading,
-        endPoint: .trailing
+
+    static let ambientCanvasGradient = LinearGradient(
+        colors: [Color(hex: "#0B0B0F"), Color(hex: "#12111A"), Color(hex: "#0D0C12")],
+        startPoint: .top,
+        endPoint: .bottom
     )
 }
 
 struct ScalePressButtonStyle: ButtonStyle {
-    var scale: CGFloat = 0.965
+    var scale: CGFloat = 0.968
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1.0)
-            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
     }
 }
 
@@ -64,12 +85,68 @@ struct GradientIconBadge: View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
                 .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(
+                    RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                        .stroke(Color.white.opacity(0.16), lineWidth: 0.6)
+                )
             Image(systemName: systemName)
-                .font(.system(size: size * 0.48, weight: .semibold))
+                .font(.system(size: size * 0.45, weight: .semibold))
                 .foregroundColor(.white)
         }
         .frame(width: size, height: size)
-        .shadow(color: colors.first?.opacity(0.28) ?? .clear, radius: 5, x: 0, y: 2)
+    }
+}
+
+struct VelvetCard<Content: View>: View {
+    var padding: CGFloat = 14
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .padding(padding)
+            .background(TavoPalette.cardDark)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(TavoPalette.hairline, lineWidth: 0.6)
+            )
+    }
+}
+
+struct ChampagnePillButton: View {
+    let title: String
+    var icon: String? = nil
+    var fullWidth: Bool = true
+    var isDisabled: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let icon = icon {
+                    Image(systemName: icon)
+                        .font(.subheadline.weight(.semibold))
+                }
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .foregroundColor(isDisabled ? TavoPalette.textTertiary : TavoPalette.champagneInk)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .padding(.horizontal, fullWidth ? 16 : 16)
+            .padding(.vertical, fullWidth ? 13 : 8)
+            .background(
+                Group {
+                    if isDisabled {
+                        TavoPalette.cardElevated
+                    } else {
+                        TavoPalette.primaryGradient
+                    }
+                }
+            )
+            .clipShape(Capsule())
+        }
+        .disabled(isDisabled)
+        .buttonStyle(ScalePressButtonStyle())
     }
 }
 
@@ -82,30 +159,29 @@ struct EmptyStateCard: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            GradientIconBadge(
-                systemName: icon,
-                colors: [Color(hex: "#7C3AED"), Color(hex: "#F59E0B")],
-                size: 54
-            )
+            ZStack {
+                Circle()
+                    .fill(TavoPalette.champagne.opacity(0.10))
+                    .frame(width: 68, height: 68)
+                Circle()
+                    .stroke(TavoPalette.champagne.opacity(0.26), lineWidth: 0.8)
+                    .frame(width: 68, height: 68)
+                Image(systemName: icon)
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundColor(TavoPalette.champagne)
+            }
             Text(title)
                 .font(.headline)
+                .foregroundColor(TavoPalette.textPrimary)
             Text(subtitle)
-                .font(.subheadline)
-                .foregroundColor(.secondary)
+                .font(.footnote)
+                .foregroundColor(TavoPalette.textSecondary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+                .lineSpacing(3)
+                .padding(.horizontal, 28)
             if let actionTitle = actionTitle, let action = action {
-                Button(action: action) {
-                    Text(actionTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 10)
-                        .background(TavoPalette.primaryGradient)
-                        .foregroundColor(.white)
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(ScalePressButtonStyle())
-                .padding(.top, 4)
+                ChampagnePillButton(title: actionTitle, fullWidth: false, action: action)
+                    .padding(.top, 4)
             }
         }
         .padding(.vertical, 36)

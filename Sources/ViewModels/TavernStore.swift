@@ -11,10 +11,12 @@ final class TavernStore: ObservableObject {
     @Published var workspace: TavernWorkspaceData
     @Published var isLoaded: Bool = false
     @Published var isGeneratingSessionIds: Set<UUID> = []
+    @Published var autoContinueProgressBySession: [UUID: AutoContinueProgress] = [:]
     @Published var lastEstimatedTokensBySession: [UUID: Int] = [:]
     @Published var lastLoreCountBySession: [UUID: Int] = [:]
     @Published var toast: ToastBanner?
-    @Published var storageStats: StorageStats = StorageStats(workspaceBytes: 0, mediaBytes: 0, mediaFileCount: 0)
+    @Published var storageStats: StorageStats = StorageStats(workspaceBytes: 0, mediaBytes: 0, mediaFileCount: 0, dropFolderFileCount: 0)
+    @Published var pendingFolderImportCount: Int = 0
 
     let storage: StorageService
     private var generationTasks: [UUID: Task<Void, Never>] = [:]
@@ -43,6 +45,7 @@ final class TavernStore: ObservableObject {
                     self.scheduleSave()
                 }
                 self.storageStats = stats
+                self.refreshPendingFolderCount()
                 self.isLoaded = true
             }
         }
@@ -240,7 +243,56 @@ final class TavernStore: ObservableObject {
         }
     }
 
-    private func applyImportPayload(_ payload: TavernImportPayload, targetSessionId: UUID?) {
+    func refreshPendingFolderCount() {
+        let known = Set(workspace.importedFolderFingerprints)
+        let candidates = storage.listDropFolderCandidates()
+        pendingFolderImportCount = candidates.filter { !known.contains($0.fingerprint) }.count
+    }
+
+    @discardableResult
+    func scanDedicatedFolders(forceRescan: Bool = false) -> (imported: Int, skipped: Int, failed: Int) {
+        let candidates = storage.listDropFolderCandidates()
+        var known = forceRescan ? Set<String>() : Set(workspace.importedFolderFingerprints)
+        var imported = 0
+        var skipped = 0
+        var failed = 0
+
+        for item in candidates {
+            if known.contains(item.fingerprint) {
+                skipped += 1
+                continue
+            }
+            guard let data = try? Data(contentsOf: item.url) else {
+                failed += 1
+                continue
+            }
+            do {
+                let payload = try TavernFormatParser.parseFile(data: data, fileName: item.fileName)
+                applyImportPayload(payload, targetSessionId: nil, silent: true)
+                known.insert(item.fingerprint)
+                imported += 1
+            } catch {
+                failed += 1
+            }
+        }
+
+        workspace.importedFolderFingerprints = Array(known).sorted()
+        storageStats = storage.computeStats()
+        refreshPendingFolderCount()
+        scheduleSave()
+
+        if imported > 0 {
+            let failNote = failed > 0 ? "，\(failed) 个跳过/不支持" : ""
+            showToast("已从专属文件夹导入 \(imported) 个新文件\(failNote)")
+        } else if failed > 0 {
+            showToast("扫描完成：\(failed) 个文件无法解析，请确认格式", isError: true)
+        } else {
+            showToast("专属文件夹已是最新状态（共 \(candidates.count) 个文件）")
+        }
+        return (imported, skipped, failed)
+    }
+
+    private func applyImportPayload(_ payload: TavernImportPayload, targetSessionId: UUID?, silent: Bool = false) {
         switch payload {
         case .character(var parsed):
             if let avatarData = parsed.avatarData {
@@ -269,30 +321,40 @@ final class TavernStore: ObservableObject {
 
             workspace.characters.insert(parsed.character, at: 0)
             scheduleSave()
-            showToast("已导入角色「\(parsed.character.displayName)」[\(parsed.character.sourceSpec.displayLabel)]\(loreNote)")
+            if !silent {
+                showToast("已导入角色「\(parsed.character.displayName)」[\(parsed.character.sourceSpec.displayLabel)]\(loreNote)")
+            }
 
         case .lorebook(let book):
             workspace.lorebooks.insert(book, at: 0)
             scheduleSave()
-            showToast("已导入世界书「\(book.name)」（\(book.entries.count) 条条目）")
+            if !silent {
+                showToast("已导入世界书「\(book.name)」（\(book.entries.count) 条条目）")
+            }
 
         case .preset(let preset):
             workspace.presets.insert(preset, at: 0)
             workspace.activePresetId = preset.id
             scheduleSave()
-            showToast("已导入并启用预设「\(preset.name)」")
+            if !silent {
+                showToast("已导入并启用预设「\(preset.name)」")
+            }
 
         case .regexScripts(let scripts):
             workspace.regexScripts.insert(contentsOf: scripts, at: 0)
             scheduleSave()
-            showToast("已导入 \(scripts.count) 条正则脚本")
+            if !silent {
+                showToast("已导入 \(scripts.count) 条正则脚本")
+            }
 
         case .chatHistory(let history):
             if let sid = targetSessionId, let idx = workspace.sessions.firstIndex(where: { $0.id == sid }) {
                 workspace.sessions[idx].messages = history.messages
                 workspace.sessions[idx].updatedAt = Date()
                 scheduleSave()
-                showToast("已导入 \(history.messages.count) 条聊天记录到当前会话")
+                if !silent {
+                    showToast("已导入 \(history.messages.count) 条聊天记录到当前会话")
+                }
             } else {
                 let matchedChar = history.characterName.flatMap { name in
                     workspace.characters.first(where: { $0.name.localizedCaseInsensitiveContains(name) })
@@ -312,14 +374,18 @@ final class TavernStore: ObservableObject {
                 workspace.sessions.insert(session, at: 0)
                 workspace.activeSessionId = session.id
                 scheduleSave()
-                showToast("已导入 \(history.messages.count) 条聊天记录为新会话")
+                if !silent {
+                    showToast("已导入 \(history.messages.count) 条聊天记录为新会话")
+                }
             }
 
         case .theme(let theme):
             workspace.themes.insert(theme, at: 0)
             workspace.activeThemeId = theme.id
             scheduleSave()
-            showToast("已导入并应用主题「\(theme.name)」")
+            if !silent {
+                showToast("已导入并应用主题「\(theme.name)」")
+            }
 
         case .backup(let bundle):
             storage.restoreMedia(from: bundle)
@@ -328,7 +394,9 @@ final class TavernStore: ObservableObject {
                 workspace.activeSessionId = workspace.sessions.first?.id
             }
             scheduleSave()
-            showToast("已从备份恢复数据（\(workspace.characters.count) 个角色，\(workspace.sessions.count) 个会话）")
+            if !silent {
+                showToast("已从备份恢复数据（\(workspace.characters.count) 个角色，\(workspace.sessions.count) 个会话）")
+            }
         }
     }
 
@@ -577,6 +645,7 @@ final class TavernStore: ObservableObject {
         generationTasks[sessionId]?.cancel()
         generationTasks[sessionId] = nil
         isGeneratingSessionIds.remove(sessionId)
+        autoContinueProgressBySession.removeValue(forKey: sessionId)
     }
 
     func swipeMessage(in sessionId: UUID, messageId: UUID, delta: Int) {
@@ -742,53 +811,150 @@ final class TavernStore: ObservableObject {
         isGeneratingSessionIds.insert(sessionId)
 
         let svc = self.storage
+        let sessionSnapshot = workspace.sessions[sIdx]
+        let targetMinChars = sessionSnapshot.targetMinWordCountOverride ?? (preset.autoContinueEnabled ? preset.targetMinWordCount : 0)
+        let configuredMaxRounds = max(1, min(10, sessionSnapshot.maxAutoContinueRoundsOverride ?? preset.maxAutoContinueRounds))
+        let totalRounds = targetMinChars > 0 ? configuredMaxRounds : 1
+        let htmlRendererConn = sessionSnapshot.htmlRendererConnectionId.flatMap { cid in
+            workspace.apiConnections.first(where: { $0.id == cid })
+        }
+        let htmlRendererPrompt = sessionSnapshot.htmlRendererPrompt
+        let htmlTriggersStoryContinue = sessionSnapshot.htmlTriggersStoryContinue
+        let previousStateDigest = sessionSnapshot.messages.reversed().first(where: { !$0.stateDigest.isEmpty })?.stateDigest ?? ""
+        let basePromptSession = promptSession
 
         let task = Task { [weak self] in
             guard let self = self else { return }
-            var rawContent = existingPrefix
-            var rawReasoning = ""
+            var accumulatedVisible = existingPrefix
+            var accumulatedReasoning = ""
             var lastError: Error?
-            var succeeded = false
+            var succeededAnyRound = false
 
-            for conn in candidateConnections {
+            for round in 1...totalRounds {
                 if Task.isCancelled { break }
-                rawContent = existingPrefix
-                rawReasoning = ""
 
-                let stream = LLMClient.streamCompletion(
-                    connection: conn,
-                    preset: preset,
-                    messages: assembled.messages,
-                    imageBase64Lookup: { fileName in
-                        svc.loadCompressedJPEGBase64(fileName: fileName)
+                let roundMessages: [AssembledPromptMessage]
+                if round == 1 {
+                    roundMessages = assembled.messages
+                } else {
+                    let currentCount = AutoContinueMerger.visibleCharacterCount(accumulatedVisible)
+                    if currentCount >= targetMinChars {
+                        break
                     }
-                )
+                    let remaining = max(200, targetMinChars - currentCount)
+                    self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
+                        currentRound: round,
+                        maxRounds: totalRounds,
+                        currentCharacters: currentCount,
+                        targetCharacters: targetMinChars
+                    )
 
-                do {
-                    for try await delta in stream {
-                        if Task.isCancelled { break }
-                        rawContent += delta.contentDelta
-                        rawReasoning += delta.reasoningDelta
+                    var nextSession = basePromptSession
+                    nextSession.messages.append(ChatMessage(
+                        role: .assistant,
+                        senderName: speaker.displayName,
+                        speakerCharacterId: speaker.id,
+                        content: accumulatedVisible
+                    ))
+                    var nextAssembled = PromptAssembler.assemble(
+                        session: nextSession,
+                        activeCharacter: speaker,
+                        groupCharacters: groupChars,
+                        persona: persona,
+                        preset: preset,
+                        lorebooks: lorebooks,
+                        regexScripts: activeRegex,
+                        globalVariables: self.workspace.globalVariables,
+                        isContinueMode: false
+                    )
+                    let isFinalRound = (round == totalRounds)
+                    let pacingGuide = isFinalRound
+                        ? "这是本轮长文创作的最后一段，请自然承接上文推进并在完整收束本幕情绪后落笔。"
+                        : "请直接承接上文继续展开细节、对话与动作描写，严禁提前总结或草草收尾。"
+                    nextAssembled.messages.append(AssembledPromptMessage(
+                        role: .user,
+                        content: "[Agent 连续创作第 \(round)/\(totalRounds) 轮请求：当前已生成约 \(currentCount) 字，目标不少于 \(targetMinChars) 字（还差约 \(remaining) 字）。严禁重复已写过的句子；\(pacingGuide)]"
+                    ))
+                    roundMessages = nextAssembled.messages
+                }
 
-                        let extracted = RegexEngine.extractThinking(from: rawContent, externalReasoning: rawReasoning)
-                        if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
-                           let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
-                            self.workspace.sessions[liveSIdx].messages[liveMIdx].content = extracted.visibleContent
-                            self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = extracted.thinking
-                        }
-                    }
-                    succeeded = true
-                    break
-                } catch {
-                    lastError = error
+                let prefixBeforeRound = accumulatedVisible
+                let reasoningBeforeRound = accumulatedReasoning
+                var roundRawContent = ""
+                var roundRawReasoning = ""
+                var roundSucceeded = false
+
+                for conn in candidateConnections {
                     if Task.isCancelled { break }
+                    roundRawContent = ""
+                    roundRawReasoning = ""
+
+                    let stream = LLMClient.streamCompletion(
+                        connection: conn,
+                        preset: preset,
+                        messages: roundMessages,
+                        imageBase64Lookup: { fileName in
+                            svc.loadCompressedJPEGBase64(fileName: fileName)
+                        }
+                    )
+
+                    do {
+                        for try await delta in stream {
+                            if Task.isCancelled { break }
+                            roundRawContent += delta.contentDelta
+                            roundRawReasoning += delta.reasoningDelta
+
+                            let extracted = RegexEngine.extractThinking(from: roundRawContent, externalReasoning: roundRawReasoning)
+                            let mergedVisible = (round == 1 && prefixBeforeRound.isEmpty)
+                                ? extracted.visibleContent
+                                : AutoContinueMerger.merge(existing: prefixBeforeRound, continuation: extracted.visibleContent)
+                            let mergedReasoning = [reasoningBeforeRound, extracted.thinking]
+                                .filter { !$0.isEmpty }
+                                .joined(separator: "\n\n")
+
+                            accumulatedVisible = mergedVisible
+                            accumulatedReasoning = mergedReasoning
+
+                            if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                               let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
+                                self.workspace.sessions[liveSIdx].messages[liveMIdx].content = mergedVisible
+                                self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = mergedReasoning
+                            }
+                            if targetMinChars > 0 {
+                                self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
+                                    currentRound: round,
+                                    maxRounds: totalRounds,
+                                    currentCharacters: AutoContinueMerger.visibleCharacterCount(mergedVisible),
+                                    targetCharacters: targetMinChars
+                                )
+                            }
+                        }
+                        roundSucceeded = true
+                        break
+                    } catch {
+                        lastError = error
+                        if Task.isCancelled { break }
+                    }
+                }
+
+                if roundSucceeded {
+                    succeededAnyRound = true
+                    let addedChars = AutoContinueMerger.visibleCharacterCount(accumulatedVisible) - AutoContinueMerger.visibleCharacterCount(prefixBeforeRound)
+                    if targetMinChars <= 0 || AutoContinueMerger.visibleCharacterCount(accumulatedVisible) >= targetMinChars {
+                        break
+                    }
+                    // Stop gracefully if the model produced almost no new content
+                    if round > 1 && addedChars < 12 {
+                        break
+                    }
+                } else {
+                    break
                 }
             }
 
-            if succeeded {
+            if succeededAnyRound {
                 if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
                    let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
-                    let extracted = RegexEngine.extractThinking(from: rawContent, externalReasoning: rawReasoning)
                     var macroCtx = MacroContext(
                         charName: speaker.displayName,
                         userName: persona.name,
@@ -797,28 +963,121 @@ final class TavernStore: ObservableObject {
                     )
                     let finalVisible = RegexEngine.apply(
                         activeRegex,
-                        to: extracted.visibleContent,
+                        to: accumulatedVisible,
                         placement: .aiOutput,
                         forPrompt: false,
                         macroContext: &macroCtx
                     )
                     self.workspace.sessions[liveSIdx].messages[liveMIdx].content = finalVisible
-                    self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = extracted.thinking
+                    self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = accumulatedReasoning
                     self.workspace.sessions[liveSIdx].chatVariables = macroCtx.chatVariables
                     self.workspace.globalVariables = macroCtx.globalVariables
                     self.workspace.sessions[liveSIdx].updatedAt = Date()
                     self.scheduleSave()
 
-                    // Trigger auto long-memory summary if interval reached
-                    let liveSession = self.workspace.sessions[liveSIdx]
-                    let userTurnCount = liveSession.messages.filter { $0.role == .user }.count
-                    if liveSession.longMemoryEnabled && liveSession.autoSummaryInterval > 0 && userTurnCount > 0 && (userTurnCount % liveSession.autoSummaryInterval == 0) {
-                        Task { await self.generateMemorySummary(for: sessionId) }
+                    // Stage 2 (Optional): Dedicated HTML Renderer Model (zero context pollution)
+                    if let htmlConn = htmlRendererConn, !Task.isCancelled, !finalVisible.isEmpty {
+                        self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
+                            currentRound: 1,
+                            maxRounds: htmlTriggersStoryContinue ? 2 : 1,
+                            currentCharacters: AutoContinueMerger.visibleCharacterCount(finalVisible),
+                            targetCharacters: targetMinChars,
+                            phaseLabel: "HTML 渲染模型生成界面中"
+                        )
+
+                        let rendered = await self.invokeDedicatedHTMLRenderer(
+                            connection: htmlConn,
+                            systemInstruction: htmlRendererPrompt,
+                            characterName: speaker.displayName,
+                            userName: persona.name,
+                            previousStateDigest: previousStateDigest,
+                            latestStoryText: finalVisible
+                        )
+
+                        if let rendered = rendered,
+                           let sIdx2 = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                           let mIdx2 = self.workspace.sessions[sIdx2].messages.firstIndex(where: { $0.id == targetMessageId }) {
+                            self.workspace.sessions[sIdx2].messages[mIdx2].renderedHTML = rendered.html
+                            self.workspace.sessions[sIdx2].messages[mIdx2].stateDigest = rendered.stateDigest
+                            self.scheduleSave()
+
+                            // Stage 3 (Optional): HTML output finished -> trigger story model to continue seamlessly with compact state digest only
+                            if htmlTriggersStoryContinue && !Task.isCancelled {
+                                self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
+                                    currentRound: 2,
+                                    maxRounds: 2,
+                                    currentCharacters: AutoContinueMerger.visibleCharacterCount(finalVisible),
+                                    targetCharacters: targetMinChars,
+                                    phaseLabel: "HTML 完成，激发剧情模型继续创作"
+                                )
+
+                                var followUpSession = basePromptSession
+                                followUpSession.messages.append(ChatMessage(
+                                    role: .assistant,
+                                    senderName: speaker.displayName,
+                                    speakerCharacterId: speaker.id,
+                                    content: finalVisible,
+                                    stateDigest: rendered.stateDigest
+                                ))
+                                var followUpAssembled = PromptAssembler.assemble(
+                                    session: followUpSession,
+                                    activeCharacter: speaker,
+                                    groupCharacters: groupChars,
+                                    persona: persona,
+                                    preset: preset,
+                                    lorebooks: lorebooks,
+                                    regexScripts: activeRegex,
+                                    globalVariables: self.workspace.globalVariables,
+                                    isContinueMode: false
+                                )
+                                followUpAssembled.messages.append(AssembledPromptMessage(
+                                    role: .user,
+                                    content: "[场景界面已同步更新。请结合最新状态摘要紧接上文自然继续推进故事，严禁重复已写内容，也不要输出任何 HTML 标签。]"
+                                ))
+
+                                let storyPrefix = finalVisible
+                                var contRaw = ""
+                                for conn in candidateConnections {
+                                    if Task.isCancelled { break }
+                                    contRaw = ""
+                                    let contStream = LLMClient.streamCompletion(
+                                        connection: conn,
+                                        preset: preset,
+                                        messages: followUpAssembled.messages,
+                                        imageBase64Lookup: { _ in nil }
+                                    )
+                                    do {
+                                        for try await delta in contStream {
+                                            if Task.isCancelled { break }
+                                            contRaw += delta.contentDelta
+                                            let ext = RegexEngine.extractThinking(from: contRaw)
+                                            let combined = AutoContinueMerger.merge(existing: storyPrefix, continuation: ext.visibleContent)
+                                            if let sIdx3 = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                                               let mIdx3 = self.workspace.sessions[sIdx3].messages.firstIndex(where: { $0.id == targetMessageId }) {
+                                                self.workspace.sessions[sIdx3].messages[mIdx3].content = combined
+                                            }
+                                        }
+                                        self.scheduleSave()
+                                        break
+                                    } catch {
+                                        if Task.isCancelled { break }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if let freshSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
+                        let liveSession = self.workspace.sessions[freshSIdx]
+                        let userTurnCount = liveSession.messages.filter { $0.role == .user }.count
+                        if liveSession.longMemoryEnabled && liveSession.autoSummaryInterval > 0 && userTurnCount > 0 && (userTurnCount % liveSession.autoSummaryInterval == 0) {
+                            Task { await self.generateMemorySummary(for: sessionId) }
+                        }
                     }
                 }
             } else if let error = lastError, !Task.isCancelled {
                 self.showToast(error.localizedDescription, isError: true)
-                if rawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                if accumulatedVisible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
                    let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
                     if self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count > 1 {
@@ -831,10 +1090,56 @@ final class TavernStore: ObservableObject {
             }
 
             self.isGeneratingSessionIds.remove(sessionId)
+            self.autoContinueProgressBySession.removeValue(forKey: sessionId)
             self.generationTasks[sessionId] = nil
         }
 
         generationTasks[sessionId] = task
+    }
+
+    private func invokeDedicatedHTMLRenderer(
+        connection: APIConnection,
+        systemInstruction: String,
+        characterName: String,
+        userName: String,
+        previousStateDigest: String,
+        latestStoryText: String
+    ) async -> (html: String, stateDigest: String)? {
+        let promptText = systemInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ChatSession.defaultHTMLRendererPrompt
+            : systemInstruction
+        let userContent = """
+        角色：\(characterName) | 用户：\(userName)
+        上一轮状态摘要：\(previousStateDigest.isEmpty ? "无" : previousStateDigest)
+
+        最新剧情片段：
+        \(String(latestStoryText.suffix(2400)))
+        """
+        let rendererPreset = ChatPreset(
+            name: "HTMLRenderer",
+            temperature: 0.45,
+            topP: 0.9,
+            maxResponseTokens: 1600,
+            maxContextTokens: 8192,
+            streamResponse: false
+        )
+        let messages = [
+            AssembledPromptMessage(role: .system, content: promptText),
+            AssembledPromptMessage(role: .user, content: userContent)
+        ]
+        do {
+            let reply = try await LLMClient.sendOnce(
+                connection: connection,
+                preset: rendererPreset,
+                messages: messages,
+                imageBase64Lookup: { _ in nil }
+            )
+            let parsed = AutoContinueMerger.parseRendererOutput(reply.contentDelta)
+            guard !parsed.html.isEmpty else { return nil }
+            return parsed
+        } catch {
+            return nil
+        }
     }
 
     // MARK: - Character, Lorebook, Preset, Regex, Persona, Theme, API, Route CRUD

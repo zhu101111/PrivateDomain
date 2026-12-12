@@ -177,22 +177,10 @@ struct CharacterDetailView: View {
                 Spacer()
             }
 
-            Button {
+            ChampagnePillButton(title: "以当前开场白开始新对话", icon: "bubble.left.and.bubble.right.fill") {
                 let session = store.createSession(for: card, greetingIndex: selectedGreetingIndex)
                 onStartSession(session)
-            } label: {
-                HStack {
-                    Image(systemName: "bubble.left.and.bubble.right.fill")
-                    Text("以当前开场白开始新对话")
-                        .font(.headline)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(LinearGradient(colors: [Color(hex: "#6C5CE7"), Color(hex: "#8E6BF5")], startPoint: .leading, endPoint: .trailing))
-                .foregroundColor(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .buttonStyle(ScalePressButtonStyle())
         }
         .padding(14)
         .background(Color(UIColor.secondarySystemGroupedBackground))
@@ -274,7 +262,8 @@ struct CharacterDetailView: View {
                 data = try TavernFormatParser.exportCharacterJSONData(card, embeddedLorebook: lorebook, asV3: true)
                 fileName = "\(card.displayName).json"
             }
-            let url = try store.storage.writeTemporaryExportFile(data: data, fileName: fileName)
+            let url = try store.storage.saveExportFile(data: data, fileName: fileName, subfolder: .characters)
+            store.showToast("已同步导出至「私人邻域/角色卡/\(fileName)」")
             exportURL = IdentifiableExportURL(url: url)
         } catch {
             store.showToast("导出失败：\(error.localizedDescription)", isError: true)

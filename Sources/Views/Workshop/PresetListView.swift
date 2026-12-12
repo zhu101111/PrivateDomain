@@ -154,6 +154,18 @@ struct PresetDetailView: View {
                         Stepper("最大上下文窗口：\(preset.maxContextTokens)", value: $store.workspace.presets[idx].maxContextTokens, in: 2048...128000, step: 1024)
                     }
 
+                    Section {
+                        Toggle("启用 Agent 目标字数自动多次续写", isOn: $store.workspace.presets[idx].autoContinueEnabled)
+                        if preset.autoContinueEnabled {
+                            Stepper("目标最少输出字数：\(preset.targetMinWordCount) 字", value: $store.workspace.presets[idx].targetMinWordCount, in: 500...15000, step: 500)
+                            Stepper("最大连续请求轮数：\(preset.maxAutoContinueRounds) 轮", value: $store.workspace.presets[idx].maxAutoContinueRounds, in: 1...10)
+                        }
+                    } header: {
+                        Text("长文多次请求（Agent 续写循环）")
+                    } footer: {
+                        Text("当单次输出未达到目标字数时，自动连续发送下一轮请求并去重无缝拼接，直到满足字数或到达最大轮数。")
+                    }
+
                     Section("提示词拼装顺序（拖动或点选编辑）") {
                         ForEach(store.workspace.presets[idx].promptBlocks) { block in
                             HStack {

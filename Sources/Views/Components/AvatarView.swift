@@ -6,6 +6,7 @@ struct AvatarView: View {
     let fallbackTitle: String
     var size: CGFloat = 48
     var shape: AvatarShapeStyle = .circle
+    var fillContainer: Bool = false
     var storage: StorageService = .shared
 
     @State private var uiImage: UIImage?
@@ -14,17 +15,19 @@ struct AvatarView: View {
         Group {
             if shape == .hidden {
                 EmptyView()
+            } else if fillContainer {
+                content
+                    .clipped()
+                    .task(id: fileName) { loadImage() }
             } else {
                 content
                     .frame(width: size, height: size)
                     .clipShape(clipShape)
                     .overlay(
                         clipShape
-                            .stroke(Color.white.opacity(0.14), lineWidth: 0.8)
+                            .stroke(Color.white.opacity(0.14), lineWidth: 0.7)
                     )
-                    .task(id: fileName) {
-                        loadImage()
-                    }
+                    .task(id: fileName) { loadImage() }
             }
         }
     }
@@ -36,15 +39,29 @@ struct AvatarView: View {
                 .resizable()
                 .scaledToFill()
         } else {
+            let palette = editorialPalette(for: fallbackTitle)
             ZStack {
                 LinearGradient(
-                    colors: gradientForName(fallbackTitle),
+                    colors: [palette.top, palette.bottom],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
+
+                RadialGradient(
+                    colors: [palette.glow.opacity(0.28), .clear],
+                    center: .topTrailing,
+                    startRadius: 2,
+                    endRadius: max(size, 140)
+                )
+
+                // Subtle editorial ring motif so imageless cards look refined rather than flat
+                Circle()
+                    .stroke(palette.glow.opacity(0.16), lineWidth: 0.8)
+                    .scaleEffect(0.76)
+
                 Text(String(fallbackTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).ifEmpty("域"))
-                    .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+                    .font(.system(size: min(size * 0.38, 42), weight: .semibold, design: .serif))
+                    .foregroundColor(palette.ink)
             }
         }
     }
@@ -79,16 +96,22 @@ struct AvatarView: View {
         }
     }
 
-    private func gradientForName(_ name: String) -> [Color] {
-        let palettes: [[Color]] = [
-            [Color(hex: "#6C5CE7"), Color(hex: "#A29BFE")],
-            [Color(hex: "#C44569"), Color(hex: "#F78FB3")],
-            [Color(hex: "#2B7AE4"), Color(hex: "#63B3ED")],
-            [Color(hex: "#B7791F"), Color(hex: "#E8B968")],
-            [Color(hex: "#16A085"), Color(hex: "#48C9B0")]
+    private struct EditorialPalette {
+        let top: Color
+        let bottom: Color
+        let glow: Color
+        let ink: Color
+    }
+
+    private func editorialPalette(for name: String) -> EditorialPalette {
+        let palettes: [EditorialPalette] = [
+            EditorialPalette(top: Color(hex: "#252036"), bottom: Color(hex: "#141220"), glow: Color(hex: "#D9B073"), ink: Color(hex: "#F2DFC0")),
+            EditorialPalette(top: Color(hex: "#1B2A38"), bottom: Color(hex: "#101822"), glow: Color(hex: "#8AB8E6"), ink: Color(hex: "#DCEBFA")),
+            EditorialPalette(top: Color(hex: "#331F2A"), bottom: Color(hex: "#1A1016"), glow: Color(hex: "#E2A6B4"), ink: Color(hex: "#F7DEE4")),
+            EditorialPalette(top: Color(hex: "#282722"), bottom: Color(hex: "#151513"), glow: Color(hex: "#CFA15E"), ink: Color(hex: "#EFE2CB")),
+            EditorialPalette(top: Color(hex: "#1C2E2B"), bottom: Color(hex: "#101A19"), glow: Color(hex: "#7EC4B6"), ink: Color(hex: "#D6F0EA"))
         ]
-        let hash = abs(name.hashValue)
-        return palettes[hash % palettes.count]
+        return palettes[abs(name.hashValue) % palettes.count]
     }
 }
 

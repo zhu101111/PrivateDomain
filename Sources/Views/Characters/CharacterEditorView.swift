@@ -98,21 +98,14 @@ struct CharacterEditorView: View {
                     }
                 }
 
-                Button {
+                ChampagnePillButton(
+                    title: "保存角色",
+                    isDisabled: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) {
                     saveCard()
                     dismiss()
                     onSaved?()
-                } label: {
-                    Text("保存")
-                        .font(.headline)
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(TavoPalette.primaryGradient)
-                        .clipShape(Capsule())
                 }
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .buttonStyle(ScalePressButtonStyle())
                 .padding(.horizontal, 24)
                 .padding(.vertical, 10)
             }

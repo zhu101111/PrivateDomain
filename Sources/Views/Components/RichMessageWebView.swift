@@ -1,0 +1,355 @@
+import SwiftUI
+import WebKit
+
+/// Adaptive-height WKWebView renderer supporting full HTML/CSS/SVG/Details/Tables/Code blocks and Markdown mixing,
+/// styled seamlessly with the active ChatTheme and optional theme.customCSS.
+struct RichMessageWebView: UIViewRepresentable {
+    let content: String
+    let textHex: String
+    let accentHex: String
+    let fontSize: CGFloat
+    let lineSpacing: CGFloat
+    let customCSS: String
+    @Binding var measuredHeight: CGFloat
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(measuredHeight: $measuredHeight)
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.dataDetectorTypes = []
+        let controller = WKUserContentController()
+        controller.add(context.coordinator, name: "heightUpdate")
+        config.userContentController = controller
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.bounces = false
+        webView.navigationDelegate = context.coordinator
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        let signature = "\(content.hashValue)#\(textHex)#\(accentHex)#\(Int(fontSize * 10))#\(customCSS.hashValue)"
+        guard context.coordinator.lastSignature != signature else { return }
+        context.coordinator.lastSignature = signature
+
+        let html = Self.buildHTMLDocument(
+            rawContent: content,
+            textHex: textHex,
+            accentHex: accentHex,
+            fontSize: fontSize,
+            lineSpacing: lineSpacing,
+            customCSS: customCSS
+        )
+        webView.loadHTMLString(html, baseURL: nil)
+    }
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "heightUpdate")
+    }
+
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        @Binding var measuredHeight: CGFloat
+        var lastSignature: String = ""
+
+        init(measuredHeight: Binding<CGFloat>) {
+            self._measuredHeight = measuredHeight
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "heightUpdate" else { return }
+            let val: CGFloat
+            if let num = message.body as? NSNumber {
+                val = CGFloat(num.doubleValue)
+            } else if let d = message.body as? Double {
+                val = CGFloat(d)
+            } else {
+                return
+            }
+            let clamped = max(24, min(val, 12000))
+            if abs(clamped - measuredHeight) > 1.5 {
+                DispatchQueue.main.async {
+                    self.measuredHeight = clamped
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url {
+                UIApplication.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+    }
+
+    /// Converts mixed Markdown + inline HTML/CSS/SVG into a clean self-contained HTML page.
+    static func buildHTMLDocument(
+        rawContent: String,
+        textHex: String,
+        accentHex: String,
+        fontSize: CGFloat,
+        lineSpacing: CGFloat,
+        customCSS: String
+    ) -> String {
+        let jsonEncodedRaw: String
+        if let data = try? JSONSerialization.data(withJSONObject: [rawContent]),
+           let str = String(data: data, encoding: .utf8),
+           str.count >= 2 {
+            // Strip outer [ ... ] so we get a safe JS string literal
+            jsonEncodedRaw = String(str.dropFirst().dropLast())
+        } else {
+            jsonEncodedRaw = "\"\""
+        }
+
+        let lineHeight = max(1.35, (fontSize + lineSpacing) / max(10, fontSize))
+
+        return """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+        <style>
+          :root {
+            --text: \(textHex);
+            --accent: \(accentHex);
+            --card-bg: rgba(255, 255, 255, 0.05);
+            --border: rgba(255, 255, 255, 0.12);
+          }
+          * { box-sizing: border-box; }
+          html, body {
+            margin: 0;
+            padding: 0;
+            background: transparent;
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+            font-size: \(String(format: "%.1f", fontSize))px;
+            line-height: \(String(format: "%.2f", lineHeight));
+            word-wrap: break-word;
+            overflow-wrap: anywhere;
+            -webkit-text-size-adjust: 100%;
+          }
+          #root > :first-child { margin-top: 0; }
+          #root > :last-child { margin-bottom: 0; }
+          p { margin: 0 0 0.65em 0; }
+          em { opacity: 0.84; font-style: italic; }
+          strong { font-weight: 650; color: #fff; }
+          h1, h2, h3, h4 {
+            margin: 0.7em 0 0.4em 0;
+            color: var(--accent);
+            font-weight: 650;
+            line-height: 1.3;
+          }
+          h1 { font-size: 1.28em; }
+          h2 { font-size: 1.15em; }
+          h3 { font-size: 1.05em; }
+          blockquote {
+            margin: 0.55em 0;
+            padding: 0.45em 0.85em;
+            border-left: 2.5px solid var(--accent);
+            background: var(--card-bg);
+            border-radius: 0 10px 10px 0;
+            opacity: 0.92;
+          }
+          hr {
+            border: none;
+            height: 1px;
+            background: var(--border);
+            margin: 0.8em 0;
+          }
+          code {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.88em;
+            background: rgba(255,255,255,0.09);
+            padding: 0.12em 0.36em;
+            border-radius: 5px;
+          }
+          pre {
+            margin: 0.6em 0;
+            padding: 10px 12px;
+            background: rgba(0, 0, 0, 0.36);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            overflow-x: auto;
+          }
+          pre code { background: none; padding: 0; font-size: 0.85em; }
+          table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 0.6em 0;
+            font-size: 0.92em;
+            background: var(--card-bg);
+            border-radius: 10px;
+            overflow: hidden;
+          }
+          th, td {
+            border: 1px solid var(--border);
+            padding: 6px 8px;
+            text-align: left;
+          }
+          th {
+            background: rgba(255,255,255,0.07);
+            color: var(--accent);
+            font-weight: 600;
+          }
+          details {
+            margin: 0.55em 0;
+            padding: 8px 11px;
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+          }
+          summary {
+            cursor: pointer;
+            font-weight: 600;
+            color: var(--accent);
+            outline: none;
+          }
+          progress {
+            width: 100%;
+            height: 8px;
+            accent-color: var(--accent);
+          }
+          img, svg { max-width: 100%; height: auto; border-radius: 10px; }
+          ul, ol { margin: 0.45em 0; padding-left: 1.35em; }
+          a { color: var(--accent); }
+          \(customCSS)
+        </style>
+        </head>
+        <body>
+        <div id="root"></div>
+        <script>
+          const raw = \(jsonEncodedRaw);
+
+          function escapeHtml(s) {
+            return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          }
+
+          function renderInlineMarkdown(text) {
+            let out = text;
+            out = out.replace(/`([^`]+)`/g, (_, c) => '<code>' + escapeHtml(c) + '</code>');
+            out = out.replace(/\\*\\*([^\\*]+)\\*\\*/g, '<strong>$1</strong>');
+            out = out.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+            out = out.replace(/(^|[^\\*])\\*([^\\*\\n]+)\\*(?!\\*)/g, '$1<em>$2</em>');
+            return out;
+          }
+
+          function renderMixed(input) {
+            // Unwrap fenced ```html / ```svg blocks directly as live renderable HTML/SVG
+            let processed = input.replace(/```(?:html|htm|svg)\\s*\\n([\\s\\S]*?)```/gi, (_, inner) => {
+              return '\\n<div class="pd-html-block">' + inner + '</div>\\n';
+            });
+
+            // Preserve regular fenced code blocks
+            const codeTokens = [];
+            processed = processed.replace(/```([a-zA-Z0-9_-]*)\\s*\\n([\\s\\S]*?)```/g, (_, lang, code) => {
+              const token = '%%CODE_BLOCK_' + codeTokens.length + '%%';
+              codeTokens.push('<pre><code>' + escapeHtml(code.trimEnd()) + '</code></pre>');
+              return '\\n' + token + '\\n';
+            });
+
+            // Protect standalone HTML/style/svg blocks from paragraph wrapping
+            const htmlBlockTags = ['style', 'div', 'table', 'details', 'section', 'article', 'svg', 'blockquote', 'header', 'footer'];
+            const htmlTokens = [];
+            for (const tag of htmlBlockTags) {
+              const re = new RegExp('<' + tag + '(?:\\\\s[^>]*)?>[\\\\s\\\\S]*?<\\\\/' + tag + '>', 'gi');
+              processed = processed.replace(re, (match) => {
+                const token = '%%HTML_BLOCK_' + htmlTokens.length + '%%';
+                htmlTokens.push(match);
+                return '\\n' + token + '\\n';
+              });
+            }
+
+            // Convert Markdown tables
+            processed = processed.replace(/((?:^\\|.+\\|\\s*$\\n?)+)/gm, (block) => {
+              const rows = block.trim().split(/\\n/).map(r => r.trim()).filter(Boolean);
+              if (rows.length < 2 || !/^\\|[\\s:\\-|]+\\|$/.test(rows[1])) return block;
+              const parseCells = row => row.replace(/^\\||\\|$/g, '').split('|').map(c => renderInlineMarkdown(c.trim()));
+              const headers = parseCells(rows[0]);
+              let tbl = '<table><thead><tr>' + headers.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>';
+              for (let i = 2; i < rows.length; i++) {
+                const cells = parseCells(rows[i]);
+                tbl += '<tr>' + cells.map(c => '<td>' + c + '</td>').join('') + '</tr>';
+              }
+              tbl += '</tbody></table>';
+              return '\\n' + tbl + '\\n';
+            });
+
+            // Line-by-line Markdown blocks
+            const lines = processed.split(/\\n/);
+            let html = '';
+            let inList = false;
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              const trimmed = line.trim();
+              if (!trimmed) {
+                if (inList) { html += '</ul>'; inList = false; }
+                continue;
+              }
+              if (/^%%(HTML|CODE)_BLOCK_\\d+%%$/.test(trimmed) || trimmed.startsWith('<table>')) {
+                if (inList) { html += '</ul>'; inList = false; }
+                html += trimmed;
+                continue;
+              }
+              if (/^---+$|^\\*\\*\\*+$/.test(trimmed)) {
+                if (inList) { html += '</ul>'; inList = false; }
+                html += '<hr/>';
+                continue;
+              }
+              const hMatch = trimmed.match(/^(#{1,4})\\s+(.+)$/);
+              if (hMatch) {
+                if (inList) { html += '</ul>'; inList = false; }
+                const lvl = hMatch[1].length;
+                html += '<h' + lvl + '>' + renderInlineMarkdown(hMatch[2]) + '</h' + lvl + '>';
+                continue;
+              }
+              if (trimmed.startsWith('> ')) {
+                if (inList) { html += '</ul>'; inList = false; }
+                html += '<blockquote>' + renderInlineMarkdown(trimmed.slice(2)) + '</blockquote>';
+                continue;
+              }
+              if (/^[-*]\\s+/.test(trimmed)) {
+                if (!inList) { html += '<ul>'; inList = true; }
+                html += '<li>' + renderInlineMarkdown(trimmed.replace(/^[-*]\\s+/, '')) + '</li>';
+                continue;
+              }
+              if (inList) { html += '</ul>'; inList = false; }
+              html += '<p>' + renderInlineMarkdown(line) + '</p>';
+            }
+            if (inList) html += '</ul>';
+
+            html = html.replace(/%%HTML_BLOCK_(\\d+)%%/g, (_, idx) => htmlTokens[Number(idx)] || '');
+            html = html.replace(/%%CODE_BLOCK_(\\d+)%%/g, (_, idx) => codeTokens[Number(idx)] || '');
+            return html;
+          }
+
+          document.getElementById('root').innerHTML = renderMixed(raw);
+
+          function reportHeight() {
+            const root = document.getElementById('root');
+            const h = Math.ceil(Math.max(root.scrollHeight, document.body.scrollHeight));
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.heightUpdate) {
+              window.webkit.messageHandlers.heightUpdate.postMessage(h);
+            }
+          }
+
+          reportHeight();
+          setTimeout(reportHeight, 60);
+          setTimeout(reportHeight, 220);
+          if (typeof ResizeObserver !== 'undefined') {
+            new ResizeObserver(reportHeight).observe(document.getElementById('root'));
+          }
+          document.addEventListener('toggle', reportHeight, true);
+        </script>
+        </body>
+        </html>
+        """
+    }
+}

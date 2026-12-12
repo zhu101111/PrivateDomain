@@ -132,6 +132,9 @@ enum PromptAssembler {
 
         for msg in visibleHistory.reversed() {
             var content = msg.content
+            if session.stripHTMLFromStoryContext {
+                content = AutoContinueMerger.stripHTMLForStoryContext(content)
+            }
             let placement: RegexPlacement = (msg.role == .user) ? .userInput : .aiOutput
             content = RegexEngine.apply(regexScripts, to: content, placement: placement, forPrompt: true, macroContext: &macroCtx)
             if session.isGroupChat && msg.role == .assistant && !msg.senderName.isEmpty {
@@ -145,6 +148,14 @@ enum PromptAssembler {
             historyTokens += cost
         }
         selectedHistory.reverse()
+
+        // Inject ONLY the single latest ultra-compact plain-text state digest (zero historical HTML bloat)
+        if let latestDigest = visibleHistory.reversed().first(where: { !$0.stateDigest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.stateDigest {
+            selectedHistory.append(AssembledPromptMessage(
+                role: .system,
+                content: "[最新场景状态摘要（仅供参考，勿重复输出标签）] \(latestDigest)"
+            ))
+        }
 
         // Inject depth-positioned lorebook entries and optional Author's Note into history
         for entry in matchedLore.atDepth {

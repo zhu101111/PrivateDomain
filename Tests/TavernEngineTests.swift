@@ -192,4 +192,136 @@ final class TavernEngineTests: XCTestCase {
         )
         XCTAssertFalse(result.messages.contains(where: { $0.content.contains("应当被跳过的隐藏记忆") }))
     }
+
+    func testDedicatedFolderStructureAndScanner() throws {
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let storage = StorageService(customRoot: tempRoot)
+        for sub in DedicatedSubfolder.allCases {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: storage.subfolderURL(sub).path))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempRoot.appendingPathComponent("专属文件夹说明.txt").path))
+
+        let sampleCard = Data("{\"name\":\"文件夹角色\",\"first_mes\":\"你好\"}".utf8)
+        let droppedURL = storage.subfolderURL(.characters).appendingPathComponent("drop_char.json")
+        try sampleCard.write(to: droppedURL)
+
+        let candidates = storage.listDropFolderCandidates()
+        XCTAssertEqual(candidates.count, 1)
+        XCTAssertEqual(candidates.first?.folder, .characters)
+        XCTAssertEqual(candidates.first?.fileName, "drop_char.json")
+
+        let backupURL = try storage.saveBackupToDedicatedFolder(data: Data("{}".utf8), fileName: "test_backup.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+    }
+
+    func testAutoContinueMergerDeduplicatesOverlap() {
+        let existing = "雨滴顺着屋檐滑落，她轻轻抬起眼帘看向窗外的雾色。"
+        let continuation = "轻轻抬起眼帘看向窗外的雾色。片刻后，她缓缓开口说道。"
+        let merged = AutoContinueMerger.merge(existing: existing, continuation: continuation)
+        XCTAssertEqual(merged, "雨滴顺着屋檐滑落，她轻轻抬起眼帘看向窗外的雾色。片刻后，她缓缓开口说道。")
+
+        let htmlText = "<div class=\"bar\">状态：正常</div>\n正文四字"
+        XCTAssertEqual(AutoContinueMerger.visibleCharacterCount(htmlText), 9)
+    }
+
+    func testRichHTMLDetectionAndDocumentBuilder() {
+        XCTAssertFalse(AutoContinueMerger.requiresRichHTMLRendering("这是一段普通对话，没有特殊标签。"))
+        XCTAssertTrue(AutoContinueMerger.requiresRichHTMLRendering("<div class=\"status\">好感度 80</div>"))
+        XCTAssertTrue(AutoContinueMerger.requiresRichHTMLRendering("<details><summary>属性面板</summary>HP 100</details>"))
+        XCTAssertTrue(AutoContinueMerger.requiresRichHTMLRendering("| 属性 | 数值 |\n|---|---|\n| 力量 | 18 |"))
+        XCTAssertTrue(AutoContinueMerger.requiresRichHTMLRendering("```html\n<p>Hello</p>\n```"))
+
+        let htmlDoc = RichMessageWebView.buildHTMLDocument(
+            rawContent: "<div class=\"card\">测试</div>",
+            textHex: "#ECEAE4",
+            accentHex: "#D9B073",
+            fontSize: 15.5,
+            lineSpacing: 6,
+            customCSS: ".card { color: gold; }"
+        )
+        XCTAssertTrue(htmlDoc.contains(".card { color: gold; }"))
+        XCTAssertTrue(htmlDoc.contains("heightUpdate"))
+    }
+
+    func testPresetAndSessionLongOutputBackwardCompatibility() throws {
+        let oldPreset = try JSONDecoder().decode(ChatPreset.self, from: Data("{\"name\":\"旧预设\"}".utf8))
+        XCTAssertFalse(oldPreset.autoContinueEnabled)
+        XCTAssertEqual(oldPreset.targetMinWordCount, 2000)
+        XCTAssertEqual(oldPreset.maxAutoContinueRounds, 5)
+
+        let oldSession = try JSONDecoder().decode(ChatSession.self, from: Data("{\"title\":\"旧会话\"}".utf8))
+        XCTAssertTrue(oldSession.enableRichHTMLRendering)
+        XCTAssertNil(oldSession.targetMinWordCountOverride)
+        XCTAssertTrue(oldSession.stripHTMLFromStoryContext)
+    }
+
+    func testHTMLStrippingAndStateDigestZeroContextBloat() {
+        let noisyStory = """
+        她递过一杯热茶。
+        <style>.status { color: gold; width: 100%; }</style>
+        <div class="status">好感度：85</div>
+        ```html
+        <table><tr><td>HP</td><td>100</td></tr></table>
+        ```
+        """
+        let stripped = AutoContinueMerger.stripHTMLForStoryContext(noisyStory)
+        XCTAssertTrue(stripped.contains("她递过一杯热茶"))
+        XCTAssertFalse(stripped.contains("<style>"))
+        XCTAssertFalse(stripped.contains("<table>"))
+
+        let rendererRaw = """
+        <state>雨夜|星灯酒馆|温柔|好感85</state>
+        ```html
+        <div class="card"><b>状态栏</b></div>
+        ```
+        """
+        let parsed = AutoContinueMerger.parseRendererOutput(rendererRaw)
+        XCTAssertEqual(parsed.stateDigest, "雨夜|星灯酒馆|温柔|好感85")
+        XCTAssertEqual(parsed.html, "<div class=\"card\"><b>状态栏</b></div>")
+    }
+
+    func testPromptAssemblerIsolatesHTMLAndInjectsOnlyLatestStateDigest() {
+        let ws = SampleDataFactory.makeInitialWorkspace()
+        let m1 = ChatMessage(
+            role: .assistant,
+            senderName: "苏晚晴",
+            content: "第一段剧情。<style>.old{display:block;}</style>",
+            renderedHTML: "<div class=\"huge-old-html\">BIG_HTML_1</div>",
+            stateDigest: "旧状态：好感50"
+        )
+        let m2 = ChatMessage(role: .user, senderName: "旅人", content: "继续讲讲钟楼的事。")
+        let m3 = ChatMessage(
+            role: .assistant,
+            senderName: "苏晚晴",
+            content: "第二段剧情。",
+            renderedHTML: "<div class=\"huge-new-html\">BIG_HTML_2</div>",
+            stateDigest: "最新状态：好感88"
+        )
+        let session = ChatSession(
+            title: "零污染测试",
+            characterIds: [ws.characters[0].id],
+            messages: [m1, m2, m3],
+            stripHTMLFromStoryContext: true
+        )
+
+        let assembled = PromptAssembler.assemble(
+            session: session,
+            activeCharacter: ws.characters[0],
+            groupCharacters: [ws.characters[0]],
+            persona: ws.personas[0],
+            preset: ws.presets[0],
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+
+        let combined = assembled.messages.map(\.content).joined(separator: "\n")
+        XCTAssertFalse(combined.contains("BIG_HTML_1"))
+        XCTAssertFalse(combined.contains("BIG_HTML_2"))
+        XCTAssertFalse(combined.contains(".old{display:block;}"))
+        XCTAssertFalse(combined.contains("旧状态：好感50"))
+        XCTAssertTrue(combined.contains("最新状态：好感88"))
+    }
 }

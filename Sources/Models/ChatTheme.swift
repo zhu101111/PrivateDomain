@@ -111,6 +111,7 @@ struct TavernWorkspaceData: Codable, Sendable {
     var quickPhrases: [QuickPhrase]
     var deletedSessions: [ChatSession]
     var deletedCharacters: [CharacterCard]
+    var importedFolderFingerprints: [String]
     var globalVariables: [String: String]
     var activeSessionId: UUID?
     var activePresetId: UUID?
@@ -135,6 +136,7 @@ struct TavernWorkspaceData: Codable, Sendable {
         quickPhrases: [QuickPhrase] = [],
         deletedSessions: [ChatSession] = [],
         deletedCharacters: [CharacterCard] = [],
+        importedFolderFingerprints: [String] = [],
         globalVariables: [String: String] = [:],
         activeSessionId: UUID? = nil,
         activePresetId: UUID? = nil,
@@ -158,6 +160,7 @@ struct TavernWorkspaceData: Codable, Sendable {
         self.quickPhrases = quickPhrases
         self.deletedSessions = deletedSessions
         self.deletedCharacters = deletedCharacters
+        self.importedFolderFingerprints = importedFolderFingerprints
         self.globalVariables = globalVariables
         self.activeSessionId = activeSessionId
         self.activePresetId = activePresetId
@@ -184,6 +187,7 @@ struct TavernWorkspaceData: Codable, Sendable {
         self.quickPhrases = try c.decodeIfPresent([QuickPhrase].self, forKey: .quickPhrases) ?? []
         self.deletedSessions = try c.decodeIfPresent([ChatSession].self, forKey: .deletedSessions) ?? []
         self.deletedCharacters = try c.decodeIfPresent([CharacterCard].self, forKey: .deletedCharacters) ?? []
+        self.importedFolderFingerprints = try c.decodeIfPresent([String].self, forKey: .importedFolderFingerprints) ?? []
         self.globalVariables = try c.decodeIfPresent([String: String].self, forKey: .globalVariables) ?? [:]
         self.activeSessionId = try c.decodeIfPresent(UUID.self, forKey: .activeSessionId)
         self.activePresetId = try c.decodeIfPresent(UUID.self, forKey: .activePresetId)

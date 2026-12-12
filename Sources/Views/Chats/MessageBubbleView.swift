@@ -7,6 +7,8 @@ struct MessageBubbleView: View {
     let theme: ChatTheme
     var fontScale: CGFloat = 1.0
     var useListStyle: Bool = false
+    var enableRichHTMLRendering: Bool = true
+    var autoContinueProgress: AutoContinueProgress? = nil
     let isLastAssistant: Bool
     let isGenerating: Bool
     let autoCollapseThinking: Bool
@@ -21,6 +23,8 @@ struct MessageBubbleView: View {
     let onPreviewImages: ([String], Int) -> Void
 
     @State private var showThinking: Bool = false
+    @State private var webViewHeight: CGFloat = 44
+    @State private var dedicatedHTMLHeight: CGFloat = 60
 
     private var isUser: Bool { message.role == .user }
     private var resolvedFontSize: CGFloat { CGFloat(theme.fontSize) * fontScale }
@@ -38,7 +42,7 @@ struct MessageBubbleView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             if isUser && !useListStyle {
-                Spacer(minLength: 36)
+                Spacer(minLength: 42)
             } else if (!isUser || useListStyle) && theme.avatarShape != .hidden {
                 AvatarView(
                     fileName: avatarFileName,
@@ -53,21 +57,21 @@ struct MessageBubbleView: View {
                 }
             }
 
-            VStack(alignment: (isUser && !useListStyle) ? .trailing : .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    if !isUser || useListStyle {
+            VStack(alignment: (isUser && !useListStyle) ? .trailing : .leading, spacing: 6) {
+                if !isUser || useListStyle {
+                    HStack(spacing: 6) {
                         Text(message.senderName)
                             .font(.caption.weight(.semibold))
-                            .foregroundColor(isUser ? Color(hex: "#A855F7") : accentColor.opacity(0.95))
-                    }
-                    if message.swipes.count > 1 {
-                        Text("\(message.currentSwipeIndex + 1)/\(message.swipes.count)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundColor(.secondary)
+                            .foregroundColor(isUser ? TavoPalette.plumMuted : accentColor)
+                        if message.swipes.count > 1 {
+                            Text("\(message.currentSwipeIndex + 1) / \(message.swipes.count)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundColor(TavoPalette.textTertiary)
+                        }
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 9) {
                     if !message.reasoning.isEmpty {
                         thinkingSection
                     }
@@ -79,28 +83,89 @@ struct MessageBubbleView: View {
                     if message.content.isEmpty && isGenerating && isLastAssistant {
                         HStack(spacing: 8) {
                             ProgressView()
-                                .scaleEffect(0.8)
-                                .tint(textColor)
-                            Text("正在构思回复…")
+                                .scaleEffect(0.75)
+                                .tint(accentColor)
+                            Text("正在落笔构思…")
                                 .font(.footnote)
-                                .foregroundColor(textColor.opacity(0.75))
+                                .foregroundColor(textColor.opacity(0.68))
                         }
+                    } else if enableRichHTMLRendering && !(isGenerating && isLastAssistant) && AutoContinueMerger.requiresRichHTMLRendering(message.content) {
+                        RichMessageWebView(
+                            content: message.content,
+                            textHex: isUser ? theme.userTextHex : theme.assistantTextHex,
+                            accentHex: theme.accentHex,
+                            fontSize: resolvedFontSize,
+                            lineSpacing: CGFloat(theme.lineSpacing),
+                            customCSS: theme.customCSS,
+                            measuredHeight: $webViewHeight
+                        )
+                        .frame(height: webViewHeight)
                     } else {
                         markdownContentView(message.content)
                     }
+
+                    if isGenerating && isLastAssistant, let progress = autoContinueProgress {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .scaleEffect(0.65)
+                                .tint(accentColor)
+                            let detail = progress.targetCharacters > 0
+                                ? "\(progress.phaseLabel) · \(progress.currentRound)/\(progress.maxRounds) · \(progress.currentCharacters)/\(progress.targetCharacters) 字"
+                                : "\(progress.phaseLabel)…"
+                            Text(detail)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundColor(accentColor)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(accentColor.opacity(0.10))
+                        .clipShape(Capsule())
+                    }
+
+                    // Independent HTML card rendered by the dedicated HTML model (isolated from story context)
+                    if enableRichHTMLRendering && !message.renderedHTML.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles.rectangle.stack")
+                                    .font(.caption2)
+                                Text("独立视觉渲染面板（不占用剧情上下文）")
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                            .foregroundColor(accentColor.opacity(0.8))
+
+                            RichMessageWebView(
+                                content: message.renderedHTML,
+                                textHex: isUser ? theme.userTextHex : theme.assistantTextHex,
+                                accentHex: theme.accentHex,
+                                fontSize: max(13, resolvedFontSize - 1),
+                                lineSpacing: CGFloat(theme.lineSpacing),
+                                customCSS: theme.customCSS,
+                                measuredHeight: $dedicatedHTMLHeight
+                            )
+                            .frame(height: dedicatedHTMLHeight)
+                        }
+                        .padding(10)
+                        .background(Color.black.opacity(0.22))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(accentColor.opacity(0.22), lineWidth: 0.6)
+                        )
+                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 12)
                 .frame(maxWidth: useListStyle ? .infinity : nil, alignment: .leading)
                 .background(bubbleColor)
                 .clipShape(RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous)
                         .stroke(
-                            isHighlighted ? Color(hex: "#F59E0B") : Color.white.opacity(isUser ? 0.14 : 0.08),
-                            lineWidth: isHighlighted ? 2.0 : 0.7
+                            isHighlighted ? TavoPalette.champagne : Color.white.opacity(isUser ? 0.12 : 0.07),
+                            lineWidth: isHighlighted ? 1.8 : 0.6
                         )
                 )
+                .shadow(color: .black.opacity(0.16), radius: 8, x: 0, y: 3)
                 .contextMenu {
                     Button {
                         UIPasteboard.general.string = message.content
@@ -129,14 +194,13 @@ struct MessageBubbleView: View {
                     }
                 }
 
-                // Tavo-style clean mini round action icons below assistant message
                 if !isUser && (message.swipes.count > 1 || (isLastAssistant && !isGenerating)) {
                     actionBar
                 }
             }
 
             if !isUser && !useListStyle {
-                Spacer(minLength: 20)
+                Spacer(minLength: 14)
             }
         }
         .onAppear {
@@ -153,18 +217,18 @@ struct MessageBubbleView: View {
                 Haptics.selection()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "brain.head.profile")
-                        .font(.caption)
-                    Text(showThinking ? "收起思考过程" : "展开思考过程（\(message.reasoning.count) 字）")
+                    Image(systemName: "sparkles")
+                        .font(.caption2)
+                    Text(showThinking ? "收起内心推演" : "查看思考过程（\(message.reasoning.count) 字）")
                         .font(.caption.weight(.medium))
                     Spacer()
                     Image(systemName: showThinking ? "chevron.up" : "chevron.down")
                         .font(.caption2)
                 }
-                .foregroundColor(accentColor)
+                .foregroundColor(accentColor.opacity(0.92))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.black.opacity(0.22))
+                .background(Color.white.opacity(0.05))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -172,11 +236,11 @@ struct MessageBubbleView: View {
             if showThinking {
                 Text(message.reasoning)
                     .font(.system(size: max(12.0, resolvedFontSize - 2)))
-                    .foregroundColor(textColor.opacity(0.75))
-                    .lineSpacing(3)
+                    .foregroundColor(textColor.opacity(0.68))
+                    .lineSpacing(4)
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.black.opacity(0.18))
+                    .background(Color.black.opacity(0.22))
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
@@ -196,43 +260,46 @@ struct MessageBubbleView: View {
     }
 
     private var actionBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             if message.swipes.count > 1 {
-                HStack(spacing: 3) {
+                HStack(spacing: 2) {
                     Button { onSwipe(-1) } label: {
                         Image(systemName: "chevron.left")
-                            .font(.caption2.weight(.bold))
-                            .padding(6)
+                            .font(.system(size: 10, weight: .bold))
+                            .frame(width: 24, height: 24)
                     }
                     Text("\(message.currentSwipeIndex + 1)/\(message.swipes.count)")
                         .font(.caption2.monospacedDigit())
                     Button { onSwipe(1) } label: {
                         Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.bold))
-                            .padding(6)
+                            .font(.system(size: 10, weight: .bold))
+                            .frame(width: 24, height: 24)
                     }
                 }
-                .foregroundColor(.white.opacity(0.85))
-                .background(Color.white.opacity(0.1))
+                .foregroundColor(TavoPalette.textSecondary)
+                .padding(.horizontal, 4)
+                .background(Color.white.opacity(0.07))
                 .clipShape(Capsule())
             }
 
             if isLastAssistant && !isGenerating {
                 circleActionButton(icon: "arrow.clockwise", action: onRegenerate)
                 circleActionButton(icon: "text.append", action: onContinue)
-                circleActionButton(icon: "square.and.pencil", action: onEdit)
+                circleActionButton(icon: "pencil", action: onEdit)
             }
         }
+        .padding(.top, 1)
     }
 
     private func circleActionButton(icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(.white.opacity(0.85))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(TavoPalette.textSecondary)
                 .frame(width: 28, height: 28)
-                .background(Color.white.opacity(0.12))
+                .background(Color.white.opacity(0.07))
                 .clipShape(Circle())
+                .overlay(Circle().stroke(Color.white.opacity(0.06), lineWidth: 0.5))
         }
         .buttonStyle(ScalePressButtonStyle())
     }
@@ -272,7 +339,7 @@ private struct MessageThumbnailView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             } else {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(0.1))
+                    .fill(Color.white.opacity(0.08))
                     .frame(width: 112, height: 112)
             }
         }

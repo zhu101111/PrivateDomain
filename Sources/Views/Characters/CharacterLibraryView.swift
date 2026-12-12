@@ -33,7 +33,6 @@ struct CharacterLibraryView: View {
         }
     }
 
-    // 3-column compact portrait grid matching Tavo 00:35
     private let columns = [
         GridItem(.flexible(), spacing: 10),
         GridItem(.flexible(), spacing: 10),
@@ -42,23 +41,27 @@ struct CharacterLibraryView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    // Tag pills
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Tag filter pills
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(allTags, id: \.self) { tag in
+                                let active = selectedTag == tag
                                 Button {
                                     selectedTag = tag
                                     Haptics.selection()
                                 } label: {
                                     Text(tag)
                                         .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 12)
+                                        .padding(.horizontal, 13)
                                         .padding(.vertical, 6)
-                                        .background(selectedTag == tag ? Color(hex: "#7C3AED") : TavoPalette.cardDark)
-                                        .foregroundColor(selectedTag == tag ? .white : .secondary)
+                                        .background(active ? TavoPalette.champagne : TavoPalette.cardDark)
+                                        .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.textSecondary)
                                         .clipShape(Capsule())
+                                        .overlay(
+                                            Capsule().stroke(active ? Color.clear : TavoPalette.hairline, lineWidth: 0.5)
+                                        )
                                 }
                                 .buttonStyle(ScalePressButtonStyle())
                             }
@@ -66,17 +69,50 @@ struct CharacterLibraryView: View {
                         .padding(.horizontal, 14)
                     }
 
+                    // Dedicated folder one-tap import strip
+                    Button {
+                        _ = store.scanDedicatedFolders()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "folder.fill")
+                                .font(.subheadline)
+                                .foregroundColor(TavoPalette.champagne)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("扫描「文件 › 私人邻域 › 角色卡」")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(TavoPalette.textPrimary)
+                                Text(store.pendingFolderImportCount > 0 ? "发现 \(store.pendingFolderImportCount) 个待导入新文件，点击立即同步" : "拖入 PNG / JSON / CHARX 后点此一键批量导入")
+                                    .font(.caption2)
+                                    .foregroundColor(TavoPalette.textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(TavoPalette.champagne)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .background(TavoPalette.cardDark)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(store.pendingFolderImportCount > 0 ? TavoPalette.champagne.opacity(0.45) : TavoPalette.hairline, lineWidth: 0.7)
+                        )
+                    }
+                    .buttonStyle(ScalePressButtonStyle())
+                    .padding(.horizontal, 14)
+
                     if filteredCharacters.isEmpty {
                         EmptyStateCard(
-                            icon: "person.crop.rectangle.stack.fill",
+                            icon: "person.crop.rectangle.stack",
                             title: "还没有匹配的角色",
-                            subtitle: "点击右上角「+ 新建」可自建角色，或从 JSON / PNG / ZIP / CHARX / URL 导入角色卡。",
+                            subtitle: "点击右上角「新建」自建角色，或导入 JSON / PNG / CHARX 角色卡。",
                             actionTitle: "新建或导入角色"
                         ) {
                             showingCreateHub = true
                         }
                     } else {
-                        LazyVGrid(columns: columns, spacing: 10) {
+                        LazyVGrid(columns: columns, spacing: 11) {
                             ForEach(filteredCharacters) { card in
                                 NavigationLink {
                                     CharacterDetailView(characterId: card.id, onStartSession: onStartSession)
@@ -109,7 +145,7 @@ struct CharacterLibraryView: View {
                 }
                 .padding(.vertical, 10)
             }
-            .background(TavoPalette.surfaceDark.ignoresSafeArea())
+            .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
             .searchable(text: $searchText, prompt: "搜索角色")
             .navigationTitle("角色")
             .navigationBarTitleDisplayMode(.inline)
@@ -118,6 +154,7 @@ struct CharacterLibraryView: View {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Button(action: onDismiss) {
                             Image(systemName: "chevron.left")
+                                .foregroundColor(TavoPalette.textPrimary)
                         }
                     }
                 }
@@ -127,9 +164,9 @@ struct CharacterLibraryView: View {
                         Haptics.light()
                     } label: {
                         Text("+ 新建")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 14)
+                            .font(.caption.weight(.bold))
+                            .foregroundColor(TavoPalette.champagneInk)
+                            .padding(.horizontal, 13)
                             .padding(.vertical, 6)
                             .background(TavoPalette.primaryGradient)
                             .clipShape(Capsule())
@@ -142,6 +179,9 @@ struct CharacterLibraryView: View {
             }
             .sheet(item: $editingCard) { card in
                 CharacterEditorView(existingCard: card)
+            }
+            .onAppear {
+                store.refreshPendingFolderCount()
             }
         }
     }
@@ -159,16 +199,16 @@ private struct TavoPortraitCharacterCard: View {
             AvatarView(
                 fileName: card.avatarFileName,
                 fallbackTitle: card.displayName,
-                size: 146,
-                shape: .rounded
+                size: 132,
+                shape: .rounded,
+                fillContainer: true
             )
             .frame(maxWidth: .infinity)
             .frame(height: 158)
-            .clipped()
 
             LinearGradient(
-                colors: [.clear, Color.black.opacity(0.78)],
-                startPoint: .center,
+                colors: [.clear, Color.black.opacity(0.22), Color.black.opacity(0.84)],
+                startPoint: .top,
                 endPoint: .bottom
             )
 
@@ -176,10 +216,10 @@ private struct TavoPortraitCharacterCard: View {
                 HStack {
                     if card.isFavorite {
                         Image(systemName: "star.fill")
-                            .font(.system(size: 10))
-                            .foregroundColor(.yellow)
+                            .font(.system(size: 9))
+                            .foregroundColor(TavoPalette.champagne)
                             .padding(5)
-                            .background(Color.black.opacity(0.45))
+                            .background(Color.black.opacity(0.5))
                             .clipShape(Circle())
                     }
                     Spacer()
@@ -199,35 +239,45 @@ private struct TavoPortraitCharacterCard: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(.white)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.white.opacity(0.9))
                             .padding(6)
-                            .background(Color.black.opacity(0.42))
+                            .background(Color.black.opacity(0.45))
                             .clipShape(Circle())
                     }
                 }
-                .padding(6)
+                .padding(7)
+
                 Spacer()
-                Text(card.displayName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.white)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 6)
-                    .padding(.bottom, 8)
+
+                VStack(spacing: 2) {
+                    Text(card.displayName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(TavoPalette.textPrimary)
+                        .lineLimit(1)
+                    if let firstTag = card.tags.first {
+                        Text(firstTag)
+                            .font(.system(size: 9.5))
+                            .foregroundColor(TavoPalette.champagneSoft.opacity(0.82))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 9)
             }
         }
         .frame(height: 158)
         .background(TavoPalette.cardDark)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(TavoPalette.hairline, lineWidth: 0.7)
         )
+        .shadow(color: .black.opacity(0.24), radius: 6, x: 0, y: 3)
     }
 }
 
-// MARK: - Create / Import Character Hub (Mirroring Tavo 00:38 - 00:44)
+// MARK: - Create / Import Character Hub
 
 struct CreateCharacterHubView: View {
     @EnvironmentObject private var store: TavernStore
@@ -244,80 +294,65 @@ struct CreateCharacterHubView: View {
                 VStack(spacing: 12) {
                     hubOptionCard(
                         icon: "person.badge.plus",
-                        iconColor: Color(hex: "#F472B6"),
                         title: "新建角色",
-                        subtitle: "从头开始，创建一个新角色（支持 <START> 多开场白）"
+                        subtitle: "从头编写角色设定，支持 <START> 分割多条开场白"
                     ) {
                         showingEditor = true
                     }
 
                     hubOptionCard(
                         icon: "doc.badge.plus",
-                        iconColor: Color(hex: "#EC4899"),
                         title: "从文件导入角色卡",
-                        subtitle: "支持 JSON、PNG、ZIP 或 CHARX 角色卡文件（V1/V2/V3）"
+                        subtitle: "支持 JSON、PNG、ZIP 或 CHARX 角色卡（CCv1 / V2 / V3）"
                     ) {
                         showingFileImporter = true
                     }
 
                     PhotosPicker(selection: $selectedPNGPhotoItem, matching: .images) {
-                        HStack(spacing: 14) {
-                            Image(systemName: "photo.on.rectangle.angled")
-                                .font(.title2)
-                                .foregroundColor(Color(hex: "#F59E0B"))
-                                .frame(width: 34)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("从相册导入 PNG 角色卡")
-                                    .font(.headline)
-                                    .foregroundColor(.primary)
-                                Text("直接读取原图 PNG 内的 ccv3 / chara 文本块")
+                        VelvetCard {
+                            HStack(spacing: 14) {
+                                Image(systemName: "photo.on.rectangle.angled")
+                                    .font(.title3)
+                                    .foregroundColor(TavoPalette.champagne)
+                                    .frame(width: 32)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("从相册导入 PNG 角色卡")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(TavoPalette.textPrimary)
+                                    Text("无损读取原图内嵌的 ccv3 / chara 文本块")
+                                        .font(.caption)
+                                        .foregroundColor(TavoPalette.textSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(TavoPalette.textTertiary)
                             }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
                         }
-                        .padding(16)
-                        .background(TavoPalette.cardDark)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     .buttonStyle(ScalePressButtonStyle())
 
                     hubOptionCard(
                         icon: "link",
-                        iconColor: Color(hex: "#A855F7"),
                         title: "从 URL 导入角色卡",
-                        subtitle: "使用各大社区角色网址（Chub / 公开 PNG / JSON 直链）自动解析"
+                        subtitle: "支持 Chub.ai 角色页链接及公开 PNG / JSON / CHARX 直链"
                     ) {
                         showingURLImporter = true
                     }
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("支持 V1 / V2 / V3 角色卡与平台")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(.secondary)
-                            .padding(.top, 8)
-
-                        let badges = ["PNG (chara/ccv3)", "CHARX (V3 ZIP)", "JSON (CCv1/v2/v3)", "Chub.ai 链接", "公开 PNG/JSON 链接", "SillyTavern 兼容"]
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
-                            ForEach(badges, id: \.self) { label in
-                                Text(label)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundColor(.secondary)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(TavoPalette.cardDark)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                        }
+                    hubOptionCard(
+                        icon: "folder.badge.plus",
+                        title: "扫描「私人邻域」专属文件夹",
+                        subtitle: "直接导入放在「我的 iPhone › 私人邻域 › 角色卡」中的所有卡包"
+                    ) {
+                        _ = store.scanDedicatedFolders()
+                        dismiss()
                     }
                 }
                 .padding(16)
             }
-            .background(TavoPalette.surfaceDark.ignoresSafeArea())
-            .navigationTitle("创建角色")
+            .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
+            .navigationTitle("创建与导入角色")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -325,9 +360,7 @@ struct CreateCharacterHubView: View {
                 }
             }
             .sheet(isPresented: $showingEditor) {
-                CharacterEditorView(existingCard: nil) {
-                    dismiss()
-                }
+                CharacterEditorView(existingCard: nil) { dismiss() }
             }
             .sheet(isPresented: $showingFileImporter) {
                 TavernFilePicker(allowsMultipleSelection: true) { urls in
@@ -340,9 +373,7 @@ struct CreateCharacterHubView: View {
                 }
             }
             .sheet(isPresented: $showingURLImporter) {
-                CharacterURLImportSheet {
-                    dismiss()
-                }
+                CharacterURLImportSheet { dismiss() }
             }
             .onChange(of: selectedPNGPhotoItem) { item in
                 guard let item = item else { return }
@@ -361,30 +392,29 @@ struct CreateCharacterHubView: View {
         }
     }
 
-    private func hubOptionCard(icon: String, iconColor: Color, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+    private func hubOptionCard(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.title2)
-                    .foregroundColor(iconColor)
-                    .frame(width: 34)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.headline)
-                        .foregroundColor(.primary)
-                    Text(subtitle)
+            VelvetCard {
+                HStack(spacing: 14) {
+                    Image(systemName: icon)
+                        .font(.title3)
+                        .foregroundColor(TavoPalette.champagne)
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(TavoPalette.textPrimary)
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundColor(TavoPalette.textSecondary)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
                         .font(.caption)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.leading)
+                        .foregroundColor(TavoPalette.textTertiary)
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
             }
-            .padding(16)
-            .background(TavoPalette.cardDark)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(ScalePressButtonStyle())
     }
@@ -404,16 +434,20 @@ private struct CharacterURLImportSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     TextEditor(text: $urlDraft)
                         .frame(height: 110)
-                        .padding(8)
+                        .padding(10)
                         .background(TavoPalette.cardDark)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(TavoPalette.hairline, lineWidth: 0.7)
+                        )
                         .overlay(
                             Group {
                                 if urlDraft.isEmpty {
-                                    Text("在此处粘贴或输入角色链接，仅支持输入一个链接…")
+                                    Text("在此处粘贴或输入角色链接…")
                                         .font(.subheadline)
-                                        .foregroundColor(.secondary)
-                                        .padding(14)
+                                        .foregroundColor(TavoPalette.textTertiary)
+                                        .padding(16)
                                         .allowsHitTesting(false)
                                 }
                             },
@@ -430,18 +464,22 @@ private struct CharacterURLImportSheet: View {
                         } label: {
                             Label("粘贴剪贴板", systemImage: "doc.on.clipboard")
                                 .font(.caption.weight(.medium))
-                                .foregroundColor(.primary)
+                                .foregroundColor(TavoPalette.champagne)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(TavoPalette.cardDark)
                                 .clipShape(Capsule())
+                                .overlay(Capsule().stroke(TavoPalette.hairline, lineWidth: 0.6))
                         }
                     }
                 }
 
                 Spacer()
 
-                Button {
+                ChampagnePillButton(
+                    title: isImporting ? "正在解析导入…" : "开始导入",
+                    isDisabled: urlDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isImporting
+                ) {
                     isImporting = true
                     let target = urlDraft
                     Task {
@@ -450,23 +488,10 @@ private struct CharacterURLImportSheet: View {
                         dismiss()
                         onImported()
                     }
-                } label: {
-                    HStack {
-                        if isImporting { ProgressView().tint(.white) }
-                        Text(isImporting ? "正在解析导入…" : "开始导入")
-                            .font(.headline)
-                    }
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(TavoPalette.primaryGradient)
-                    .clipShape(Capsule())
                 }
-                .disabled(urlDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isImporting)
-                .buttonStyle(ScalePressButtonStyle())
             }
             .padding(16)
-            .background(TavoPalette.surfaceDark.ignoresSafeArea())
+            .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
             .navigationTitle("从 URL 导入角色")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

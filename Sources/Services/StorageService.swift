@@ -1,10 +1,51 @@
 import Foundation
 import UIKit
 
+enum DedicatedSubfolder: String, CaseIterable, Sendable {
+    case characters = "角色卡"
+    case lorebooks = "世界书"
+    case presets = "预设"
+    case regexScripts = "正则"
+    case chatLogs = "聊天记录"
+    case themes = "主题"
+    case backups = "备份"
+    case media = "媒体资源"
+
+    var hintDescription: String {
+        switch self {
+        case .characters: return "放入 .png / .json / .charx / .zip 角色卡"
+        case .lorebooks: return "放入世界书 .json 文件"
+        case .presets: return "放入预设 .json 文件"
+        case .regexScripts: return "放入正则脚本 .json 文件"
+        case .chatLogs: return "放入 .jsonl / .json 聊天记录"
+        case .themes: return "放入 .thm / .json 主题文件"
+        case .backups: return "导出的完整备份会自动保存于此"
+        case .media: return "头像、背景图与聊天图片附件"
+        }
+    }
+
+    var isImportableDropFolder: Bool {
+        switch self {
+        case .characters, .lorebooks, .presets, .regexScripts, .chatLogs, .themes:
+            return true
+        case .backups, .media:
+            return false
+        }
+    }
+}
+
+struct FolderFileCandidate: Sendable {
+    let folder: DedicatedSubfolder
+    let url: URL
+    let fileName: String
+    let fingerprint: String
+}
+
 struct StorageStats: Sendable {
     var workspaceBytes: Int64
     var mediaBytes: Int64
     var mediaFileCount: Int
+    var dropFolderFileCount: Int
 
     var totalBytes: Int64 { workspaceBytes + mediaBytes }
 
@@ -21,7 +62,9 @@ final class StorageService: @unchecked Sendable {
     static let shared = StorageService()
 
     private let fileManager = FileManager.default
+    /// Directly backed by iOS `Documents/` so the system Files app exposes "我的 iPhone › 私人邻域".
     let rootDirectory: URL
+    let dataDirectory: URL
     let mediaDirectory: URL
     let workspaceFileURL: URL
 
@@ -29,18 +72,99 @@ final class StorageService: @unchecked Sendable {
         if let customRoot = customRoot {
             self.rootDirectory = customRoot
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-            self.rootDirectory = appSupport.appendingPathComponent("PrivateDomain", isDirectory: true)
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            self.rootDirectory = docs
         }
-        self.mediaDirectory = rootDirectory.appendingPathComponent("Media", isDirectory: true)
-        self.workspaceFileURL = rootDirectory.appendingPathComponent("workspace.json", isDirectory: false)
-        ensureDirectories()
+        self.dataDirectory = rootDirectory.appendingPathComponent("Data", isDirectory: true)
+        self.mediaDirectory = rootDirectory.appendingPathComponent(DedicatedSubfolder.media.rawValue, isDirectory: true)
+        self.workspaceFileURL = dataDirectory.appendingPathComponent("workspace.json", isDirectory: false)
+        ensureDedicatedFolderStructure()
+        if customRoot == nil {
+            migrateLegacyApplicationSupportIfNeeded()
+        }
     }
 
-    func ensureDirectories() {
+    func subfolderURL(_ folder: DedicatedSubfolder) -> URL {
+        rootDirectory.appendingPathComponent(folder.rawValue, isDirectory: true)
+    }
+
+    /// Creates the visible folder hierarchy inside "我的 iPhone › 私人邻域" and drops a small readme so iOS Files immediately displays the app folder.
+    func ensureDedicatedFolderStructure() {
         try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
-        try? fileManager.createDirectory(at: mediaDirectory, withIntermediateDirectories: true)
+        try? fileManager.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        for sub in DedicatedSubfolder.allCases {
+            try? fileManager.createDirectory(at: subfolderURL(sub), withIntermediateDirectories: true)
+        }
+
+        let readmeURL = rootDirectory.appendingPathComponent("专属文件夹说明.txt", isDirectory: false)
+        if !fileManager.fileExists(atPath: readmeURL.path) {
+            let guide = """
+            【私人邻域 · 专属文件夹使用说明】
+
+            你可以直接在苹果「文件」App 的「我的 iPhone › 私人邻域」中管理所有酒馆资料：
+
+            • 角色卡/   —— 放入 .png / .json / .charx / .zip 角色卡文件
+            • 世界书/   —— 放入 SillyTavern 世界书 .json 文件
+            • 预设/     —— 放入聊天预设 .json 文件
+            • 正则/     —— 放入正则脚本 .json 文件
+            • 聊天记录/ —— 放入 .jsonl / .json 聊天存档
+            • 主题/     —— 放入 .thm / .json 主题样式包
+            • 备份/     —— 应用内创建的完整备份会自动保存到这里
+            • 媒体资源/ —— 角色头像、聊天背景与发送的图片缓存
+
+            把文件拖入对应子文件夹后，打开「私人邻域」点击「扫描专属文件夹」即可一键批量导入（自动去重）。
+            """
+            try? Data(guide.utf8).write(to: readmeURL, options: [.atomic])
+        }
+    }
+
+    /// Migrates v1.0/v1.1 data from Application Support/PrivateDomain to Documents/ seamlessly.
+    private func migrateLegacyApplicationSupportIfNeeded() {
+        guard !fileManager.fileExists(atPath: workspaceFileURL.path) else { return }
+        guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let legacyRoot = appSupport.appendingPathComponent("PrivateDomain", isDirectory: true)
+        let legacyWorkspace = legacyRoot.appendingPathComponent("workspace.json", isDirectory: false)
+        let legacyMedia = legacyRoot.appendingPathComponent("Media", isDirectory: true)
+
+        if fileManager.fileExists(atPath: legacyWorkspace.path) {
+            try? fileManager.copyItem(at: legacyWorkspace, to: workspaceFileURL)
+        }
+        if let files = try? fileManager.contentsOfDirectory(at: legacyMedia, includingPropertiesForKeys: nil) {
+            for src in files {
+                let dst = mediaDirectory.appendingPathComponent(src.lastPathComponent)
+                if !fileManager.fileExists(atPath: dst.path) {
+                    try? fileManager.copyItem(at: src, to: dst)
+                }
+            }
+        }
+    }
+
+    /// Scans all user drop subfolders inside "我的 iPhone › 私人邻域" for importable files.
+    func listDropFolderCandidates() -> [FolderFileCandidate] {
+        ensureDedicatedFolderStructure()
+        var results: [FolderFileCandidate] = []
+        let ignoredNames: Set<String> = [".ds_store", "thumbs.db", "专属文件夹说明.txt"]
+
+        for sub in DedicatedSubfolder.allCases where sub.isImportableDropFolder {
+            let dir = subfolderURL(sub)
+            guard let items = try? fileManager.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
+            for url in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let name = url.lastPathComponent
+                if ignoredNames.contains(name.lowercased()) || name.hasPrefix("._") { continue }
+                guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
+                      vals.isRegularFile == true else { continue }
+                let size = vals.fileSize ?? 0
+                let mtime = Int(vals.contentModificationDate?.timeIntervalSince1970 ?? 0)
+                let fp = "\(sub.rawValue)/\(name)#\(size)#\(mtime)"
+                results.append(FolderFileCandidate(folder: sub, url: url, fileName: name, fingerprint: fp))
+            }
+        }
+        return results
     }
 
     func loadWorkspace() -> TavernWorkspaceData? {
@@ -57,7 +181,7 @@ final class StorageService: @unchecked Sendable {
     }
 
     func saveWorkspace(_ workspace: TavernWorkspaceData) throws {
-        ensureDirectories()
+        ensureDedicatedFolderStructure()
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted]
@@ -67,7 +191,7 @@ final class StorageService: @unchecked Sendable {
 
     @discardableResult
     func saveMedia(_ data: Data, preferredExtension: String = "png") -> String? {
-        ensureDirectories()
+        ensureDedicatedFolderStructure()
         let cleanExt = preferredExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let ext = cleanExt.isEmpty ? "png" : cleanExt
         let fileName = "\(UUID().uuidString).\(ext)"
@@ -82,7 +206,7 @@ final class StorageService: @unchecked Sendable {
 
     @discardableResult
     func saveNamedMedia(_ data: Data, fileName: String) -> String? {
-        ensureDirectories()
+        ensureDedicatedFolderStructure()
         let safeName = (fileName as NSString).lastPathComponent
         let targetURL = mediaDirectory.appendingPathComponent(safeName)
         do {
@@ -124,7 +248,8 @@ final class StorageService: @unchecked Sendable {
                 }
             }
         }
-        return StorageStats(workspaceBytes: wsSize, mediaBytes: mediaTotal, mediaFileCount: count)
+        let dropCount = listDropFolderCandidates().count
+        return StorageStats(workspaceBytes: wsSize, mediaBytes: mediaTotal, mediaFileCount: count, dropFolderFileCount: dropCount)
     }
 
     func cleanupOrphanMedia(referencedFileNames: Set<String>) -> Int {
@@ -151,7 +276,6 @@ final class StorageService: @unchecked Sendable {
             }
         }
 
-        // Embed referenced media files as Base64 for self-contained portable backup
         let referenced = collectReferencedMedia(in: sanitized)
         var mediaMap: [String: String] = [:]
         for name in referenced {
@@ -160,7 +284,7 @@ final class StorageService: @unchecked Sendable {
             }
         }
 
-        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
         let bundle = TavernBackupBundle(
             appVersion: appVer,
             includesAPIKeys: includeAPIKeys,
@@ -173,6 +297,27 @@ final class StorageService: @unchecked Sendable {
         return try encoder.encode(bundle)
     }
 
+    /// Saves a backup copy directly into the visible "私人邻域/备份/" folder and returns its URL.
+    func saveBackupToDedicatedFolder(data: Data, fileName: String) throws -> URL {
+        ensureDedicatedFolderStructure()
+        let safeName = fileName.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        let target = subfolderURL(.backups).appendingPathComponent(safeName)
+        try data.write(to: target, options: [.atomic])
+        return target
+    }
+
+    /// Also saves exported assets into the matching dedicated subfolder so the user can find them directly in the Files app.
+    func saveExportFile(data: Data, fileName: String, subfolder: DedicatedSubfolder? = nil) throws -> URL {
+        let safeName = fileName.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        if let folder = subfolder {
+            ensureDedicatedFolderStructure()
+            let target = subfolderURL(folder).appendingPathComponent(safeName)
+            try data.write(to: target, options: [.atomic])
+            return target
+        }
+        return try writeTemporaryExportFile(data: data, fileName: safeName)
+    }
+
     func restoreMedia(from bundle: TavernBackupBundle) {
         for (fileName, b64) in bundle.embeddedMediaBase64 {
             if let data = Data(base64Encoded: b64) {
@@ -183,7 +328,7 @@ final class StorageService: @unchecked Sendable {
 
     func collectReferencedMedia(in workspace: TavernWorkspaceData) -> Set<String> {
         var set = Set<String>()
-        for card in workspace.characters {
+        for card in workspace.characters + workspace.deletedCharacters {
             if let a = card.avatarFileName { set.insert(a) }
             for asset in card.assets where !asset.localFileName.isEmpty {
                 set.insert(asset.localFileName)
@@ -195,7 +340,7 @@ final class StorageService: @unchecked Sendable {
         for theme in workspace.themes {
             if let bg = theme.backgroundImageFileName { set.insert(bg) }
         }
-        for session in workspace.sessions {
+        for session in workspace.sessions + workspace.deletedSessions {
             for msg in session.messages {
                 for img in msg.imageFileNames { set.insert(img) }
             }

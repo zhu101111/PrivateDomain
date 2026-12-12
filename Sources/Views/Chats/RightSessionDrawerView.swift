@@ -8,6 +8,7 @@ private enum RightDrawerSheet: Identifiable {
     case regexMultiPicker
     case themeOverride
     case longMemory
+    case longOutputAndRender
     case addMember
     case statsDialog
     case searchHistory
@@ -22,6 +23,7 @@ private enum RightDrawerSheet: Identifiable {
         case .regexMultiPicker: return "regex"
         case .themeOverride: return "theme"
         case .longMemory: return "memory"
+        case .longOutputAndRender: return "longOutput"
         case .addMember: return "addMember"
         case .statsDialog: return "stats"
         case .searchHistory: return "search"
@@ -54,87 +56,118 @@ struct RightSessionDrawerView: View {
                 let activeRegexCount = store.activeRegexScripts(for: session).count
 
                 VStack(spacing: 0) {
-                    // Header: character avatar + title + "+" add character to group
+                    // Refined character header card
                     HStack(spacing: 12) {
                         AvatarView(
                             fileName: primaryChar?.avatarFileName,
                             fallbackTitle: session.title,
-                            size: 40,
-                            shape: .circle
+                            size: 46,
+                            shape: .rounded
                         )
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(session.title)
                                 .font(.headline)
+                                .foregroundColor(TavoPalette.textPrimary)
                                 .lineLimit(1)
-                            if session.isGroupChat {
-                                Text("群聊 · \(session.characterIds.count) 位角色")
-                                    .font(.caption2)
-                                    .foregroundColor(.secondary)
-                            }
+                            Text(session.isGroupChat ? "群聊 · \(session.characterIds.count) 位角色" : "\(session.messages.count) 条对话记录")
+                                .font(.caption2)
+                                .foregroundColor(TavoPalette.textSecondary)
                         }
                         Spacer()
                         Button {
                             activeSheet = .addMember
                         } label: {
-                            Image(systemName: "plus.circle")
-                                .font(.title3)
-                                .foregroundColor(.secondary)
+                            Image(systemName: "person.badge.plus")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(TavoPalette.champagne)
+                                .frame(width: 32, height: 32)
+                                .background(TavoPalette.cardDark)
+                                .clipShape(Circle())
+                                .overlay(Circle().stroke(TavoPalette.hairline, lineWidth: 0.6))
                         }
+                        .buttonStyle(ScalePressButtonStyle())
                     }
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 16)
                     .padding(.top, 16)
                     .padding(.bottom, 14)
 
-                    Divider().overlay(TavoPalette.dividerDark)
+                    // Grouped velvet cards instead of flat plain rows
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 12) {
+                            VelvetCard(padding: 0) {
+                                VStack(spacing: 0) {
+                                    drawerItemRow(icon: "person", title: "用户身份", value: persona.name) {
+                                        activeSheet = .personaPicker
+                                    }
+                                    hairlineInset
+                                    drawerItemRow(icon: "cpu", title: "聊天 API", value: store.resolvedAPIDisplayLabel(for: session)) {
+                                        activeSheet = .apiPicker
+                                    }
+                                    hairlineInset
+                                    drawerItemRow(icon: "sliders", title: "预设", value: preset.name) {
+                                        activeSheet = .presetPicker
+                                    }
+                                }
+                            }
 
-                    // 7 Tavo right-drawer rows
-                    ScrollView {
-                        VStack(spacing: 2) {
-                            drawerItemRow(title: "用户身份", value: persona.name) {
-                                activeSheet = .personaPicker
+                            VelvetCard(padding: 0) {
+                                VStack(spacing: 0) {
+                                    drawerItemRow(icon: "book.closed", title: "世界书", value: activeLoreCount > 0 ? "\(activeLoreCount) 本" : "未挂载") {
+                                        activeSheet = .lorebookMultiPicker
+                                    }
+                                    hairlineInset
+                                    drawerItemRow(icon: "chevron.left.forwardslash.chevron.right", title: "正则", value: activeRegexCount > 0 ? "\(activeRegexCount) 条" : "全部") {
+                                        activeSheet = .regexMultiPicker
+                                    }
+                                    hairlineInset
+                                    drawerItemRow(icon: "paintpalette", title: "主题样式", value: theme.name) {
+                                        activeSheet = .themeOverride
+                                    }
+                                    hairlineInset
+                                    drawerItemRow(icon: "brain.head.profile", title: "长记忆", value: session.longMemoryEnabled ? "开启" : "关闭") {
+                                        activeSheet = .longMemory
+                                    }
+                                    hairlineInset
+                                    drawerItemRow(
+                                        icon: "text.badge.plus",
+                                        title: "长文续写与 HTML 渲染",
+                                        value: {
+                                            let target = session.targetMinWordCountOverride ?? (preset.autoContinueEnabled ? preset.targetMinWordCount : 0)
+                                            return target > 0 ? "\(target) 字" : (session.enableRichHTMLRendering ? "HTML 开启" : "基础")
+                                        }()
+                                    ) {
+                                        activeSheet = .longOutputAndRender
+                                    }
+                                }
                             }
-                            drawerItemRow(title: "聊天 API", value: store.resolvedAPIDisplayLabel(for: session)) {
-                                activeSheet = .apiPicker
-                            }
-                            drawerItemRow(title: "预设", value: preset.name) {
-                                activeSheet = .presetPicker
-                            }
-                            drawerItemRow(title: "世界书", value: activeLoreCount > 0 ? "\(activeLoreCount) 本" : "") {
-                                activeSheet = .lorebookMultiPicker
-                            }
-                            drawerItemRow(title: "正则", value: activeRegexCount > 0 ? "\(activeRegexCount) 条" : "") {
-                                activeSheet = .regexMultiPicker
-                            }
-                            drawerItemRow(title: "主题", value: theme.name) {
-                                activeSheet = .themeOverride
-                            }
-                            drawerItemRow(title: "长记忆", value: session.longMemoryEnabled ? "已开启" : "已关闭") {
-                                activeSheet = .longMemory
-                            }
-                            drawerItemRow(title: "作者注释与导出", value: "") {
-                                activeSheet = .advancedConfig
+
+                            VelvetCard(padding: 0) {
+                                drawerItemRow(icon: "doc.text", title: "作者注释与 .jsonl 导出", value: "") {
+                                    activeSheet = .advancedConfig
+                                }
                             }
                         }
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
                     }
 
                     Divider().overlay(TavoPalette.dividerDark)
 
-                    // Bottom 3 Tavo action icons: 重启 / 统计 / 搜索
-                    HStack(spacing: 0) {
-                        bottomAction(icon: "text.bubble.fill", title: "重启") {
+                    // Bottom 3 structured action tiles
+                    HStack(spacing: 8) {
+                        bottomAction(icon: "arrow.counterclockwise", title: "重启") {
                             _ = store.restartSession(sessionId)
                             onCloseDrawer()
                         }
-                        bottomAction(icon: "chart.bar.doc.horizontal.fill", title: "统计") {
+                        bottomAction(icon: "chart.bar", title: "统计") {
                             activeSheet = .statsDialog
                         }
                         bottomAction(icon: "magnifyingglass", title: "搜索") {
                             activeSheet = .searchHistory
                         }
                     }
-                    .padding(.top, 12)
-                    .padding(.bottom, 14)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
                 }
                 .sheet(item: $activeSheet) { sheet in
                     switch sheet {
@@ -157,12 +190,14 @@ struct RightSessionDrawerView: View {
                         SessionThemeOverrideSheet(sessionId: sessionId)
                     case .longMemory:
                         SessionLongMemorySheet(sessionId: sessionId)
+                    case .longOutputAndRender:
+                        SessionLongOutputRenderSheet(sessionId: sessionId)
                     case .addMember:
                         AddCharacterToSessionSheet(sessionId: sessionId)
                             .presentationDetents([.medium])
                     case .statsDialog:
                         SessionStatsSheet(sessionId: sessionId)
-                            .presentationDetents([.medium])
+                            .presentationDetents([.height(380)])
                     case .searchHistory:
                         SessionSearchSheet(sessionId: sessionId) { msgId in
                             activeSheet = nil
@@ -176,28 +211,39 @@ struct RightSessionDrawerView: View {
         }
     }
 
-    private func drawerItemRow(title: String, value: String, action: @escaping () -> Void) -> some View {
+    private var hairlineInset: some View {
+        Rectangle()
+            .fill(TavoPalette.dividerDark)
+            .frame(height: 0.6)
+            .padding(.leading, 44)
+    }
+
+    private func drawerItemRow(icon: String, title: String, value: String, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.selection()
             action()
         } label: {
-            HStack {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(TavoPalette.champagne)
+                    .frame(width: 22)
                 Text(title)
-                    .font(.body)
-                    .foregroundColor(.primary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(TavoPalette.textPrimary)
                 Spacer()
                 if !value.isEmpty {
                     Text(value)
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .font(.caption)
+                        .foregroundColor(TavoPalette.textSecondary)
                         .lineLimit(1)
                 }
                 Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.secondary.opacity(0.7))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(TavoPalette.textTertiary)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -205,22 +251,28 @@ struct RightSessionDrawerView: View {
 
     private func bottomAction(icon: String, title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.9))
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(TavoPalette.textPrimary)
                 Text(title)
                     .font(.caption2.weight(.medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(TavoPalette.textSecondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
+            .padding(.vertical, 8)
+            .background(TavoPalette.cardDark)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(TavoPalette.hairline, lineWidth: 0.5)
+            )
         }
         .buttonStyle(ScalePressButtonStyle())
     }
 }
 
-// MARK: - 1. Half-Sheet Persona Picker
+// MARK: - 1. Persona Picker
 
 private struct SessionPersonaPickerSheet: View {
     @EnvironmentObject private var store: TavernStore
@@ -247,26 +299,26 @@ private struct SessionPersonaPickerSheet: View {
                                 HStack(spacing: 6) {
                                     Text(persona.name)
                                         .font(.headline)
-                                        .foregroundColor(.primary)
+                                        .foregroundColor(TavoPalette.textPrimary)
                                     if store.workspace.activePersonaId == persona.id {
                                         Text("默认")
                                             .font(.caption2.bold())
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
-                                            .background(Color.orange.opacity(0.22))
-                                            .foregroundColor(.orange)
+                                            .background(TavoPalette.champagne.opacity(0.18))
+                                            .foregroundColor(TavoPalette.champagne)
                                             .clipShape(Capsule())
                                     }
                                 }
                                 Text(persona.description.isEmpty ? "暂无人设描述" : persona.description)
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(TavoPalette.textSecondary)
                                     .lineLimit(2)
                             }
                             Spacer()
                             if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(Color(hex: "#A855F7"))
+                                    .foregroundColor(TavoPalette.champagne)
                             }
                         }
                     }
@@ -290,7 +342,7 @@ private struct SessionPersonaPickerSheet: View {
     }
 }
 
-// MARK: - 2. Half-Sheet Chat API & Route Picker
+// MARK: - 2. API & Route Picker
 
 private struct SessionAPIPickerSheet: View {
     @EnvironmentObject private var store: TavernStore
@@ -302,7 +354,7 @@ private struct SessionAPIPickerSheet: View {
         NavigationStack {
             List {
                 if !store.workspace.apiRoutes.isEmpty {
-                    Section("智能路由（自动轮询 / 故障重试）") {
+                    Section("智能路由") {
                         ForEach(store.workspace.apiRoutes) { route in
                             let selected = currentSession?.apiRouteId == route.id
                             Button {
@@ -315,19 +367,21 @@ private struct SessionAPIPickerSheet: View {
                                 dismiss()
                             } label: {
                                 HStack(spacing: 12) {
-                                    GradientIconBadge(systemName: "arrow.triangle.branch", colors: [Color(hex: "#7C3AED"), Color(hex: "#F59E0B")], size: 36)
+                                    Image(systemName: "arrow.triangle.branch")
+                                        .foregroundColor(TavoPalette.champagne)
+                                        .frame(width: 30)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(route.name)
                                             .font(.headline)
-                                            .foregroundColor(.primary)
+                                            .foregroundColor(TavoPalette.textPrimary)
                                         Text("\(route.strategy.displayTitle) · \(route.connectionIds.count) 个接口 · 重试 \(route.retryCount) 次")
                                             .font(.caption)
-                                            .foregroundColor(.secondary)
+                                            .foregroundColor(TavoPalette.textSecondary)
                                     }
                                     Spacer()
                                     if selected {
                                         Image(systemName: "checkmark.circle.fill")
-                                            .foregroundColor(Color(hex: "#A855F7"))
+                                            .foregroundColor(TavoPalette.champagne)
                                     }
                                 }
                             }
@@ -348,30 +402,33 @@ private struct SessionAPIPickerSheet: View {
                             dismiss()
                         } label: {
                             HStack(spacing: 12) {
-                                GradientIconBadge(systemName: "link", colors: [Color(hex: "#6366F1"), Color(hex: "#8B5CF6")], size: 36)
+                                Circle()
+                                    .fill(conn.apiKey.isEmpty ? Color.orange : Color(hex: "#4ADE80"))
+                                    .frame(width: 8, height: 8)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
                                         Text(conn.name)
                                             .font(.headline)
-                                            .foregroundColor(.primary)
+                                            .foregroundColor(TavoPalette.textPrimary)
                                         if store.workspace.activeConnectionId == conn.id {
                                             Text("默认")
                                                 .font(.caption2.bold())
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(Color.white.opacity(0.14))
+                                                .background(TavoPalette.champagne.opacity(0.18))
+                                                .foregroundColor(TavoPalette.champagne)
                                                 .clipShape(Capsule())
                                         }
                                     }
                                     Text("\(conn.provider.shortLabel): \(conn.modelName)")
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(TavoPalette.textSecondary)
                                         .lineLimit(1)
                                 }
                                 Spacer()
                                 if selected {
                                     Image(systemName: "checkmark.circle.fill")
-                                        .foregroundColor(Color(hex: "#A855F7"))
+                                        .foregroundColor(TavoPalette.champagne)
                                 }
                             }
                         }
@@ -397,7 +454,7 @@ private struct SessionAPIPickerSheet: View {
     }
 }
 
-// MARK: - 3. Half-Sheet Preset Picker
+// MARK: - 3. Preset Picker
 
 private struct SessionPresetPickerSheet: View {
     @EnvironmentObject private var store: TavernStore
@@ -421,21 +478,22 @@ private struct SessionPresetPickerSheet: View {
                         HStack(spacing: 10) {
                             Text("</>")
                                 .font(.caption2.bold().monospaced())
+                                .foregroundColor(TavoPalette.champagne)
                                 .padding(6)
-                                .background(Color.white.opacity(0.1))
+                                .background(TavoPalette.champagne.opacity(0.12))
                                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(preset.name)
                                     .font(.subheadline.weight(.semibold))
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(TavoPalette.textPrimary)
                                 Text(String(format: "温度 %.2f · 上下文 %d", preset.temperature, preset.maxContextTokens))
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(TavoPalette.textSecondary)
                             }
                             Spacer()
                             if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(Color(hex: "#A855F7"))
+                                    .foregroundColor(TavoPalette.champagne)
                             }
                         }
                     }
@@ -459,7 +517,7 @@ private struct SessionPresetPickerSheet: View {
     }
 }
 
-// MARK: - 4. Multi-Select Lorebook Picker with "应用"
+// MARK: - 4. Multi-Select Lorebook Picker
 
 private struct SessionLorebookMultiPickerSheet: View {
     @EnvironmentObject private var store: TavernStore
@@ -480,14 +538,14 @@ private struct SessionLorebookMultiPickerSheet: View {
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                .foregroundColor(checked ? Color(hex: "#A855F7") : .secondary)
+                                .foregroundColor(checked ? TavoPalette.champagne : TavoPalette.textTertiary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(book.name)
                                     .font(.subheadline.weight(.medium))
-                                    .foregroundColor(.primary)
-                                Text("\(book.entries.count) 条条目\(book.isGlobalActive ? " · 全局已启" : "")")
+                                    .foregroundColor(TavoPalette.textPrimary)
+                                Text("\(book.entries.count) 条条目\(book.isGlobalActive ? " · 全局生效" : "")")
                                     .font(.caption2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(TavoPalette.textSecondary)
                             }
                         }
                     }
@@ -524,7 +582,7 @@ private struct SessionLorebookMultiPickerSheet: View {
     }
 }
 
-// MARK: - 5. Multi-Select Regex Picker with "应用"
+// MARK: - 5. Multi-Select Regex Picker
 
 private struct SessionRegexMultiPickerSheet: View {
     @EnvironmentObject private var store: TavernStore
@@ -545,14 +603,14 @@ private struct SessionRegexMultiPickerSheet: View {
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                .foregroundColor(checked ? Color(hex: "#A855F7") : .secondary)
+                                .foregroundColor(checked ? TavoPalette.champagne : TavoPalette.textTertiary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(script.scriptName)
                                     .font(.subheadline.weight(.medium))
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(TavoPalette.textPrimary)
                                 Text(script.findRegex)
                                     .font(.caption2.monospaced())
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(TavoPalette.textSecondary)
                                     .lineLimit(1)
                             }
                         }
@@ -594,7 +652,7 @@ private struct SessionRegexMultiPickerSheet: View {
     }
 }
 
-// MARK: - 6. Theme & Per-Chat Style Override (Mirroring Tavo 00:14)
+// MARK: - 6. Theme & Per-Chat Style Override
 
 private struct SessionThemeOverrideSheet: View {
     @EnvironmentObject private var store: TavernStore
@@ -625,7 +683,7 @@ private struct SessionThemeOverrideSheet: View {
                                 } label: {
                                     Image(systemName: "minus")
                                         .frame(width: 28, height: 28)
-                                        .background(Color.white.opacity(0.1))
+                                        .background(Color.white.opacity(0.08))
                                         .clipShape(Circle())
                                 }
                                 .buttonStyle(.plain)
@@ -640,7 +698,7 @@ private struct SessionThemeOverrideSheet: View {
                                 } label: {
                                     Image(systemName: "plus")
                                         .frame(width: 28, height: 28)
-                                        .background(Color.white.opacity(0.1))
+                                        .background(Color.white.opacity(0.08))
                                         .clipShape(Circle())
                                 }
                                 .buttonStyle(.plain)
@@ -655,7 +713,7 @@ private struct SessionThemeOverrideSheet: View {
                         Text("开启后将会覆盖主题默认设置，仅作用于当前聊天。")
                     }
                 }
-                .navigationTitle("主题")
+                .navigationTitle("主题样式")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
@@ -670,7 +728,7 @@ private struct SessionThemeOverrideSheet: View {
     }
 }
 
-// MARK: - 7. Long Memory Sheet (Mirroring Tavo 00:16)
+// MARK: - 7. Long Memory Sheet
 
 private struct SessionLongMemorySheet: View {
     @EnvironmentObject private var store: TavernStore
@@ -704,17 +762,17 @@ private struct SessionLongMemorySheet: View {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text("立即总结长记忆")
-                                            .foregroundColor(.primary)
-                                        Text("每 \(interval) 轮聊天将自动总结记忆（当前进度 \(progress)/\(interval)）")
+                                            .foregroundColor(TavoPalette.textPrimary)
+                                        Text("每 \(interval) 轮聊天将自动总结记忆（当前 \(progress)/\(interval)）")
                                             .font(.caption2)
-                                            .foregroundColor(.secondary)
+                                            .foregroundColor(TavoPalette.textSecondary)
                                     }
                                     Spacer()
                                     if isSummarizing {
                                         ProgressView()
                                     } else {
                                         Image(systemName: "sparkles")
-                                            .foregroundColor(Color(hex: "#F59E0B"))
+                                            .foregroundColor(TavoPalette.champagne)
                                     }
                                 }
                             }
@@ -731,24 +789,15 @@ private struct SessionLongMemorySheet: View {
                                 .components(separatedBy: .newlines)
                                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                                 .count
-                            Text("可以在此编辑记忆内容，每行为一条记忆，共 \(lineCount) 条。")
+                            Text("可随时手改记忆内容，每行一条，共 \(lineCount) 条。")
                         }
                     }
 
-                    Button {
+                    ChampagnePillButton(title: "保存长记忆") {
                         store.scheduleSave()
                         store.showToast("长记忆已保存")
                         dismiss()
-                    } label: {
-                        Text("保存")
-                            .font(.headline)
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(TavoPalette.primaryGradient)
-                            .clipShape(Capsule())
                     }
-                    .buttonStyle(ScalePressButtonStyle())
                     .padding(.horizontal, 24)
                     .padding(.vertical, 12)
                 }
@@ -764,7 +813,7 @@ private struct SessionLongMemorySheet: View {
     }
 }
 
-// MARK: - 8. Add Character to Turn Single Chat into Group Chat
+// MARK: - 8. Add Character to Group Chat
 
 private struct AddCharacterToSessionSheet: View {
     @EnvironmentObject private var store: TavernStore
@@ -788,10 +837,10 @@ private struct AddCharacterToSessionSheet: View {
                             HStack(spacing: 12) {
                                 AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 40, shape: .circle)
                                 Text(card.displayName)
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(TavoPalette.textPrimary)
                                 Spacer()
                                 Image(systemName: "plus.circle.fill")
-                                    .foregroundColor(Color(hex: "#A855F7"))
+                                    .foregroundColor(TavoPalette.champagne)
                             }
                         }
                     }
@@ -803,7 +852,7 @@ private struct AddCharacterToSessionSheet: View {
     }
 }
 
-// MARK: - 9. Chat Stats Dialog (Mirroring Tavo 00:19)
+// MARK: - 9. Chat Stats Dialog
 
 private struct SessionStatsSheet: View {
     @EnvironmentObject private var store: TavernStore
@@ -818,40 +867,33 @@ private struct SessionStatsSheet: View {
 
             VStack(spacing: 20) {
                 Text(session.title)
-                    .font(.headline)
-                    .padding(.top, 10)
+                    .font(.system(size: 18, weight: .semibold, design: .serif))
+                    .foregroundColor(TavoPalette.textPrimary)
+                    .padding(.top, 8)
 
-                HStack(spacing: 16) {
+                HStack(spacing: 18) {
                     AvatarView(fileName: persona.avatarFileName, fallbackTitle: persona.name, size: 58, shape: .circle)
-                    Image(systemName: "waveform.path.ecg")
+                    Image(systemName: "sparkles")
                         .font(.title3)
-                        .foregroundStyle(TavoPalette.brandTextGradient)
+                        .foregroundColor(TavoPalette.champagne)
                     AvatarView(fileName: primaryChar?.avatarFileName, fallbackTitle: session.title, size: 58, shape: .circle)
                 }
 
-                VStack(spacing: 12) {
-                    statRow(icon: "calendar", title: "陪伴天数", value: "\(stats.companionDays) 天")
-                    statRow(icon: "bubble.left.and.bubble.right", title: "双方消息", value: "\(stats.messageCount) 条")
-                    statRow(icon: "character.textbox", title: "聊天字数", value: "\(stats.totalCharacters)")
+                VelvetCard {
+                    VStack(spacing: 13) {
+                        statRow(icon: "calendar", title: "陪伴天数", value: "\(stats.companionDays) 天")
+                        Divider().overlay(TavoPalette.dividerDark)
+                        statRow(icon: "bubble.left.and.bubble.right", title: "双方消息", value: "\(stats.messageCount) 条")
+                        Divider().overlay(TavoPalette.dividerDark)
+                        statRow(icon: "character.textbox", title: "互动字数", value: "\(stats.totalCharacters)")
+                    }
                 }
-                .padding(16)
-                .background(TavoPalette.cardDark)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                Button {
+                ChampagnePillButton(title: "确定") {
                     dismiss()
-                } label: {
-                    Text("确定")
-                        .font(.headline)
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                        .background(TavoPalette.primaryGradient)
-                        .clipShape(Capsule())
                 }
-                .buttonStyle(ScalePressButtonStyle())
             }
-            .padding(24)
+            .padding(22)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(TavoPalette.drawerDark.ignoresSafeArea())
         }
@@ -861,16 +903,16 @@ private struct SessionStatsSheet: View {
         HStack {
             Label(title, systemImage: icon)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundColor(TavoPalette.textSecondary)
             Spacer()
             Text(value)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundColor(.primary)
+                .foregroundColor(TavoPalette.textPrimary)
         }
     }
 }
 
-// MARK: - 10. Full-Screen Chat Record Search (Mirroring Tavo 00:21)
+// MARK: - 10. Search History Sheet
 
 private struct SessionSearchSheet: View {
     @EnvironmentObject private var store: TavernStore
@@ -907,15 +949,15 @@ private struct SessionSearchSheet: View {
                                 HStack {
                                     Text(msg.senderName)
                                         .font(.caption.weight(.semibold))
-                                        .foregroundColor(Color(hex: "#F59E0B"))
+                                        .foregroundColor(TavoPalette.champagne)
                                     Spacer()
                                     Text(msg.createdAt, style: .time)
                                         .font(.caption2)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(TavoPalette.textTertiary)
                                 }
                                 Text(msg.content)
                                     .font(.subheadline)
-                                    .foregroundColor(.primary)
+                                    .foregroundColor(TavoPalette.textPrimary)
                                     .lineLimit(3)
                             }
                             .padding(.vertical, 3)
@@ -929,6 +971,143 @@ private struct SessionSearchSheet: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("取消") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 11. Agent Multi-Request Word Count & Rich HTML Rendering Sheet
+
+private struct SessionLongOutputRenderSheet: View {
+    @EnvironmentObject private var store: TavernStore
+    @Environment(\.dismiss) private var dismiss
+    let sessionId: UUID
+
+    private let quickTargets: [(label: String, count: Int)] = [
+        ("关闭", 0),
+        ("1500 字", 1500),
+        ("3000 字", 3000),
+        ("5000 字", 5000),
+        ("8000 字", 8000)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
+                let preset = store.resolvedPreset(for: store.workspace.sessions[idx])
+                let effectiveTarget = store.workspace.sessions[idx].targetMinWordCountOverride
+                    ?? (preset.autoContinueEnabled ? preset.targetMinWordCount : 0)
+                let effectiveRounds = store.workspace.sessions[idx].maxAutoContinueRoundsOverride
+                    ?? preset.maxAutoContinueRounds
+
+                VStack(spacing: 0) {
+                    Form {
+                        Section {
+                            Toggle("高级前端渲染（HTML / CSS / SVG / 表格）", isOn: $store.workspace.sessions[idx].enableRichHTMLRendering)
+                            Toggle("剥离历史 HTML，严防占用主模型上下文", isOn: $store.workspace.sessions[idx].stripHTMLFromStoryContext)
+                        } header: {
+                            Text("输出格式渲染与上下文零污染")
+                        } footer: {
+                            Text("开启上下文保护后，发给写剧情主模型的历史记录会自动过滤 HTML/CSS 代码，只保留纯剧情与最新 1 条极简状态摘要，避免 Token 膨胀。")
+                        }
+
+                        Section {
+                            Picker("HTML 渲染专用模型", selection: $store.workspace.sessions[idx].htmlRendererConnectionId) {
+                                Text("不启用独立模型").tag(UUID?.none)
+                                ForEach(store.workspace.apiConnections) { conn in
+                                    Text("\(conn.name) (\(conn.modelName))").tag(Optional(conn.id))
+                                }
+                            }
+
+                            if store.workspace.sessions[idx].htmlRendererConnectionId != nil {
+                                Toggle("HTML 输出完毕后激发剧情模型继续写故事", isOn: $store.workspace.sessions[idx].htmlTriggersStoryContinue)
+
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("HTML 渲染模型提示词")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    TextEditor(text: $store.workspace.sessions[idx].htmlRendererPrompt)
+                                        .font(.caption)
+                                        .frame(minHeight: 110)
+                                }
+                            }
+                        } header: {
+                            Text("双模型 Agent 协同（独立 HTML 模型 ↔ 剧情模型）")
+                        } footer: {
+                            Text("可为状态栏/场景 HTML 单独指定高速廉价模型；它仅读取本轮剧情生成独立 HTML 卡片与 30 字摘要（0 字节 HTML 回流主上下文），完成后可自动激发剧情模型无缝继续写故事。")
+                        }
+
+                        Section {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(quickTargets, id: \.count) { item in
+                                        let active = effectiveTarget == item.count
+                                        Button {
+                                            store.workspace.sessions[idx].targetMinWordCountOverride = item.count
+                                            Haptics.selection()
+                                        } label: {
+                                            Text(item.label)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.textPrimary)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 7)
+                                                .background(
+                                                    Group {
+                                                        if active {
+                                                            TavoPalette.primaryGradient
+                                                        } else {
+                                                            TavoPalette.cardElevated
+                                                        }
+                                                    }
+                                                )
+                                                .clipShape(Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+
+                            Stepper(
+                                "目标最少字数：\(effectiveTarget == 0 ? "不限制" : "\(effectiveTarget) 字")",
+                                value: Binding(
+                                    get: { effectiveTarget },
+                                    set: { store.workspace.sessions[idx].targetMinWordCountOverride = $0 }
+                                ),
+                                in: 0...15000,
+                                step: 500
+                            )
+
+                            Stepper(
+                                "最大连续请求轮数：\(effectiveRounds) 轮",
+                                value: Binding(
+                                    get: { effectiveRounds },
+                                    set: { store.workspace.sessions[idx].maxAutoContinueRoundsOverride = $0 }
+                                ),
+                                in: 1...10
+                            )
+                        } header: {
+                            Text("Agent 式多次请求长文续写")
+                        } footer: {
+                            Text("设定目标字数后，若单次输出未达到目标，应用将像 Agent 一样丝滑自动发起后续请求并自动去重拼接，直至满足目标字数或达到最大轮数；生成期间可随时点击停止。")
+                        }
+                    }
+
+                    ChampagnePillButton(title: "保存并生效") {
+                        store.scheduleSave()
+                        store.showToast("已更新渲染与长文多次请求配置")
+                        dismiss()
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
+                }
+                .navigationTitle("长文续写与 HTML 渲染")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("关闭") { dismiss() }
+                    }
                 }
             }
         }

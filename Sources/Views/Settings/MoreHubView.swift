@@ -9,84 +9,96 @@ struct MoreHubView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    NavigationLink {
-                        APIConnectionListView()
-                    } label: {
-                        moreRow(title: "模型与服务", detail: store.resolvedAPIDisplayLabel())
-                    }
-                }
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 14) {
+                    // Dedicated iOS Files Folder hero card
+                    DedicatedFolderCard()
 
-                Section {
-                    NavigationLink {
-                        CharacterLibraryView(onStartSession: onStartSession)
-                    } label: {
-                        moreRow(title: "角色", detail: "\(store.workspace.characters.count)")
-                    }
-                    NavigationLink {
-                        PersonaListView()
-                    } label: {
-                        moreRow(title: "用户身份", detail: store.resolvedPersona().name)
-                    }
-                    NavigationLink {
-                        ThemeListView()
-                    } label: {
-                        moreRow(title: "主题", detail: store.resolvedTheme().name)
-                    }
-                }
-
-                Section {
-                    NavigationLink {
-                        PresetListView()
-                    } label: {
-                        moreRow(title: "预设", detail: store.resolvedPreset().name)
-                    }
-                    NavigationLink {
-                        LorebookListView()
-                    } label: {
-                        moreRow(title: "世界书", detail: "\(store.workspace.lorebooks.count)")
-                    }
-                    NavigationLink {
-                        RegexListView()
-                    } label: {
-                        moreRow(title: "正则", detail: "\(store.workspace.regexScripts.count)")
-                    }
-                    NavigationLink {
-                        QuickPhrasesEditorView()
-                    } label: {
-                        moreRow(title: "快捷输入短语", detail: "\(store.workspace.quickPhrases.count)")
-                    }
-                }
-
-                Section {
-                    Button {
-                        showingUniversalImporter = true
-                    } label: {
-                        HStack {
-                            Label("万能导入酒馆文件", systemImage: "tray.and.arrow.down.fill")
-                                .foregroundColor(Color(hex: "#F59E0B"))
-                            Spacer()
-                            Text("PNG / JSON / CHARX / JSONL / THM")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
+                    // Core resources
+                    VelvetCard(padding: 0) {
+                        VStack(spacing: 0) {
+                            navRow(icon: "cpu", title: "模型与服务", detail: store.resolvedAPIDisplayLabel()) {
+                                APIConnectionListView()
+                            }
+                            hairline
+                            navRow(icon: "person.2", title: "角色库", detail: "\(store.workspace.characters.count) 位") {
+                                CharacterLibraryView(onStartSession: onStartSession)
+                            }
+                            hairline
+                            navRow(icon: "person.text.rectangle", title: "用户身份 (Persona)", detail: store.resolvedPersona().name) {
+                                PersonaListView()
+                            }
+                            hairline
+                            navRow(icon: "paintpalette", title: "主题与样式 (.thm)", detail: store.resolvedTheme().name) {
+                                ThemeListView()
+                            }
                         }
                     }
 
-                    NavigationLink {
-                        AppSettingsSubView()
-                    } label: {
-                        moreRow(title: "设置", detail: "")
+                    // Tavern workshop tools
+                    VelvetCard(padding: 0) {
+                        VStack(spacing: 0) {
+                            navRow(icon: "sliders", title: "聊天预设 (Preset)", detail: store.resolvedPreset().name) {
+                                PresetListView()
+                            }
+                            hairline
+                            navRow(icon: "book.closed", title: "世界书 (Lorebook)", detail: "\(store.workspace.lorebooks.count) 本") {
+                                LorebookListView()
+                            }
+                            hairline
+                            navRow(icon: "chevron.left.forwardslash.chevron.right", title: "正则脚本 (Regex)", detail: "\(store.workspace.regexScripts.count) 条") {
+                                RegexListView()
+                            }
+                            hairline
+                            navRow(icon: "bolt", title: "快捷输入短语", detail: "\(store.workspace.quickPhrases.count) 条") {
+                                QuickPhrasesEditorView()
+                            }
+                        }
+                    }
+
+                    // Import & Settings
+                    VelvetCard(padding: 0) {
+                        VStack(spacing: 0) {
+                            Button {
+                                showingUniversalImporter = true
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "tray.and.arrow.down")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(TavoPalette.champagne)
+                                        .frame(width: 24)
+                                    Text("从系统文件导入任意酒馆格式")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(TavoPalette.textPrimary)
+                                    Spacer()
+                                    Text("PNG / CHARX / JSON")
+                                        .font(.caption2)
+                                        .foregroundColor(TavoPalette.textTertiary)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            hairline
+
+                            navRow(icon: "gearshape", title: "设置、备份与最近删除", detail: "") {
+                                AppSettingsSubView()
+                            }
+                        }
                     }
                 }
+                .padding(16)
             }
-            .listStyle(.insetGrouped)
+            .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
             .navigationTitle("更多")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button(action: onDismiss) {
                         Image(systemName: "chevron.left")
+                            .foregroundColor(TavoPalette.textPrimary)
                     }
                 }
             }
@@ -99,22 +111,120 @@ struct MoreHubView: View {
                     }
                 }
             }
+            .onAppear {
+                store.refreshPendingFolderCount()
+            }
         }
     }
 
-    private func moreRow(title: String, detail: String) -> some View {
-        HStack {
-            Text(title)
-                .font(.body)
-            Spacer()
-            if !detail.isEmpty {
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
+    private var hairline: some View {
+        Rectangle()
+            .fill(TavoPalette.dividerDark)
+            .frame(height: 0.6)
+            .padding(.leading, 52)
+    }
+
+    private func navRow<Destination: View>(
+        icon: String,
+        title: String,
+        detail: String,
+        @ViewBuilder destination: @escaping () -> Destination
+    ) -> some View {
+        NavigationLink(destination: destination) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(TavoPalette.champagne)
+                    .frame(width: 24)
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(TavoPalette.textPrimary)
+                Spacer()
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundColor(TavoPalette.textSecondary)
+                        .lineLimit(1)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(TavoPalette.textTertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Dedicated iOS Files App Folder Card
+
+struct DedicatedFolderCard: View {
+    @EnvironmentObject private var store: TavernStore
+    @State private var showDirectoryGuide: Bool = false
+
+    var body: some View {
+        VelvetCard(padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(TavoPalette.champagne.opacity(0.14))
+                            .frame(width: 42, height: 42)
+                        Image(systemName: "folder.fill")
+                            .font(.title3)
+                            .foregroundColor(TavoPalette.champagne)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("私人邻域 · 专属文件夹")
+                            .font(.headline)
+                            .foregroundColor(TavoPalette.textPrimary)
+                        Text("文件 App › 我的 iPhone › 私人邻域")
+                            .font(.caption)
+                            .foregroundColor(TavoPalette.champagneSoft)
+                    }
+                    Spacer()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showDirectoryGuide.toggle()
+                        }
+                    } label: {
+                        Image(systemName: showDirectoryGuide ? "chevron.up" : "info.circle")
+                            .foregroundColor(TavoPalette.textSecondary)
+                    }
+                }
+
+                if showDirectoryGuide {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(DedicatedSubfolder.allCases, id: \.self) { sub in
+                            HStack(spacing: 8) {
+                                Text(sub.rawValue + "/")
+                                    .font(.caption.monospaced().weight(.semibold))
+                                    .foregroundColor(TavoPalette.champagne)
+                                    .frame(width: 78, alignment: .leading)
+                                Text(sub.hintDescription)
+                                    .font(.caption2)
+                                    .foregroundColor(TavoPalette.textSecondary)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(Color.black.opacity(0.24))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                HStack(spacing: 10) {
+                    ChampagnePillButton(
+                        title: store.pendingFolderImportCount > 0 ? "导入 \(store.pendingFolderImportCount) 个新文件" : "扫描专属文件夹",
+                        icon: "arrow.triangle.2.circlepath",
+                        fullWidth: true
+                    ) {
+                        _ = store.scanDedicatedFolders()
+                    }
+                }
             }
         }
-        .padding(.vertical, 3)
     }
 }
 
@@ -122,8 +232,8 @@ struct AppSettingsSubView: View {
     @EnvironmentObject private var store: TavernStore
 
     private var appVersionText: String {
-        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "2"
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "3"
         return "v\(ver) (Build \(build))"
     }
 
@@ -132,16 +242,31 @@ struct AppSettingsSubView: View {
             Section("通用") {
                 Toggle("自动折叠 <think> 思考过程", isOn: $store.workspace.autoCollapseThinking)
                     .onChange(of: store.workspace.autoCollapseThinking) { _ in store.scheduleSave() }
-                Toggle("聊天顶部显示模型与 Token 估算", isOn: $store.workspace.showTokenCounter)
+                Toggle("聊天顶栏显示模型与 Token 估算", isOn: $store.workspace.showTokenCounter)
                     .onChange(of: store.workspace.showTokenCounter) { _ in store.scheduleSave() }
             }
 
-            Section("数据与统计") {
+            Section("专属文件夹与数据") {
+                Button {
+                    _ = store.scanDedicatedFolders(forceRescan: false)
+                } label: {
+                    HStack {
+                        Label("扫描「我的 iPhone › 私人邻域」新文件", systemImage: "folder.badge.plus")
+                        Spacer()
+                        if store.pendingFolderImportCount > 0 {
+                            Text("\(store.pendingFolderImportCount)")
+                                .font(.caption.bold())
+                                .foregroundColor(TavoPalette.champagne)
+                        }
+                    }
+                }
+
                 NavigationLink {
                     GlobalUsageStatsView()
                 } label: {
                     Text("使用统计")
                 }
+
                 NavigationLink {
                     BackupStorageView()
                 } label: {
@@ -153,6 +278,7 @@ struct AppSettingsSubView: View {
                             .foregroundColor(.secondary)
                     }
                 }
+
                 NavigationLink {
                     TrashBinView()
                 } label: {
@@ -169,14 +295,11 @@ struct AppSettingsSubView: View {
                 }
             }
 
-            Section("支持导入的酒馆文件格式") {
+            Section("支持导入与渲染格式") {
+                formatLine("HTML / CSS / SVG / Markdown", "支持状态栏卡片、表格、<details> 折叠面板、代码块与自定义主题 CSS 实时渲染")
+                formatLine("Agent 多次请求长文续写", "自动按目标字数多轮请求并去重无缝拼接，支持自定义目标字数与最大轮次")
                 formatLine("PNG / JSON / CHARX / ZIP", "CCv1 / CCv2 / CCv3 角色卡（含内嵌世界书与多开场白）")
-                formatLine("JSON（世界书）", "SillyTavern World Info 关键词 / 正则 / 递归触发")
-                formatLine("JSON（预设）", "SillyTavern / Tavo 采样参数与 Prompt 块排序")
-                formatLine("JSON（正则）", "用户输入 / AI 输出 / 提示词实时正则清洗脚本")
-                formatLine("JSONL（聊天记录）", "SillyTavern 聊天存档与多候选 Swipes 双向导入导出")
-                formatLine("THM（主题）", "背景、配色、字号、圆角与 CSS 主题文件")
-                formatLine("URL 直链", "Chub.ai 角色页及公开 PNG / JSON / CHARX 链接")
+                formatLine("世界书 / 预设 / 正则 / JSONL / THM", "完整兼容 SillyTavern 与 Tavo 生态配置文件双向导入导出")
             }
 
             Section("关于私人邻域") {
@@ -185,6 +308,13 @@ struct AppSettingsSubView: View {
                     Spacer()
                     Text(appVersionText)
                         .foregroundColor(.secondary)
+                }
+                HStack {
+                    Text("专属文件夹路径")
+                    Spacer()
+                    Text("我的 iPhone › 私人邻域")
+                        .font(.caption)
+                        .foregroundColor(TavoPalette.champagne)
                 }
             }
         }
@@ -197,7 +327,7 @@ struct AppSettingsSubView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(tag)
                 .font(.caption.weight(.bold))
-                .foregroundColor(Color(hex: "#C084FC"))
+                .foregroundColor(TavoPalette.champagne)
             Text(desc)
                 .font(.caption)
                 .foregroundColor(.secondary)
@@ -223,6 +353,7 @@ private struct GlobalUsageStatsView: View {
                 statRow("累计互动字数", "\(totalChars) 字")
                 statRow("世界书 / 预设 / 正则", "\(store.workspace.lorebooks.count) / \(store.workspace.presets.count) / \(store.workspace.regexScripts.count)")
                 statRow("聊天 API / 智能路由", "\(store.workspace.apiConnections.count) / \(store.workspace.apiRoutes.count)")
+                statRow("专属文件夹文件数", "\(store.storageStats.dropFolderFileCount) 个")
             }
         }
         .navigationTitle("使用统计")

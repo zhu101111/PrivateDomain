@@ -153,9 +153,9 @@ struct APIConnectionListView: View {
                     Haptics.light()
                 } label: {
                     Text("+ 新建")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 14)
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(TavoPalette.champagneInk)
+                        .padding(.horizontal, 13)
                         .padding(.vertical, 6)
                         .background(TavoPalette.primaryGradient)
                         .clipShape(Capsule())
@@ -200,8 +200,8 @@ struct APIConnectionListView: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(Color(hex: "#7C3AED").opacity(0.22))
-                .foregroundColor(Color(hex: "#C084FC"))
+                .background(TavoPalette.champagne.opacity(0.14))
+                .foregroundColor(TavoPalette.champagneSoft)
                 .clipShape(Capsule())
         }
         .buttonStyle(ScalePressButtonStyle())
@@ -322,21 +322,14 @@ private struct APIRouteEditorSheet: View {
                     }
                 }
 
-                Button {
+                ChampagnePillButton(
+                    title: "保存路由",
+                    isDisabled: route.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || route.connectionIds.isEmpty
+                ) {
                     store.upsertRoute(route)
                     store.showToast("已保存智能路由「\(route.name)」")
                     dismiss()
-                } label: {
-                    Text("保存")
-                        .font(.headline)
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(TavoPalette.primaryGradient)
-                        .clipShape(Capsule())
                 }
-                .disabled(route.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || route.connectionIds.isEmpty)
-                .buttonStyle(ScalePressButtonStyle())
                 .padding(.horizontal, 24)
                 .padding(.vertical, 10)
             }
@@ -460,21 +453,14 @@ private struct APIConnectionEditorSheet: View {
                     }
                 }
 
-                Button {
+                ChampagnePillButton(
+                    title: "保存连接",
+                    isDisabled: connection.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || connection.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) {
                     store.upsertConnection(connection)
                     store.showToast("已保存聊天 API「\(connection.name)」")
                     dismiss()
-                } label: {
-                    Text("保存")
-                        .font(.headline)
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(TavoPalette.primaryGradient)
-                        .clipShape(Capsule())
                 }
-                .disabled(connection.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || connection.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .buttonStyle(ScalePressButtonStyle())
                 .padding(.horizontal, 24)
                 .padding(.vertical, 10)
             }

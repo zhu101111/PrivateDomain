@@ -12,6 +12,7 @@ struct ChatRoomView: View {
     @State private var inputText: String = ""
     @State private var pendingImageData: [Data] = []
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var showingPhotoPicker: Bool = false
     @State private var showingQuickPhrases: Bool = false
     @State private var editingMessage: ChatMessage?
     @State private var editingDraft: String = ""
@@ -34,12 +35,11 @@ struct ChatRoomView: View {
                     backgroundLayer(theme: theme, enableBackground: session.enableBackground)
 
                     VStack(spacing: 0) {
-                        topBar(session: session, theme: theme)
-                        statusHeaderStrip(session: session, theme: theme)
+                        minimalTopBar(session: session, theme: theme)
 
                         ScrollViewReader { proxy in
-                            ScrollView {
-                                LazyVStack(spacing: session.useListStyle ? 10 : 14) {
+                            ScrollView(showsIndicators: false) {
+                                LazyVStack(spacing: session.useListStyle ? 12 : 16) {
                                     ForEach(session.messages) { msg in
                                         let isLastAssistant = (msg.id == session.messages.last?.id && msg.role == .assistant)
                                         let speakerCard = store.character(for: msg.speakerCharacterId ?? session.primaryCharacterId)
@@ -49,6 +49,8 @@ struct ChatRoomView: View {
                                             theme: theme,
                                             fontScale: fontScale,
                                             useListStyle: session.useListStyle,
+                                            enableRichHTMLRendering: session.enableRichHTMLRendering,
+                                            autoContinueProgress: store.autoContinueProgressBySession[sessionId],
                                             isLastAssistant: isLastAssistant,
                                             isGenerating: isGenerating,
                                             autoCollapseThinking: store.workspace.autoCollapseThinking,
@@ -78,13 +80,13 @@ struct ChatRoomView: View {
                                         )
                                         .id(msg.id)
                                     }
-                                    Color.clear.frame(height: 12).id("bottom_anchor")
+                                    Color.clear.frame(height: 18).id("bottom_anchor")
                                 }
-                                .padding(.horizontal, 14)
-                                .padding(.top, 10)
+                                .padding(.horizontal, 15)
+                                .padding(.top, 12)
                             }
                             .onChange(of: session.messages.count) { _ in
-                                withAnimation(.easeOut(duration: 0.2)) {
+                                withAnimation(.easeOut(duration: 0.22)) {
                                     proxy.scrollTo("bottom_anchor", anchor: .bottom)
                                 }
                             }
@@ -114,7 +116,21 @@ struct ChatRoomView: View {
                             quickPhraseBar(theme: theme)
                         }
 
-                        inputComposer(session: session, theme: theme, isGenerating: isGenerating)
+                        floatingComposer(session: session, theme: theme, isGenerating: isGenerating)
+                    }
+                }
+                .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItems, maxSelectionCount: 3, matching: .images)
+                .onChange(of: selectedPhotoItems) { items in
+                    guard !items.isEmpty else { return }
+                    Task {
+                        var loaded: [Data] = []
+                        for item in items {
+                            if let data = try? await item.loadTransferable(type: Data.self) {
+                                loaded.append(data)
+                            }
+                        }
+                        pendingImageData.append(contentsOf: loaded)
+                        selectedPhotoItems = []
                     }
                 }
                 .task(id: theme.backgroundImageFileName) {
@@ -158,41 +174,73 @@ struct ChatRoomView: View {
         }
     }
 
-    private func topBar(session: ChatSession, theme: ChatTheme) -> some View {
-        HStack(spacing: 12) {
+    // Single airy frosted top bar — removes the double dark strips
+    private func minimalTopBar(session: ChatSession, theme: ChatTheme) -> some View {
+        let tokens = store.lastEstimatedTokensBySession[sessionId] ?? 0
+        let loreCount = store.lastLoreCountBySession[sessionId] ?? 0
+        let subtitleText: String = {
+            var parts: [String] = []
+            if session.isGroupChat {
+                parts.append("群聊 \(session.characterIds.count) 人")
+            } else if store.workspace.showTokenCounter {
+                parts.append(store.resolvedAPIDisplayLabel(for: session))
+            }
+            if loreCount > 0 { parts.append("世界书 \(loreCount)") }
+            if store.workspace.showTokenCounter && tokens > 0 { parts.append("~\(tokens) tok") }
+            return parts.joined(separator: " · ")
+        }()
+
+        return HStack(spacing: 10) {
             Button(action: onOpenLeftDrawer) {
                 Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundColor(.white.opacity(0.92))
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(Color(hex: theme.assistantTextHex))
                     .frame(width: 36, height: 36)
+                    .background(Color.white.opacity(0.07))
+                    .clipShape(Circle())
             }
+            .buttonStyle(ScalePressButtonStyle())
 
             Spacer()
 
-            VStack(spacing: 1) {
+            VStack(spacing: 2) {
                 Text(session.title)
-                    .font(.headline)
-                    .foregroundColor(.white)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Color(hex: theme.assistantTextHex))
                     .lineLimit(1)
-                if session.isGroupChat {
-                    Text("群聊 · \(session.characterIds.count) 人")
-                        .font(.caption2)
-                        .foregroundColor(.white.opacity(0.65))
+                if !subtitleText.isEmpty {
+                    Text(subtitleText)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Color(hex: theme.assistantTextHex).opacity(0.56))
+                        .lineLimit(1)
                 }
             }
 
             Spacer()
 
             Button(action: onOpenRightDrawer) {
-                Image(systemName: "sidebar.right")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundColor(.white.opacity(0.92))
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(Color(hex: theme.assistantTextHex))
                     .frame(width: 36, height: 36)
+                    .background(Color.white.opacity(0.07))
+                    .clipShape(Circle())
             }
+            .buttonStyle(ScalePressButtonStyle())
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.black.opacity(0.28))
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+        .background(
+            Color(hex: theme.backgroundHex)
+                .opacity(0.72)
+                .background(.ultraThinMaterial)
+        )
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.white.opacity(0.06))
+                .frame(height: 0.5)
+        }
     }
 
     @ViewBuilder
@@ -202,6 +250,15 @@ struct ChatRoomView: View {
                 colors: [Color(hex: theme.backgroundHex), Color(hex: theme.backgroundSecondaryHex)],
                 startPoint: .top,
                 endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
+            // Very subtle ambient top-right warm glow for dark canvas depth
+            RadialGradient(
+                colors: [Color(hex: theme.accentHex).opacity(0.06), .clear],
+                center: .topTrailing,
+                startRadius: 10,
+                endRadius: 340
             )
             .ignoresSafeArea()
 
@@ -216,64 +273,35 @@ struct ChatRoomView: View {
         }
     }
 
-    @ViewBuilder
-    private func statusHeaderStrip(session: ChatSession, theme: ChatTheme) -> some View {
-        if store.workspace.showTokenCounter {
-            let preset = store.resolvedPreset(for: session)
-            let tokens = store.lastEstimatedTokensBySession[sessionId] ?? 0
-            let loreCount = store.lastLoreCountBySession[sessionId] ?? 0
-            let apiLabel = store.resolvedAPIDisplayLabel(for: session)
-
-            HStack(spacing: 10) {
-                Label(apiLabel, systemImage: "cpu")
-                    .lineLimit(1)
-                Spacer()
-                if loreCount > 0 {
-                    Label("世界书 \(loreCount)", systemImage: "book.closed.fill")
-                        .foregroundColor(Color(hex: theme.accentHex))
-                }
-                if tokens > 0 {
-                    Text("~\(tokens)/\(preset.maxContextTokens) tok")
-                        .monospacedDigit()
-                }
-            }
-            .font(.caption2)
-            .foregroundColor(.white.opacity(0.72))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 5)
-            .background(Color.black.opacity(0.22))
-        }
-    }
-
     private func groupSpeakerStrip(characters: [CharacterCard], isGenerating: Bool, theme: ChatTheme) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                Text("指定发言")
-                    .font(.caption2)
-                    .foregroundColor(.white.opacity(0.7))
+            HStack(spacing: 8) {
+                Text("发言")
+                    .font(.caption2.weight(.medium))
+                    .foregroundColor(TavoPalette.textTertiary)
                 ForEach(characters) { card in
                     Button {
                         store.triggerGroupSpeakerReply(in: sessionId, speakerId: card.id)
                     } label: {
                         HStack(spacing: 6) {
-                            AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 24, shape: .circle)
+                            AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 22, shape: .circle)
                             Text(card.displayName)
                                 .font(.caption.weight(.medium))
-                                .foregroundColor(.white)
+                                .foregroundColor(TavoPalette.textPrimary)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.14))
+                        .background(TavoPalette.cardDark.opacity(0.9))
                         .clipShape(Capsule())
+                        .overlay(Capsule().stroke(TavoPalette.hairline, lineWidth: 0.5))
                     }
                     .disabled(isGenerating)
                     .buttonStyle(ScalePressButtonStyle())
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.vertical, 6)
         }
-        .background(Color.black.opacity(0.24))
     }
 
     private func quickPhraseBar(theme: ChatTheme) -> some View {
@@ -290,23 +318,25 @@ struct ChatRoomView: View {
                     } label: {
                         Text(phrase.title)
                             .font(.caption.weight(.medium))
-                            .foregroundColor(.white)
+                            .foregroundColor(Color(hex: theme.accentHex))
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(Color(hex: theme.accentHex).opacity(0.32))
+                            .background(Color(hex: theme.accentHex).opacity(0.12))
                             .clipShape(Capsule())
+                            .overlay(Capsule().stroke(Color(hex: theme.accentHex).opacity(0.25), lineWidth: 0.5))
                     }
                     .buttonStyle(ScalePressButtonStyle())
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.vertical, 6)
         }
-        .background(Color.black.opacity(0.26))
     }
 
-    private func inputComposer(session: ChatSession, theme: ChatTheme, isGenerating: Bool) -> some View {
-        VStack(spacing: 8) {
+    private func floatingComposer(session: ChatSession, theme: ChatTheme, isGenerating: Bool) -> some View {
+        let canSend = !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImageData.isEmpty
+
+        return VStack(spacing: 8) {
             if !pendingImageData.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -316,8 +346,8 @@ struct ChatRoomView: View {
                                     Image(uiImage: img)
                                         .resizable()
                                         .scaledToFill()
-                                        .frame(width: 58, height: 58)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .frame(width: 56, height: 56)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 }
                                 Button {
                                     pendingImageData.remove(at: idx)
@@ -330,46 +360,46 @@ struct ChatRoomView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                 }
             }
 
-            // Tavo-style floating rounded pill composer
             HStack(alignment: .bottom, spacing: 8) {
-                PhotosPicker(selection: $selectedPhotoItems, maxSelectionCount: 3, matching: .images) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.85))
-                        .frame(width: 34, height: 34)
-                }
-                .onChange(of: selectedPhotoItems) { items in
-                    Task {
-                        var loaded: [Data] = []
-                        for item in items {
-                            if let data = try? await item.loadTransferable(type: Data.self) {
-                                loaded.append(data)
-                            }
+                // Clean unified "+" menu keeps the bar uncluttered
+                Menu {
+                    Button {
+                        showingPhotoPicker = true
+                    } label: {
+                        Label("发送图片（多模态视觉）", systemImage: "photo")
+                    }
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            showingQuickPhrases.toggle()
                         }
-                        pendingImageData.append(contentsOf: loaded)
-                        selectedPhotoItems = []
+                    } label: {
+                        Label(showingQuickPhrases ? "收起快捷短语" : "展开快捷短语", systemImage: "bolt")
                     }
-                }
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        showingQuickPhrases.toggle()
+                    if session.messages.last?.role == .assistant && !isGenerating {
+                        Divider()
+                        Button {
+                            store.continueLastMessage(in: sessionId)
+                        } label: {
+                            Label("让角色继续续写", systemImage: "text.append")
+                        }
                     }
-                    Haptics.selection()
                 } label: {
-                    Image(systemName: showingQuickPhrases ? "bolt.fill" : "bolt")
-                        .font(.system(size: 16))
-                        .foregroundColor(showingQuickPhrases ? Color(hex: theme.accentHex) : .white.opacity(0.75))
-                        .frame(width: 28, height: 34)
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(Color(hex: theme.assistantTextHex).opacity(0.8))
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.08))
+                        .clipShape(Circle())
                 }
 
                 TextField("随便聊聊…", text: $inputText, axis: .vertical)
                     .lineLimit(1...5)
-                    .foregroundColor(.white)
+                    .font(.system(size: 15.5))
+                    .foregroundColor(Color(hex: theme.assistantTextHex))
                     .padding(.vertical, 7)
 
                 if isGenerating {
@@ -377,9 +407,12 @@ struct ChatRoomView: View {
                         store.stopGeneration(for: sessionId)
                         Haptics.medium()
                     } label: {
-                        Image(systemName: "stop.circle.fill")
-                            .font(.system(size: 30))
-                            .foregroundColor(.red)
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Color.red.opacity(0.85))
+                            .clipShape(Circle())
                     }
                 } else {
                     Button {
@@ -389,30 +422,41 @@ struct ChatRoomView: View {
                         pendingImageData = []
                         store.sendUserMessage(in: sessionId, text: text, attachedImageData: imgs)
                     } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 30))
-                            .foregroundStyle(
-                                (inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImageData.isEmpty)
-                                ? LinearGradient(colors: [.gray, .gray], startPoint: .leading, endPoint: .trailing)
-                                : TavoPalette.primaryGradient
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(canSend ? TavoPalette.champagneInk : TavoPalette.textTertiary)
+                            .frame(width: 34, height: 34)
+                            .background(
+                                Group {
+                                    if canSend {
+                                        TavoPalette.primaryGradient
+                                    } else {
+                                        Color.white.opacity(0.08)
+                                    }
+                                }
                             )
+                            .clipShape(Circle())
                     }
-                    .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingImageData.isEmpty)
+                    .disabled(!canSend)
                     .buttonStyle(ScalePressButtonStyle())
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(Color.white.opacity(0.1), lineWidth: 0.8)
+            .padding(.vertical, 7)
+            .background(
+                Color(hex: theme.assistantBubbleHex)
+                    .opacity(0.84)
+                    .background(.ultraThinMaterial)
             )
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .stroke(Color.white.opacity(0.11), lineWidth: 0.7)
+            )
+            .shadow(color: .black.opacity(0.28), radius: 12, x: 0, y: 4)
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.bottom, 8)
+            .padding(.top, 4)
         }
-        .background(.ultraThinMaterial)
-        .background(Color.black.opacity(0.32))
     }
 }

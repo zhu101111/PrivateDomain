@@ -14,6 +14,8 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     var swipes: [String]
     var currentSwipeIndex: Int
     var reasoningSwipes: [String]
+    var renderedHTMLSwipes: [String]
+    var stateDigestSwipes: [String]
     var imageFileNames: [String]
     var createdAt: Date
     var isHiddenFromPrompt: Bool
@@ -27,6 +29,8 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         swipes: [String]? = nil,
         currentSwipeIndex: Int = 0,
         reasoning: String = "",
+        renderedHTML: String = "",
+        stateDigest: String = "",
         imageFileNames: [String] = [],
         createdAt: Date = Date(),
         isHiddenFromPrompt: Bool = false
@@ -43,6 +47,14 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
             reasons[self.currentSwipeIndex] = reasoning
         }
         self.reasoningSwipes = reasons
+        var htmls = Array(repeating: "", count: resolvedSwipes.count)
+        var digests = Array(repeating: "", count: resolvedSwipes.count)
+        if !htmls.isEmpty {
+            htmls[self.currentSwipeIndex] = renderedHTML
+            digests[self.currentSwipeIndex] = stateDigest
+        }
+        self.renderedHTMLSwipes = htmls
+        self.stateDigestSwipes = digests
         self.imageFileNames = imageFileNames
         self.createdAt = createdAt
         self.isHiddenFromPrompt = isHiddenFromPrompt
@@ -61,6 +73,12 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         var reasons = try c.decodeIfPresent([String].self, forKey: .reasoningSwipes) ?? []
         while reasons.count < self.swipes.count { reasons.append("") }
         self.reasoningSwipes = reasons
+        var htmls = try c.decodeIfPresent([String].self, forKey: .renderedHTMLSwipes) ?? []
+        while htmls.count < self.swipes.count { htmls.append("") }
+        self.renderedHTMLSwipes = htmls
+        var digests = try c.decodeIfPresent([String].self, forKey: .stateDigestSwipes) ?? []
+        while digests.count < self.swipes.count { digests.append("") }
+        self.stateDigestSwipes = digests
         self.imageFileNames = try c.decodeIfPresent([String].self, forKey: .imageFileNames) ?? []
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.isHiddenFromPrompt = try c.decodeIfPresent(Bool.self, forKey: .isHiddenFromPrompt) ?? false
@@ -97,12 +115,38 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         }
     }
 
+    var renderedHTML: String {
+        get {
+            guard renderedHTMLSwipes.indices.contains(currentSwipeIndex) else { return "" }
+            return renderedHTMLSwipes[currentSwipeIndex]
+        }
+        set {
+            while renderedHTMLSwipes.count < max(1, swipes.count) { renderedHTMLSwipes.append("") }
+            let idx = min(max(0, currentSwipeIndex), renderedHTMLSwipes.count - 1)
+            renderedHTMLSwipes[idx] = newValue
+        }
+    }
+
+    var stateDigest: String {
+        get {
+            guard stateDigestSwipes.indices.contains(currentSwipeIndex) else { return "" }
+            return stateDigestSwipes[currentSwipeIndex]
+        }
+        set {
+            while stateDigestSwipes.count < max(1, swipes.count) { stateDigestSwipes.append("") }
+            let idx = min(max(0, currentSwipeIndex), stateDigestSwipes.count - 1)
+            stateDigestSwipes[idx] = newValue
+        }
+    }
+
     mutating func appendSwipe(_ text: String, reasoning: String = "") {
         swipes.append(text)
-        while reasoningSwipes.count < swipes.count - 1 {
-            reasoningSwipes.append("")
-        }
+        while reasoningSwipes.count < swipes.count - 1 { reasoningSwipes.append("") }
         reasoningSwipes.append(reasoning)
+        while renderedHTMLSwipes.count < swipes.count - 1 { renderedHTMLSwipes.append("") }
+        renderedHTMLSwipes.append("")
+        while stateDigestSwipes.count < swipes.count - 1 { stateDigestSwipes.append("") }
+        stateDigestSwipes.append("")
         currentSwipeIndex = swipes.count - 1
     }
 }
@@ -184,6 +228,13 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var fontScalePercent: Int
     var useListStyle: Bool
     var enableBackground: Bool
+    var enableRichHTMLRendering: Bool
+    var htmlRendererConnectionId: UUID?
+    var htmlRendererPrompt: String
+    var htmlTriggersStoryContinue: Bool
+    var stripHTMLFromStoryContext: Bool
+    var targetMinWordCountOverride: Int?
+    var maxAutoContinueRoundsOverride: Int?
     var chatVariables: [String: String]
     var isPinned: Bool
     var createdAt: Date
@@ -210,6 +261,13 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         fontScalePercent: Int = 100,
         useListStyle: Bool = false,
         enableBackground: Bool = true,
+        enableRichHTMLRendering: Bool = true,
+        htmlRendererConnectionId: UUID? = nil,
+        htmlRendererPrompt: String = ChatSession.defaultHTMLRendererPrompt,
+        htmlTriggersStoryContinue: Bool = false,
+        stripHTMLFromStoryContext: Bool = true,
+        targetMinWordCountOverride: Int? = nil,
+        maxAutoContinueRoundsOverride: Int? = nil,
         chatVariables: [String: String] = [:],
         isPinned: Bool = false,
         createdAt: Date = Date(),
@@ -235,6 +293,13 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.fontScalePercent = fontScalePercent
         self.useListStyle = useListStyle
         self.enableBackground = enableBackground
+        self.enableRichHTMLRendering = enableRichHTMLRendering
+        self.htmlRendererConnectionId = htmlRendererConnectionId
+        self.htmlRendererPrompt = htmlRendererPrompt
+        self.htmlTriggersStoryContinue = htmlTriggersStoryContinue
+        self.stripHTMLFromStoryContext = stripHTMLFromStoryContext
+        self.targetMinWordCountOverride = targetMinWordCountOverride
+        self.maxAutoContinueRoundsOverride = maxAutoContinueRoundsOverride
         self.chatVariables = chatVariables
         self.isPinned = isPinned
         self.createdAt = createdAt
@@ -263,6 +328,13 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.fontScalePercent = try c.decodeIfPresent(Int.self, forKey: .fontScalePercent) ?? 100
         self.useListStyle = try c.decodeIfPresent(Bool.self, forKey: .useListStyle) ?? false
         self.enableBackground = try c.decodeIfPresent(Bool.self, forKey: .enableBackground) ?? true
+        self.enableRichHTMLRendering = try c.decodeIfPresent(Bool.self, forKey: .enableRichHTMLRendering) ?? true
+        self.htmlRendererConnectionId = try c.decodeIfPresent(UUID.self, forKey: .htmlRendererConnectionId)
+        self.htmlRendererPrompt = try c.decodeIfPresent(String.self, forKey: .htmlRendererPrompt) ?? ChatSession.defaultHTMLRendererPrompt
+        self.htmlTriggersStoryContinue = try c.decodeIfPresent(Bool.self, forKey: .htmlTriggersStoryContinue) ?? false
+        self.stripHTMLFromStoryContext = try c.decodeIfPresent(Bool.self, forKey: .stripHTMLFromStoryContext) ?? true
+        self.targetMinWordCountOverride = try c.decodeIfPresent(Int.self, forKey: .targetMinWordCountOverride)
+        self.maxAutoContinueRoundsOverride = try c.decodeIfPresent(Int.self, forKey: .maxAutoContinueRoundsOverride)
         self.chatVariables = try c.decodeIfPresent([String: String].self, forKey: .chatVariables) ?? [:]
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
@@ -284,4 +356,9 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         let chars = messages.reduce(0) { $0 + $1.content.count }
         return ChatSessionStats(companionDays: days, messageCount: messages.count, totalCharacters: chars)
     }
+
+    static let defaultHTMLRendererPrompt = """
+    你是角色扮演界面的前端视觉渲染助手。请根据最新剧情，生成一张精美的暗夜香槟金风格 HTML+CSS 状态/场景卡片（使用内联 <style> 与 <div>，适配手机宽度，包含时间、地点、人物情绪/好感/当前状态或关键道具）。
+    请先在开头输出一行 <state>时间|地点|情绪|关键数值</state>（30字以内极简纯文本摘要，供剧情模型零开销同步状态），紧接着直接输出可渲染的 HTML 代码，不要多余解释。
+    """
 }
