@@ -901,7 +901,7 @@ enum TavernFormatParser {
             lines.append(headerStr)
         }
 
-        for msg in session.messages {
+        for msg in session.activeBranchMessages() {
             let item: [String: Any] = [
                 "name": msg.senderName,
                 "is_user": msg.role == .user,
@@ -911,7 +911,9 @@ enum TavernFormatParser {
                 "swipes": msg.swipes,
                 "swipe_id": msg.currentSwipeIndex,
                 "extra": [
-                    "reasoning": msg.reasoning
+                    "reasoning": msg.reasoning,
+                    "private_thought": msg.privateThought,
+                    "scene_id": msg.sceneId
                 ]
             ]
             if let lineData = try? JSONSerialization.data(withJSONObject: item),

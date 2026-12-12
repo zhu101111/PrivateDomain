@@ -131,6 +131,7 @@ enum LLMClient {
                         preset: preset,
                         messages: messages,
                         stream: true,
+                        forceJSONObject: false,
                         imageBase64Lookup: imageBase64Lookup
                     )
 
@@ -194,6 +195,7 @@ enum LLMClient {
             preset: preset,
             messages: messages,
             stream: false,
+            forceJSONObject: false,
             imageBase64Lookup: imageBase64Lookup
         )
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -202,6 +204,69 @@ enum LLMClient {
             return parsed
         }
         throw LLMClientError.emptyResponse
+    }
+
+    /// Sends a structured JSON-mode request (OpenAI `response_format: json_object` with automatic non-JSON-mode fallback on 400,
+    /// Gemini `responseMimeType: application/json`, Claude strict JSON prompt) and returns the raw JSON text.
+    static func sendStructuredJSON(
+        connection: APIConnection,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 800
+    ) async throws -> String {
+        let jsonPreset = ChatPreset(
+            name: "StructuredJSON",
+            temperature: 0.2,
+            topP: 0.9,
+            maxResponseTokens: maxTokens,
+            maxContextTokens: 16384,
+            streamResponse: false
+        )
+        let messages = [
+            AssembledPromptMessage(role: .system, content: systemPrompt),
+            AssembledPromptMessage(role: .user, content: userPrompt)
+        ]
+
+        do {
+            let req = try buildRequest(
+                connection: connection,
+                preset: jsonPreset,
+                messages: messages,
+                stream: false,
+                forceJSONObject: true,
+                imageBase64Lookup: { _ in nil }
+            )
+            let (data, response) = try await URLSession.shared.data(for: req)
+            try validateHTTP(response, data: data)
+            if let parsed = parseSingleJSONResponse(data, provider: connection.provider), !parsed.contentDelta.isEmpty {
+                return extractJSONObjectString(from: parsed.contentDelta)
+            }
+            throw LLMClientError.emptyResponse
+        } catch LLMClientError.httpError(let code, _) where code == 400 {
+            // Fallback for older proxies that reject response_format
+            let fallbackReq = try buildRequest(
+                connection: connection,
+                preset: jsonPreset,
+                messages: messages,
+                stream: false,
+                forceJSONObject: false,
+                imageBase64Lookup: { _ in nil }
+            )
+            let (data, response) = try await URLSession.shared.data(for: fallbackReq)
+            try validateHTTP(response, data: data)
+            if let parsed = parseSingleJSONResponse(data, provider: connection.provider), !parsed.contentDelta.isEmpty {
+                return extractJSONObjectString(from: parsed.contentDelta)
+            }
+            throw LLMClientError.emptyResponse
+        }
+    }
+
+    static func extractJSONObjectString(from raw: String) -> String {
+        let cleaned = RegexEngine.extractThinking(from: raw).visibleContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start <= end {
+            return String(cleaned[start...end])
+        }
+        return cleaned
     }
 
     // MARK: - Message Normalization (Strict Alternation & Single System Safety)
@@ -255,6 +320,7 @@ enum LLMClient {
         preset: ChatPreset,
         messages: [AssembledPromptMessage],
         stream: Bool,
+        forceJSONObject: Bool = false,
         imageBase64Lookup: (String) -> String?
     ) throws -> URLRequest {
         let base = normalizedBaseURL(connection.baseURL)
@@ -312,6 +378,9 @@ enum LLMClient {
             ]
             if preset.frequencyPenalty != 0 { body["frequency_penalty"] = preset.frequencyPenalty }
             if preset.presencePenalty != 0 { body["presence_penalty"] = preset.presencePenalty }
+            if forceJSONObject && !stream {
+                body["response_format"] = ["type": "json_object"]
+            }
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
             return req
 
@@ -403,13 +472,17 @@ enum LLMClient {
                 }
             }
 
+            var genConfig: [String: Any] = [
+                "temperature": preset.temperature,
+                "topP": preset.topP,
+                "maxOutputTokens": preset.maxResponseTokens
+            ]
+            if forceJSONObject && !stream {
+                genConfig["responseMimeType"] = "application/json"
+            }
             var body: [String: Any] = [
                 "contents": contents,
-                "generationConfig": [
-                    "temperature": preset.temperature,
-                    "topP": preset.topP,
-                    "maxOutputTokens": preset.maxResponseTokens
-                ]
+                "generationConfig": genConfig
             ]
             if !normalized.systemPrompt.isEmpty {
                 body["system_instruction"] = [

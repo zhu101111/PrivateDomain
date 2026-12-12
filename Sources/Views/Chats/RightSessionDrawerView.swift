@@ -9,6 +9,7 @@ private enum RightDrawerSheet: Identifiable {
     case themeOverride
     case longMemory
     case longOutputAndRender
+    case groupDirectorControl
     case contextInspector
     case addMember
     case statsDialog
@@ -25,6 +26,7 @@ private enum RightDrawerSheet: Identifiable {
         case .themeOverride: return "theme"
         case .longMemory: return "memory"
         case .longOutputAndRender: return "longOutput"
+        case .groupDirectorControl: return "groupDirector"
         case .contextInspector: return "contextInspector"
         case .addMember: return "addMember"
         case .statsDialog: return "stats"
@@ -71,7 +73,7 @@ struct RightSessionDrawerView: View {
                                 .font(.headline)
                                 .foregroundColor(TavoPalette.textPrimary)
                                 .lineLimit(1)
-                            Text(session.isGroupChat ? "群聊 · \(session.characterIds.count) 位角色" : "\(session.messages.count) 条对话记录")
+                            Text(session.isGroupChat ? "群聊 · \(session.characterIds.count) 位角色" : "\(session.activeBranchMessages().count) 条对话记录")
                                 .font(.caption2)
                                 .foregroundColor(TavoPalette.textSecondary)
                         }
@@ -146,8 +148,19 @@ struct RightSessionDrawerView: View {
                             VelvetCard(padding: 0) {
                                 VStack(spacing: 0) {
                                     drawerItemRow(
+                                        icon: "theatermasks",
+                                        title: "群聊导演与角色状态台",
+                                        value: {
+                                            let alive = session.sessionCharacters.filter { $0.isActive && $0.status == .alive }.count
+                                            return session.isGroupChat ? "\(session.speakingMode.displayTitle) · \(alive) 活" : "场景与状态"
+                                        }()
+                                    ) {
+                                        activeSheet = .groupDirectorControl
+                                    }
+                                    hairlineInset
+                                    drawerItemRow(
                                         icon: "text.alignleft",
-                                        title: "上下文窗口与透视",
+                                        title: "上下文窗口与视角透视",
                                         value: "\(max(8192, session.maxContextTokensOverride ?? preset.maxContextTokens) / 1024)K"
                                     ) {
                                         activeSheet = .contextInspector
@@ -204,6 +217,8 @@ struct RightSessionDrawerView: View {
                         SessionLongMemorySheet(sessionId: sessionId)
                     case .longOutputAndRender:
                         SessionLongOutputRenderSheet(sessionId: sessionId)
+                    case .groupDirectorControl:
+                        SessionGroupDirectorSheet(sessionId: sessionId)
                     case .contextInspector:
                         SessionContextInspectorSheet(sessionId: sessionId)
                     case .addMember:
@@ -754,7 +769,7 @@ private struct SessionLongMemorySheet: View {
     var body: some View {
         NavigationStack {
             if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
-                let userTurns = store.workspace.sessions[idx].messages.filter { $0.role == .user }.count
+                let userTurns = store.workspace.sessions[idx].activeBranchMessages().filter { $0.role == .user }.count
                 let interval = max(1, store.workspace.sessions[idx].autoSummaryInterval)
                 let progress = userTurns % interval
 
@@ -837,7 +852,8 @@ private struct SessionLongMemorySheet: View {
                                 .components(separatedBy: .newlines)
                                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                                 .count
-                            Text("可随时手改记忆内容，每行一条，共 \(lineCount) 条。")
+                            let snapshotCount = store.workspace.sessions[idx].memoryRecords.count
+                            Text("可随时手改记忆内容，每行一条，共 \(lineCount) 条（已绑定 \(snapshotCount) 个楼层溯源快照，删楼回溯时自动级联清理）。")
                         }
 
                         Section {
@@ -865,8 +881,8 @@ private struct SessionLongMemorySheet: View {
                     }
 
                     ChampagnePillButton(title: "保存长记忆") {
-                        store.scheduleSave()
-                        store.showToast("长记忆已保存")
+                        store.saveManualMemorySummary(in: sessionId, content: store.workspace.sessions[idx].memorySummary)
+                        store.showToast("长记忆已保存并绑定当前楼层")
                         dismiss()
                     }
                     .padding(.horizontal, 24)
@@ -997,7 +1013,7 @@ private struct SessionSearchSheet: View {
         guard let session = store.workspace.sessions.first(where: { $0.id == sessionId }) else { return [] }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
-        return session.messages.filter { $0.content.localizedCaseInsensitiveContains(q) }
+        return session.activeBranchMessages().filter { $0.content.localizedCaseInsensitiveContains(q) }
     }
 
     var body: some View {
@@ -1194,12 +1210,14 @@ private struct SessionLongOutputRenderSheet: View {
     }
 }
 
-// MARK: - 12. Context Window Config & Live Prompt Inspector
+// MARK: - 12. Context Window Config & Live Prompt Inspector (Per-Character Perspective)
 
 private struct SessionContextInspectorSheet: View {
     @EnvironmentObject private var store: TavernStore
     @Environment(\.dismiss) private var dismiss
     let sessionId: UUID
+
+    @State private var selectedCharacterId: UUID? = nil
 
     private let contextChoices: [(label: String, tokens: Int?)] = [
         ("跟随预设", nil),
@@ -1213,10 +1231,32 @@ private struct SessionContextInspectorSheet: View {
     var body: some View {
         NavigationStack {
             if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
-                let preview = store.previewAssembledContext(for: sessionId)
+                let session = store.workspace.sessions[idx]
+                let groupChars = store.characters(for: session)
+                let effectiveCharId = selectedCharacterId ?? groupChars.first?.id
+                let preview = store.previewAssembledContext(for: sessionId, asCharacterId: effectiveCharId)
                 let normalized = preview.map { LLMClient.normalizeMessages($0.messages, ensureLeadingUserTurn: true) }
 
                 List {
+                    if groupChars.count > 1 {
+                        Section {
+                            Picker("查看角色视角", selection: Binding(
+                                get: { effectiveCharId ?? groupChars[0].id },
+                                set: { selectedCharacterId = $0 }
+                            )) {
+                                ForEach(groupChars) { card in
+                                    let st = session.characterState(for: card.id)
+                                    let sceneTag = st.currentScene == "default" ? "默认场景" : st.currentScene
+                                    Text("\(card.displayName)（\(st.status.displayTitle) · \(sceneTag)）").tag(card.id)
+                                }
+                            }
+                        } header: {
+                            Text("群聊物理视角隔离验证")
+                        } footer: {
+                            Text("切换不同角色可实时验证：跨房间消息已被物理剔除，且其他角色的 <thought> 内心独白完全不可见。")
+                        }
+                    }
+
                     Section {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
@@ -1303,11 +1343,176 @@ private struct SessionContextInspectorSheet: View {
                         }
                     }
                 }
-                .navigationTitle("上下文与发送透视")
+                .navigationTitle("上下文与视角透视")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button("完成") { dismiss() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 13. Group Chat Director, Live Roster States, Scenes & Variables Console
+
+private struct SessionGroupDirectorSheet: View {
+    @EnvironmentObject private var store: TavernStore
+    @Environment(\.dismiss) private var dismiss
+    let sessionId: UUID
+
+    @State private var newSceneDraft: String = ""
+
+    var body: some View {
+        NavigationStack {
+            if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
+                let session = store.workspace.sessions[idx]
+                let groupChars = store.characters(for: session)
+
+                Form {
+                    Section {
+                        Picker("发言驱动模式", selection: $store.workspace.sessions[idx].speakingMode) {
+                            ForEach(GroupSpeakingMode.allCases, id: \.self) { mode in
+                                Text(mode.displayTitle).tag(mode)
+                            }
+                        }
+
+                        Stepper(
+                            "单轮最大 AI 连续接话：\(store.workspace.sessions[idx].maxAutoTurns) 轮",
+                            value: $store.workspace.sessions[idx].maxAutoTurns,
+                            in: 1...8
+                        )
+
+                        Picker("导演仲裁专用模型", selection: $store.workspace.sessions[idx].directorConnectionId) {
+                            Text("跟随剧情主模型").tag(UUID?.none)
+                            ForEach(store.workspace.apiConnections) { conn in
+                                Text("\(conn.name) (\(conn.modelName))").tag(Optional(conn.id))
+                            }
+                        }
+                    } header: {
+                        Text("导演模型与发言编排")
+                    } footer: {
+                        Text("导演模型负责判定角色生死/昏迷/禁言、房间移动与下一位发言人；后端代码层会对非存活或不在场角色实施硬拦截，绝不诈尸发言。")
+                    }
+
+                    Section {
+                        Picker("玩家当前所在场景", selection: Binding(
+                            get: { store.workspace.sessions[idx].userCurrentScene },
+                            set: { store.setUserScene(in: sessionId, scene: $0) }
+                        )) {
+                            ForEach(session.knownScenes, id: \.self) { scene in
+                                Text(scene == "default" ? "默认场景 (default)" : scene).tag(scene)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            TextField("新增房间/场景名（如：卧室、地下室）", text: $newSceneDraft)
+                            Button("添加") {
+                                let name = newSceneDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !name.isEmpty else { return }
+                                store.addScene(in: sessionId, sceneName: name)
+                                newSceneDraft = ""
+                            }
+                            .disabled(newSceneDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    } header: {
+                        Text("场景空间隔离")
+                    } footer: {
+                        Text("不同场景中的消息物理隔离：只有与发话者处于同一场景且存活的角色才会收到该消息。")
+                    }
+
+                    Section {
+                        if groupChars.isEmpty {
+                            Text("当前会话尚未添加角色。")
+                                .foregroundColor(.secondary)
+                        } else {
+                            ForEach(groupChars) { card in
+                                let st = session.characterState(for: card.id)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(spacing: 10) {
+                                        AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 34, shape: .circle)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(card.displayName)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundColor(TavoPalette.textPrimary)
+                                            if !st.lastStatusReason.isEmpty {
+                                                Text(st.lastStatusReason)
+                                                    .font(.caption2)
+                                                    .foregroundColor(TavoPalette.textSecondary)
+                                                    .lineLimit(2)
+                                            }
+                                        }
+                                        Spacer()
+                                        Toggle("启用", isOn: Binding(
+                                            get: { st.isActive },
+                                            set: { store.updateCharacterState(in: sessionId, characterId: card.id, isActive: $0) }
+                                        ))
+                                        .labelsHidden()
+                                    }
+
+                                    HStack(spacing: 10) {
+                                        Picker("状态", selection: Binding(
+                                            get: { st.status },
+                                            set: { store.updateCharacterState(in: sessionId, characterId: card.id, status: $0) }
+                                        )) {
+                                            ForEach(CharacterLifeStatus.allCases, id: \.self) { status in
+                                                Text(status.displayTitle).tag(status)
+                                            }
+                                        }
+                                        .pickerStyle(.menu)
+
+                                        Spacer()
+
+                                        Picker("所在场景", selection: Binding(
+                                            get: { st.currentScene },
+                                            set: { store.updateCharacterState(in: sessionId, characterId: card.id, scene: $0) }
+                                        )) {
+                                            ForEach(session.knownScenes, id: \.self) { scene in
+                                                Text(scene == "default" ? "默认场景" : scene).tag(scene)
+                                            }
+                                        }
+                                        .pickerStyle(.menu)
+                                    }
+                                    .font(.caption)
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        }
+                    } header: {
+                        Text("全员实时状态（支持随删楼/分支回溯）")
+                    }
+
+                    Section {
+                        if session.chatVariables.isEmpty {
+                            Text("当前暂无会话变量（使用 {{setvar::key::value}} 写入后会随楼层快照自动回溯）。")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        } else {
+                            ForEach(session.chatVariables.keys.sorted(), id: \.self) { key in
+                                HStack {
+                                    Text(key)
+                                        .font(.caption.monospaced())
+                                        .foregroundColor(TavoPalette.champagne)
+                                    Spacer()
+                                    Text(session.chatVariables[key] ?? "")
+                                        .font(.caption)
+                                        .foregroundColor(TavoPalette.textPrimary)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("当前会话变量快照（好感度 / 状态值）")
+                    }
+                }
+                .navigationTitle("群聊导演与状态台")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("完成") {
+                            store.scheduleSave()
+                            dismiss()
+                        }
                     }
                 }
             }

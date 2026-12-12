@@ -2,6 +2,13 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
+struct PendingRewindRequest: Identifiable {
+    let id = UUID()
+    let messageId: UUID
+    let senderName: String
+    let deleteTarget: Bool
+}
+
 struct ChatRoomView: View {
     @EnvironmentObject private var store: TavernStore
     let sessionId: UUID
@@ -18,6 +25,7 @@ struct ChatRoomView: View {
     @State private var showingQuickPhrases: Bool = false
     @State private var editingMessage: ChatMessage?
     @State private var editingDraft: String = ""
+    @State private var pendingRewind: PendingRewindRequest?
     @State private var previewGallery: (files: [String], index: Int)?
     @State private var bgImage: UIImage?
 
@@ -31,20 +39,23 @@ struct ChatRoomView: View {
                 let theme = store.resolvedTheme(for: session)
                 let isGenerating = store.isGeneratingSessionIds.contains(sessionId)
                 let groupChars = store.characters(for: session)
+                let isGroup = session.chatMode == .group || session.isGroupChat || groupChars.count > 1
+                let branchMessages = session.activeBranchMessages()
                 let fontScale = CGFloat(max(70, min(160, session.fontScalePercent))) / 100.0
 
                 ZStack {
                     backgroundLayer(theme: theme, enableBackground: session.enableBackground)
 
                     VStack(spacing: 0) {
-                        minimalTopBar(session: session, theme: theme)
+                        minimalTopBar(session: session, theme: theme, isGroup: isGroup)
 
                         ScrollViewReader { proxy in
                             ScrollView(showsIndicators: false) {
                                 LazyVStack(spacing: session.useListStyle ? 12 : 16) {
-                                    ForEach(session.messages) { msg in
-                                        let isLastAssistant = (msg.id == session.messages.last?.id && msg.role == .assistant)
+                                    ForEach(branchMessages) { msg in
+                                        let isLastAssistant = (msg.id == branchMessages.last?.id && msg.role == .assistant)
                                         let speakerCard = store.character(for: msg.speakerCharacterId ?? session.primaryCharacterId)
+                                        let siblingIds = session.siblingBranches(of: msg.id).map(\.id)
                                         MessageBubbleView(
                                             message: msg,
                                             avatarFileName: msg.role == .user ? store.resolvedPersona(for: session).avatarFileName : speakerCard?.avatarFileName,
@@ -53,6 +64,9 @@ struct ChatRoomView: View {
                                             useListStyle: session.useListStyle,
                                             enableRichHTMLRendering: session.enableRichHTMLRendering,
                                             autoContinueProgress: store.autoContinueProgressBySession[sessionId],
+                                            isGroupChat: isGroup,
+                                            totalGroupParticipants: groupChars.count,
+                                            siblingBranchIds: siblingIds,
                                             isLastAssistant: isLastAssistant,
                                             isGenerating: isGenerating,
                                             autoCollapseThinking: store.workspace.autoCollapseThinking,
@@ -73,8 +87,25 @@ struct ChatRoomView: View {
                                             onBranch: {
                                                 _ = store.branchSession(from: sessionId, upToMessageId: msg.id)
                                             },
+                                            onCreateTreeBranch: {
+                                                store.createTreeBranch(in: sessionId, fromParentMessageId: msg.id)
+                                            },
+                                            onSwitchBranch: { nodeId in
+                                                store.switchTreeBranch(in: sessionId, toNodeId: nodeId)
+                                            },
+                                            onRewindKeepThis: {
+                                                pendingRewind = PendingRewindRequest(
+                                                    messageId: msg.id,
+                                                    senderName: msg.senderName,
+                                                    deleteTarget: false
+                                                )
+                                            },
                                             onDelete: {
-                                                store.deleteMessage(in: sessionId, messageId: msg.id)
+                                                pendingRewind = PendingRewindRequest(
+                                                    messageId: msg.id,
+                                                    senderName: msg.senderName,
+                                                    deleteTarget: true
+                                                )
                                             },
                                             onPreviewImages: { files, idx in
                                                 previewGallery = (files, idx)
@@ -87,7 +118,12 @@ struct ChatRoomView: View {
                                 .padding(.horizontal, 15)
                                 .padding(.top, 12)
                             }
-                            .onChange(of: session.messages.count) { _ in
+                            .onChange(of: branchMessages.count) { _ in
+                                withAnimation(.easeOut(duration: 0.22)) {
+                                    proxy.scrollTo("bottom_anchor", anchor: .bottom)
+                                }
+                            }
+                            .onChange(of: session.activeLeafMessageId) { _ in
                                 withAnimation(.easeOut(duration: 0.22)) {
                                     proxy.scrollTo("bottom_anchor", anchor: .bottom)
                                 }
@@ -110,16 +146,60 @@ struct ChatRoomView: View {
                             }
                         }
 
-                        if session.isGroupChat && groupChars.count > 1 {
-                            groupSpeakerStrip(characters: groupChars, isGenerating: isGenerating, theme: theme)
+                        if let directorNote = store.directorStatusBySession[sessionId], !directorNote.isEmpty {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                    .scaleEffect(0.7)
+                                    .tint(TavoPalette.champagne)
+                                Text(directorNote)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundColor(TavoPalette.champagne)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(TavoPalette.cardDark.opacity(0.92))
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(TavoPalette.champagne.opacity(0.28), lineWidth: 0.6))
+                            .padding(.bottom, 4)
+                        }
+
+                        if isGroup && groupChars.count > 1 {
+                            groupSpeakerStrip(session: session, characters: groupChars, isGenerating: isGenerating, theme: theme)
                         }
 
                         if showingQuickPhrases && !store.workspace.quickPhrases.isEmpty {
                             quickPhraseBar(theme: theme)
                         }
 
-                        floatingComposer(session: session, theme: theme, isGenerating: isGenerating)
+                        floatingComposer(session: session, branchMessages: branchMessages, theme: theme, isGenerating: isGenerating)
                     }
+                }
+                .confirmationDialog(
+                    pendingRewind?.deleteTarget == true ? "删除并回溯至此楼层之前？" : "回溯至此楼层并清空后续？",
+                    isPresented: Binding(
+                        get: { pendingRewind != nil },
+                        set: { if !$0 { pendingRewind = nil } }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    if let req = pendingRewind {
+                        Button(
+                            req.deleteTarget ? "确认删除此条及后续（同步回滚状态与记忆）" : "保留本条，清空后续（同步回滚状态与记忆）",
+                            role: .destructive
+                        ) {
+                            _ = store.rewindToMessage(
+                                in: sessionId,
+                                targetMessageId: req.messageId,
+                                deleteTarget: req.deleteTarget
+                            )
+                            pendingRewind = nil
+                        }
+                    }
+                    Button("取消", role: .cancel) {
+                        pendingRewind = nil
+                    }
+                } message: {
+                    Text("将同步回滚该节点之后的所有消息、群聊角色生死/场景位置、好感度等会话变量，以及关联的长记忆摘要。")
                 }
                 .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItems, maxSelectionCount: 3, matching: .images)
                 .onChange(of: selectedPhotoItems) { items in
@@ -177,13 +257,15 @@ struct ChatRoomView: View {
     }
 
     // Single airy frosted top bar — removes the double dark strips
-    private func minimalTopBar(session: ChatSession, theme: ChatTheme) -> some View {
+    private func minimalTopBar(session: ChatSession, theme: ChatTheme, isGroup: Bool) -> some View {
         let tokens = store.lastEstimatedTokensBySession[sessionId] ?? 0
         let loreCount = store.lastLoreCountBySession[sessionId] ?? 0
         let subtitleText: String = {
             var parts: [String] = []
-            if session.isGroupChat {
-                parts.append("群聊 \(session.characterIds.count) 人")
+            if isGroup {
+                let aliveCount = session.sessionCharacters.filter { $0.isActive && $0.status == .alive }.count
+                let sceneLabel = session.userCurrentScene == "default" ? "默认场景" : session.userCurrentScene
+                parts.append("群聊 \(aliveCount)/\(session.characterIds.count) 存活 · \(sceneLabel) · \(session.speakingMode.displayTitle)")
             } else if store.workspace.showTokenCounter {
                 parts.append(store.resolvedAPIDisplayLabel(for: session))
             }
@@ -280,27 +362,86 @@ struct ChatRoomView: View {
         }
     }
 
-    private func groupSpeakerStrip(characters: [CharacterCard], isGenerating: Bool, theme: ChatTheme) -> some View {
+    private func groupSpeakerStrip(session: ChatSession, characters: [CharacterCard], isGenerating: Bool, theme: ChatTheme) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Text("发言")
-                    .font(.caption2.weight(.medium))
-                    .foregroundColor(TavoPalette.textTertiary)
+                // Quick scene switcher pill
+                Menu {
+                    ForEach(session.knownScenes, id: \.self) { scene in
+                        Button {
+                            store.setUserScene(in: sessionId, scene: scene)
+                        } label: {
+                            HStack {
+                                Text(scene == "default" ? "默认场景" : scene)
+                                if scene == session.userCurrentScene {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "location.fill")
+                            .font(.system(size: 10))
+                        Text(session.userCurrentScene == "default" ? "默认场景" : session.userCurrentScene)
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundColor(TavoPalette.champagne)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(TavoPalette.champagne.opacity(0.14))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(TavoPalette.champagne.opacity(0.32), lineWidth: 0.6))
+                }
+
                 ForEach(characters) { card in
+                    let st = session.characterState(for: card.id)
+                    let inCurrentScene = st.currentScene == session.userCurrentScene
+                    let canSpeakNow = st.isActive && st.status == .alive && inCurrentScene
+                    let statusTint: Color = {
+                        if !st.isActive { return .gray }
+                        switch st.status {
+                        case .alive: return inCurrentScene ? TavoPalette.champagne : TavoPalette.textTertiary
+                        case .unconscious: return Color.blue.opacity(0.85)
+                        case .dead: return Color.red.opacity(0.85)
+                        case .muted: return Color.orange.opacity(0.85)
+                        }
+                    }()
+
                     Button {
                         store.triggerGroupSpeakerReply(in: sessionId, speakerId: card.id)
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 22, shape: .circle)
+                                .opacity(canSpeakNow ? 1.0 : 0.45)
                             Text(card.displayName)
                                 .font(.caption.weight(.medium))
-                                .foregroundColor(TavoPalette.textPrimary)
+                                .strikethrough(st.status == .dead, color: Color.red.opacity(0.85))
+                                .foregroundColor(canSpeakNow ? TavoPalette.textPrimary : TavoPalette.textTertiary)
+                            if st.status != .alive {
+                                Image(systemName: st.status.systemIcon)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(statusTint)
+                            } else if !st.isActive {
+                                Text("停用")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundColor(.gray)
+                            } else if !inCurrentScene {
+                                Text("[\(st.currentScene == "default" ? "默认" : st.currentScene)]")
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(TavoPalette.textTertiary)
+                            }
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(TavoPalette.cardDark.opacity(0.9))
+                        .background(TavoPalette.cardDark.opacity(canSpeakNow ? 0.94 : 0.58))
                         .clipShape(Capsule())
-                        .overlay(Capsule().stroke(TavoPalette.hairline, lineWidth: 0.5))
+                        .overlay(
+                            Capsule().stroke(
+                                canSpeakNow ? TavoPalette.champagne.opacity(0.32) : statusTint.opacity(0.35),
+                                lineWidth: 0.6
+                            )
+                        )
                     }
                     .disabled(isGenerating)
                     .buttonStyle(ScalePressButtonStyle())
@@ -340,7 +481,7 @@ struct ChatRoomView: View {
         }
     }
 
-    private func floatingComposer(session: ChatSession, theme: ChatTheme, isGenerating: Bool) -> some View {
+    private func floatingComposer(session: ChatSession, branchMessages: [ChatMessage], theme: ChatTheme, isGenerating: Bool) -> some View {
         let canSend = !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImageData.isEmpty
 
         return VStack(spacing: 8) {
@@ -386,7 +527,7 @@ struct ChatRoomView: View {
                     } label: {
                         Label(showingQuickPhrases ? "收起快捷短语" : "展开快捷短语", systemImage: "bolt")
                     }
-                    if session.messages.last?.role == .assistant && !isGenerating {
+                    if branchMessages.last?.role == .assistant && !isGenerating {
                         Divider()
                         Button {
                             store.continueLastMessage(in: sessionId)

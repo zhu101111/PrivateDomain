@@ -20,7 +20,7 @@
 
 ### 2. 对话与酒馆引擎
 - **多协议直连**：OpenAI 兼容（OpenRouter / DeepSeek / 反代 / 本地 Ollama）、Anthropic Claude 原生、Google Gemini 原生；支持 SSE 实时流式输出、自动拉取模型列表、连通性测试与多模态图片发送。
-- **酒馆深度交互**：单聊与多角色群聊（点选头像指定发言）、Swipe 候选回复切换/重生成、继续续写（Continue）、从任意楼层创建对话分支、消息编辑、`<think>` 思考过程自动折叠、作者注释（Author's Note）、长记忆一键总结、快捷输入短语条。
+- **酒馆深度交互**：单聊与多角色群聊（物理级跨场景可见性隔离、`<thought>` 角色内心独白隔离、独立导演模型 JSON 仲裁 + 后端代码层生死/昏迷/禁言/离场硬拦截、Prompt Caching 三段式布局）、单流 `parent_id` 消息树平行分支、完整事务回溯 Rewind（删除楼层同步回滚角色生死/场景、`chatVariables` 会话变量与 `source_msg_id` 溯源长记忆）、Swipe 候选切换/重生成、继续续写、双模型客观场景 HTML 渲染与职责分工、长记忆多模型总结、分角色上下文透视器。
 - **宏引擎**：支持 `{{char}}`、`{{user}}`、`{{persona}}`、`{{time}}`、`{{date}}`、`{{random::a::b}}`、`{{roll::1d20}}`、`{{setvar::k::v}}`、`{{getvar::k}}`、`{{addvar::k::n}}`、`{{setglobalvar::k::v}}`、`{{getglobalvar::k}}` 等常用宏。
 
 ## 侧载安装

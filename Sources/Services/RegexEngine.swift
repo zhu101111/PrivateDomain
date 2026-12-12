@@ -3,6 +3,7 @@ import Foundation
 enum RegexEngine {
     struct ThinkingExtraction: Sendable {
         let thinking: String
+        let privateThought: String
         let visibleContent: String
     }
 
@@ -37,43 +38,62 @@ enum RegexEngine {
         return current
     }
 
-    /// Extracts `<think>...</think>` or `<thinking>...</thinking>` blocks (including unfinished streaming blocks).
+    /// Extracts `<think>/<thinking>` (reasoning model CoT) separately from `<thought>/<inner_thought>` (in-character private monologue).
     static func extractThinking(from rawText: String, externalReasoning: String = "") -> ThinkingExtraction {
         var collectedThinking: [String] = []
+        var collectedPrivateThoughts: [String] = []
         let trimmedExternal = externalReasoning.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedExternal.isEmpty {
             collectedThinking.append(trimmedExternal)
         }
 
         var visible = rawText
-        let closedPattern = "<(?:think|thinking|thought)>([\\s\\S]*?)</(?:think|thinking|thought)>"
-        if let regex = try? NSRegularExpression(pattern: closedPattern, options: [.caseInsensitive]) {
+
+        // 1. Model CoT reasoning (<think> / <thinking>)
+        let closedThinkPattern = "<(?:think|thinking)>([\\s\\S]*?)</(?:think|thinking)>"
+        if let regex = try? NSRegularExpression(pattern: closedThinkPattern, options: [.caseInsensitive]) {
             let ns = visible as NSString
             let matches = regex.matches(in: visible, options: [], range: NSRange(location: 0, length: ns.length))
             for m in matches {
                 let inner = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !inner.isEmpty {
-                    collectedThinking.append(inner)
-                }
+                if !inner.isEmpty { collectedThinking.append(inner) }
             }
             visible = regex.stringByReplacingMatches(in: visible, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "")
         }
-
-        // Handle an unclosed streaming <think> block cleanly
-        let openPattern = "<(?:think|thinking|thought)>([\\s\\S]*)$"
-        if let openRegex = try? NSRegularExpression(pattern: openPattern, options: [.caseInsensitive]) {
+        let openThinkPattern = "<(?:think|thinking)>([\\s\\S]*)$"
+        if let openRegex = try? NSRegularExpression(pattern: openThinkPattern, options: [.caseInsensitive]) {
             let ns = visible as NSString
             if let m = openRegex.firstMatch(in: visible, options: [], range: NSRange(location: 0, length: ns.length)) {
                 let inner = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !inner.isEmpty {
-                    collectedThinking.append(inner)
-                }
+                if !inner.isEmpty { collectedThinking.append(inner) }
+                visible = openRegex.stringByReplacingMatches(in: visible, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "")
+            }
+        }
+
+        // 2. Character private monologue (<thought> / <inner_thought>) isolated per character in group chat
+        let closedThoughtPattern = "<(?:thought|inner_thought)>([\\s\\S]*?)</(?:thought|inner_thought)>"
+        if let regex = try? NSRegularExpression(pattern: closedThoughtPattern, options: [.caseInsensitive]) {
+            let ns = visible as NSString
+            let matches = regex.matches(in: visible, options: [], range: NSRange(location: 0, length: ns.length))
+            for m in matches {
+                let inner = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !inner.isEmpty { collectedPrivateThoughts.append(inner) }
+            }
+            visible = regex.stringByReplacingMatches(in: visible, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "")
+        }
+        let openThoughtPattern = "<(?:thought|inner_thought)>([\\s\\S]*)$"
+        if let openRegex = try? NSRegularExpression(pattern: openThoughtPattern, options: [.caseInsensitive]) {
+            let ns = visible as NSString
+            if let m = openRegex.firstMatch(in: visible, options: [], range: NSRange(location: 0, length: ns.length)) {
+                let inner = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !inner.isEmpty { collectedPrivateThoughts.append(inner) }
                 visible = openRegex.stringByReplacingMatches(in: visible, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "")
             }
         }
 
         return ThinkingExtraction(
             thinking: collectedThinking.joined(separator: "\n\n"),
+            privateThought: collectedPrivateThoughts.joined(separator: "\n\n"),
             visibleContent: visible.trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
@@ -90,7 +110,6 @@ enum RegexEngine {
         let flagsStart = trimmed.index(after: lastSlash)
         let flags = String(trimmed[flagsStart...]).lowercased()
 
-        // Ensure trailing suffix only contains valid JS regex flags
         let validFlags = CharacterSet(charactersIn: "gimsuy")
         guard flags.unicodeScalars.allSatisfy({ validFlags.contains($0) }) else {
             return (trimmed, [.dotMatchesLineSeparators])

@@ -134,18 +134,23 @@ enum AutoContinueMerger {
         return (false, cleanHTML, String(facts.prefix(160)))
     }
 
-    /// Zero-latency local gate: returns true ONLY when the latest story text mentions objective visual cues
-    /// (time/clock, room layout/spatial position, menu/price list/ticket/map), preventing per-turn unnecessary HTML API calls.
-    static func shouldTriggerObjectiveVisualScene(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+    /// Zero-latency local gate: returns true ONLY when the latest story text OR user request mentions objective visual cues
+    /// (time/clock, room layout/spatial position, menu/price list/ticket/map, or explicit HTML test request).
+    static func shouldTriggerObjectiveVisualScene(_ text: String, userPromptText: String = "") -> Bool {
+        let combined = [userPromptText, text]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        guard !combined.isEmpty else { return false }
 
         // Check explicit clock format like 23:45 or 08:30
-        if trimmed.range(of: "\\b([01]?\\d|2[0-3]):[0-5]\\d\\b", options: .regularExpression) != nil {
+        if combined.range(of: "\\b([01]?\\d|2[0-3]):[0-5]\\d\\b", options: .regularExpression) != nil {
             return true
         }
 
         let objectiveCues = [
+            // Explicit user HTML/card request
+            "html", "状态栏", "渲染面板", "可视化卡片", "画一张", "画个表", "画个菜单",
             // Time & clock
             "看时间", "几点", "手表", "怀表", "挂钟", "钟表", "时钟", "表盘", "指针", "闹钟", "倒计时", "时分",
             // Room layout & spatial positions
@@ -154,7 +159,7 @@ enum AutoContinueMerger {
             // Menu, lists, tickets & signs
             "菜单", "酒单", "饮品单", "价目", "点菜", "点单", "菜牌", "招牌菜", "甜点", "清单", "车票", "门票", "告示", "公告", "路标", "黑板"
         ]
-        return objectiveCues.contains { trimmed.localizedCaseInsensitiveContains($0) }
+        return objectiveCues.contains { combined.localizedCaseInsensitiveContains($0) }
     }
 
     /// Detects whether text contains HTML/CSS/SVG/table/code/rich markdown constructs that benefit from rich WebView rendering.

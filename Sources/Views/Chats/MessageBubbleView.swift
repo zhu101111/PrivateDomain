@@ -9,6 +9,9 @@ struct MessageBubbleView: View {
     var useListStyle: Bool = false
     var enableRichHTMLRendering: Bool = true
     var autoContinueProgress: AutoContinueProgress? = nil
+    var isGroupChat: Bool = false
+    var totalGroupParticipants: Int = 1
+    var siblingBranchIds: [UUID] = []
     let isLastAssistant: Bool
     let isGenerating: Bool
     let autoCollapseThinking: Bool
@@ -19,10 +22,14 @@ struct MessageBubbleView: View {
     let onContinue: () -> Void
     let onEdit: () -> Void
     let onBranch: () -> Void
+    var onCreateTreeBranch: (() -> Void)? = nil
+    var onSwitchBranch: ((UUID) -> Void)? = nil
+    var onRewindKeepThis: (() -> Void)? = nil
     let onDelete: () -> Void
     let onPreviewImages: ([String], Int) -> Void
 
     @State private var showThinking: Bool = false
+    @State private var showPrivateThought: Bool = false
     @State private var showVisualFacts: Bool = false
     @State private var webViewHeight: CGFloat = 44
     @State private var dedicatedHTMLHeight: CGFloat = 60
@@ -59,11 +66,34 @@ struct MessageBubbleView: View {
             }
 
             VStack(alignment: (isUser && !useListStyle) ? .trailing : .leading, spacing: 6) {
-                if !isUser || useListStyle {
+                if !isUser || useListStyle || isGroupChat {
                     HStack(spacing: 6) {
                         Text(message.senderName)
                             .font(.caption.weight(.semibold))
                             .foregroundColor(isUser ? TavoPalette.plumMuted : accentColor)
+                        if isGroupChat {
+                            Text(message.sceneId == "default" ? "默认场景" : message.sceneId)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(TavoPalette.textSecondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.white.opacity(0.06))
+                                .clipShape(Capsule())
+                            let visibleCharCount = message.visibleTo.filter { $0 != "user" }.count
+                            if !message.visibleTo.isEmpty && visibleCharCount < totalGroupParticipants {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "eye.slash")
+                                        .font(.system(size: 9))
+                                    Text("仅 \(visibleCharCount) 位在场可见")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                }
+                                .foregroundColor(TavoPalette.champagne.opacity(0.85))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(TavoPalette.champagne.opacity(0.12))
+                                .clipShape(Capsule())
+                            }
+                        }
                         if message.swipes.count > 1 {
                             Text("\(message.currentSwipeIndex + 1) / \(message.swipes.count)")
                                 .font(.caption2.monospacedDigit())
@@ -75,6 +105,10 @@ struct MessageBubbleView: View {
                 VStack(alignment: .leading, spacing: 9) {
                     if !message.reasoning.isEmpty {
                         thinkingSection
+                    }
+
+                    if !message.privateThought.isEmpty {
+                        privateThoughtSection
                     }
 
                     if !message.imageFileNames.isEmpty {
@@ -208,8 +242,13 @@ struct MessageBubbleView: View {
                     Button(action: onEdit) {
                         Label("编辑此消息", systemImage: "pencil")
                     }
+                    if let onCreateTreeBranch = onCreateTreeBranch {
+                        Button(action: onCreateTreeBranch) {
+                            Label("从此节点衍生平行分支", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                        }
+                    }
                     Button(action: onBranch) {
-                        Label("从此处创建分支", systemImage: "arrow.triangle.branch")
+                        Label("克隆为独立新会话", systemImage: "arrow.triangle.branch")
                     }
                     if !isUser && isLastAssistant && !isGenerating {
                         Divider()
@@ -221,12 +260,17 @@ struct MessageBubbleView: View {
                         }
                     }
                     Divider()
+                    if let onRewindKeepThis = onRewindKeepThis {
+                        Button(action: onRewindKeepThis) {
+                            Label("回溯至此楼层（保留本条，清后续）", systemImage: "clock.arrow.circlepath")
+                        }
+                    }
                     Button(role: .destructive, action: onDelete) {
-                        Label("删除消息", systemImage: "trash")
+                        Label("删除并回溯（含本条及后续状态）", systemImage: "trash")
                     }
                 }
 
-                if !isUser && (message.swipes.count > 1 || (isLastAssistant && !isGenerating)) {
+                if siblingBranchIds.count > 1 || (!isUser && (message.swipes.count > 1 || (isLastAssistant && !isGenerating))) {
                     actionBar
                 }
             }
@@ -278,6 +322,49 @@ struct MessageBubbleView: View {
         }
     }
 
+    private var privateThoughtSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showPrivateThought.toggle()
+                }
+                Haptics.selection()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.fill")
+                        .font(.caption2)
+                    Text(showPrivateThought ? "收起角色内心独白" : "角色内心独白（其他角色不可见 · \(message.privateThought.count) 字）")
+                        .font(.caption.weight(.medium))
+                    Spacer()
+                    Image(systemName: showPrivateThought ? "chevron.up" : "chevron.down")
+                        .font(.caption2)
+                }
+                .foregroundColor(TavoPalette.plumMuted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(TavoPalette.plumMuted.opacity(0.11))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            if showPrivateThought {
+                Text(message.privateThought)
+                    .font(.system(size: max(12.0, resolvedFontSize - 1.5)))
+                    .italic()
+                    .foregroundColor(textColor.opacity(0.76))
+                    .lineSpacing(4)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.24))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(TavoPalette.plumMuted.opacity(0.22), lineWidth: 0.6)
+                    )
+            }
+        }
+    }
+
     private var imageStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -293,7 +380,36 @@ struct MessageBubbleView: View {
 
     private var actionBar: some View {
         HStack(spacing: 7) {
-            if message.swipes.count > 1 {
+            if siblingBranchIds.count > 1,
+               let currentBranchIdx = siblingBranchIds.firstIndex(of: message.id),
+               let onSwitchBranch = onSwitchBranch {
+                HStack(spacing: 2) {
+                    Button {
+                        let prev = (currentBranchIdx - 1 + siblingBranchIds.count) % siblingBranchIds.count
+                        onSwitchBranch(siblingBranchIds[prev])
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 10, weight: .bold))
+                            .frame(width: 22, height: 24)
+                    }
+                    Text("分支 \(currentBranchIdx + 1)/\(siblingBranchIds.count)")
+                        .font(.caption2.monospacedDigit())
+                    Button {
+                        let next = (currentBranchIdx + 1) % siblingBranchIds.count
+                        onSwitchBranch(siblingBranchIds[next])
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .frame(width: 22, height: 24)
+                    }
+                }
+                .foregroundColor(TavoPalette.champagne)
+                .padding(.horizontal, 6)
+                .background(TavoPalette.champagne.opacity(0.12))
+                .clipShape(Capsule())
+            }
+
+            if !isUser && message.swipes.count > 1 {
                 HStack(spacing: 2) {
                     Button { onSwipe(-1) } label: {
                         Image(systemName: "chevron.left")
@@ -314,7 +430,7 @@ struct MessageBubbleView: View {
                 .clipShape(Capsule())
             }
 
-            if isLastAssistant && !isGenerating {
+            if !isUser && isLastAssistant && !isGenerating {
                 circleActionButton(icon: "arrow.clockwise", action: onRegenerate)
                 circleActionButton(icon: "text.append", action: onContinue)
                 circleActionButton(icon: "pencil", action: onEdit)

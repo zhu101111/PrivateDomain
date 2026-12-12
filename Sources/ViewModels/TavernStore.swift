@@ -6,12 +6,26 @@ struct ToastBanner: Equatable, Sendable {
     var isError: Bool
 }
 
+/// Out-of-transaction external cleanup hook (e.g. future local RAG / vector DB deletion by sessionId + deletedMessageIds).
+protocol RewindExternalCleanupHook: Sendable {
+    func cleanupDerivedVectorData(sessionId: UUID, deletedMessageIds: [UUID]) async throws
+}
+
+struct DefaultRewindExternalCleanupHook: RewindExternalCleanupHook {
+    func cleanupDerivedVectorData(sessionId: UUID, deletedMessageIds: [UUID]) async throws {
+        // Current iOS build uses keyword/recursive Lorebooks without a vector store;
+        // hook is wired for zero-rework integration when local RAG/embeddings are added.
+        _ = (sessionId, deletedMessageIds)
+    }
+}
+
 @MainActor
 final class TavernStore: ObservableObject {
     @Published var workspace: TavernWorkspaceData
     @Published var isLoaded: Bool = false
     @Published var isGeneratingSessionIds: Set<UUID> = []
     @Published var autoContinueProgressBySession: [UUID: AutoContinueProgress] = [:]
+    @Published var directorStatusBySession: [UUID: String] = [:]
     @Published var lastEstimatedTokensBySession: [UUID: Int] = [:]
     @Published var lastHistoryCoverageBySession: [UUID: (included: Int, total: Int)] = [:]
     @Published var lastLoreCountBySession: [UUID: Int] = [:]
@@ -20,11 +34,13 @@ final class TavernStore: ObservableObject {
     @Published var pendingFolderImportCount: Int = 0
 
     let storage: StorageService
+    var externalRewindCleanupHook: RewindExternalCleanupHook
     private var generationTasks: [UUID: Task<Void, Never>] = [:]
     private var saveWorkItem: Task<Void, Never>?
 
-    init(storage: StorageService? = nil) {
+    init(storage: StorageService? = nil, externalRewindCleanupHook: RewindExternalCleanupHook? = nil) {
         self.storage = storage ?? StorageService.shared
+        self.externalRewindCleanupHook = externalRewindCleanupHook ?? DefaultRewindExternalCleanupHook()
         self.workspace = SampleDataFactory.makeInitialWorkspace()
         loadInitialDataAsync()
     }
@@ -186,6 +202,14 @@ final class TavernStore: ObservableObject {
             }
             return resolvedConnection(for: session)
         }
+    }
+
+    func resolvedDirectorConnection(for session: ChatSession) -> APIConnection? {
+        if let did = session.directorConnectionId,
+           let found = workspace.apiConnections.first(where: { $0.id == did }) {
+            return found
+        }
+        return resolvedConnection(for: session)
     }
 
     func resolvedTheme(for session: ChatSession? = nil) -> ChatTheme {
@@ -370,6 +394,8 @@ final class TavernStore: ObservableObject {
         case .chatHistory(let history):
             if let sid = targetSessionId, let idx = workspace.sessions.firstIndex(where: { $0.id == sid }) {
                 workspace.sessions[idx].messages = history.messages
+                workspace.sessions[idx].activeLeafMessageId = history.messages.last?.id
+                workspace.sessions[idx].ensureTreeAndStatesInitialized()
                 workspace.sessions[idx].updatedAt = Date()
                 scheduleSave()
                 if !silent {
@@ -442,18 +468,22 @@ final class TavernStore: ObservableObject {
             let safeIdx = min(max(0, greetingIndex), renderedSwipes.count - 1)
             initialMessages.append(ChatMessage(
                 role: .assistant,
+                senderId: character.id.uuidString,
                 senderName: character.displayName,
                 speakerCharacterId: character.id,
+                sceneId: "default",
                 content: renderedSwipes[safeIdx],
                 swipes: renderedSwipes,
-                currentSwipeIndex: safeIdx
+                currentSwipeIndex: safeIdx,
+                visibleTo: ["user", character.id.uuidString]
             ))
         }
 
-        let session = ChatSession(
+        var session = ChatSession(
             title: character.displayName,
             characterIds: [character.id],
             isGroupChat: false,
+            chatMode: .single,
             messages: initialMessages,
             presetId: character.defaultPresetId ?? workspace.activePresetId,
             apiConnectionId: workspace.activeConnectionId,
@@ -462,6 +492,9 @@ final class TavernStore: ObservableObject {
             themeId: character.defaultThemeId ?? workspace.activeThemeId,
             attachedLorebookIds: character.embeddedLorebookId.map { [$0] } ?? []
         )
+        if !session.messages.isEmpty, let initSnap = session.initialStateSnapshot {
+            session.messages[0].stateSnapshot = initSnap
+        }
         workspace.sessions.insert(session, at: 0)
         workspace.activeSessionId = session.id
         scheduleSave()
@@ -478,9 +511,12 @@ final class TavernStore: ObservableObject {
             let text = MacroEngine.renderReadOnly(firstGreeting, context: ctx)
             initialMessages.append(ChatMessage(
                 role: .assistant,
+                senderId: first.id.uuidString,
                 senderName: first.displayName,
                 speakerCharacterId: first.id,
-                content: text
+                sceneId: "default",
+                content: text,
+                visibleTo: ["user"] + characters.map(\.id.uuidString)
             ))
         }
 
@@ -488,10 +524,13 @@ final class TavernStore: ObservableObject {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedTitle = cleanTitle.isEmpty ? characters.map { $0.displayName }.joined(separator: " · ") : cleanTitle
 
-        let session = ChatSession(
+        var session = ChatSession(
             title: resolvedTitle,
             characterIds: characters.map { $0.id },
             isGroupChat: true,
+            chatMode: .group,
+            speakingMode: .directorAuto,
+            maxAutoTurns: 3,
             messages: initialMessages,
             presetId: workspace.activePresetId,
             apiConnectionId: workspace.activeConnectionId,
@@ -500,6 +539,9 @@ final class TavernStore: ObservableObject {
             themeId: workspace.activeThemeId,
             attachedLorebookIds: loreIds
         )
+        if !session.messages.isEmpty, let initSnap = session.initialStateSnapshot {
+            session.messages[0].stateSnapshot = initSnap
+        }
         workspace.sessions.insert(session, at: 0)
         workspace.activeSessionId = session.id
         scheduleSave()
@@ -528,6 +570,8 @@ final class TavernStore: ObservableObject {
         if !workspace.sessions[idx].characterIds.contains(character.id) {
             workspace.sessions[idx].characterIds.append(character.id)
             workspace.sessions[idx].isGroupChat = workspace.sessions[idx].characterIds.count > 1
+            workspace.sessions[idx].chatMode = workspace.sessions[idx].isGroupChat ? .group : .single
+            workspace.sessions[idx].ensureTreeAndStatesInitialized()
             if let loreId = character.embeddedLorebookId,
                !workspace.sessions[idx].attachedLorebookIds.contains(loreId) {
                 workspace.sessions[idx].attachedLorebookIds.append(loreId)
@@ -537,22 +581,103 @@ final class TavernStore: ObservableObject {
         }
     }
 
+    func updateCharacterState(
+        in sessionId: UUID,
+        characterId: UUID,
+        status: CharacterLifeStatus? = nil,
+        scene: String? = nil,
+        isActive: Bool? = nil,
+        reason: String? = nil
+    ) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        workspace.sessions[idx].ensureTreeAndStatesInitialized()
+        guard let cIdx = workspace.sessions[idx].sessionCharacters.firstIndex(where: { $0.characterId == characterId }) else { return }
+        if let status = status {
+            workspace.sessions[idx].sessionCharacters[cIdx].status = status
+        }
+        if let scene = scene?.trimmingCharacters(in: .whitespacesAndNewlines), !scene.isEmpty {
+            workspace.sessions[idx].sessionCharacters[cIdx].currentScene = scene
+            if !workspace.sessions[idx].knownScenes.contains(scene) {
+                workspace.sessions[idx].knownScenes.append(scene)
+            }
+        }
+        if let isActive = isActive {
+            workspace.sessions[idx].sessionCharacters[cIdx].isActive = isActive
+        }
+        if let reason = reason {
+            workspace.sessions[idx].sessionCharacters[cIdx].lastStatusReason = reason
+        }
+        workspace.sessions[idx].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func setUserScene(in sessionId: UUID, scene: String) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        let cleaned = scene.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        workspace.sessions[idx].userCurrentScene = cleaned
+        if !workspace.sessions[idx].knownScenes.contains(cleaned) {
+            workspace.sessions[idx].knownScenes.append(cleaned)
+        }
+        workspace.sessions[idx].updatedAt = Date()
+        scheduleSave()
+        Haptics.selection()
+    }
+
+    func addScene(in sessionId: UUID, sceneName: String) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        let cleaned = sceneName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        if !workspace.sessions[idx].knownScenes.contains(cleaned) {
+            workspace.sessions[idx].knownScenes.append(cleaned)
+            scheduleSave()
+            showToast("已新增场景「\(cleaned)」")
+        }
+    }
+
     func branchSession(from sessionId: UUID, upToMessageId: UUID) -> ChatSession? {
-        guard let original = workspace.sessions.first(where: { $0.id == sessionId }),
-              let cutIndex = original.messages.firstIndex(where: { $0.id == upToMessageId }) else {
+        guard let original = workspace.sessions.first(where: { $0.id == sessionId }) else {
+            return nil
+        }
+        let activeBranch = original.activeBranchMessages()
+        guard let cutIndex = activeBranch.firstIndex(where: { $0.id == upToMessageId }) else {
             return nil
         }
         var copy = original
         copy.id = UUID()
         copy.title = "\(original.title)（分支）"
-        copy.messages = Array(original.messages.prefix(cutIndex + 1))
+        copy.messages = Array(activeBranch.prefix(cutIndex + 1))
+        copy.activeLeafMessageId = upToMessageId
+        copy.syncStatesFromActiveBranch()
         copy.createdAt = Date()
         copy.updatedAt = Date()
         workspace.sessions.insert(copy, at: 0)
         workspace.activeSessionId = copy.id
         scheduleSave()
-        showToast("已从该楼层创建对话分支")
+        showToast("已从该楼层克隆新会话分支")
         return copy
+    }
+
+    func createTreeBranch(in sessionId: UUID, fromParentMessageId parentId: UUID) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+              workspace.sessions[idx].messages.contains(where: { $0.id == parentId }) else {
+            return
+        }
+        stopGeneration(for: sessionId)
+        workspace.sessions[idx].activeLeafMessageId = parentId
+        workspace.sessions[idx].syncStatesFromActiveBranch()
+        workspace.sessions[idx].updatedAt = Date()
+        scheduleSave()
+        showToast("已回溯到此楼层，发送新消息或点名角色即可衍生平行分支")
+    }
+
+    func switchTreeBranch(in sessionId: UUID, toNodeId nodeId: UUID) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        stopGeneration(for: sessionId)
+        workspace.sessions[idx].switchBranch(toNodeId: nodeId)
+        workspace.sessions[idx].updatedAt = Date()
+        scheduleSave()
+        Haptics.selection()
     }
 
     func deleteSession(id: UUID) {
@@ -586,7 +711,7 @@ final class TavernStore: ObservableObject {
         Haptics.selection()
     }
 
-    // MARK: - Chat Messaging, Streaming, Smart Route Failover, Swipe, Continue
+    // MARK: - Chat Messaging, Streaming, Smart Route Failover, Swipe, Continue, Group Director
 
     func sendUserMessage(
         in sessionId: UUID,
@@ -598,6 +723,7 @@ final class TavernStore: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachedImageData.isEmpty else { return }
 
+        workspace.sessions[idx].ensureTreeAndStatesInitialized()
         let persona = resolvedPersona(for: workspace.sessions[idx])
         var savedImages: [String] = []
         for data in attachedImageData {
@@ -606,7 +732,9 @@ final class TavernStore: ObservableObject {
             }
         }
 
-        let activeChar = resolveSpeaker(in: workspace.sessions[idx], preferredId: designatedSpeakerId)
+        let isGroup = workspace.sessions[idx].chatMode == .group || workspace.sessions[idx].isGroupChat || workspace.sessions[idx].characterIds.count > 1
+        let activeScene = workspace.sessions[idx].userCurrentScene
+        let activeChar = resolveSpeaker(in: workspace.sessions[idx], preferredId: designatedSpeakerId, activeScene: isGroup ? activeScene : nil)
         var macroCtx = MacroContext(
             charName: activeChar?.displayName ?? "角色",
             userName: persona.name,
@@ -625,40 +753,215 @@ final class TavernStore: ObservableObject {
         workspace.sessions[idx].chatVariables = macroCtx.chatVariables
         workspace.globalVariables = macroCtx.globalVariables
 
+        let visibleIds = isGroup
+            ? workspace.sessions[idx].visibleParticipantIds(inScene: activeScene)
+            : (["user"] + workspace.sessions[idx].characterIds.map(\.uuidString))
+
         let userMsg = ChatMessage(
             role: .user,
+            senderId: "user",
             senderName: persona.name,
+            sceneId: activeScene,
             content: processedUserText,
+            visibleTo: visibleIds,
             imageFileNames: savedImages
         )
-        workspace.sessions[idx].messages.append(userMsg)
-        workspace.sessions[idx].updatedAt = Date()
+        workspace.sessions[idx].appendTreeMessage(userMsg)
         scheduleSave()
         Haptics.light()
 
-        generateAssistantReply(in: sessionId, mode: .newMessage, designatedSpeakerId: designatedSpeakerId)
+        // Single chat: always trigger immediate assistant reply
+        if !isGroup {
+            generateAssistantReply(
+                in: sessionId,
+                mode: .newMessage,
+                designatedSpeakerId: designatedSpeakerId,
+                autoTurnDepth: 0,
+                userPromptText: trimmed
+            )
+            return
+        }
+
+        // Group chat with explicit speaker override: run hard turn guard first
+        if let explicitSpeaker = designatedSpeakerId {
+            let speakerName = character(for: explicitSpeaker)?.displayName ?? "该角色"
+            let verdict = GroupTurnGuard.canSpeak(
+                characterId: explicitSpeaker,
+                in: workspace.sessions[idx],
+                activeScene: activeScene,
+                characterName: speakerName
+            )
+            guard verdict.allowed else {
+                showToast(verdict.blockReason ?? "该角色当前无法发言", isError: true)
+                return
+            }
+            generateAssistantReply(
+                in: sessionId,
+                mode: .newMessage,
+                designatedSpeakerId: explicitSpeaker,
+                autoTurnDepth: 0,
+                userPromptText: trimmed
+            )
+            return
+        }
+
+        // Group chat speakingMode dispatch
+        let speakingMode = workspace.sessions[idx].speakingMode
+        switch speakingMode {
+        case .manualOnly:
+            return
+
+        case .roundRobin:
+            guard let nextChar = resolveSpeaker(in: workspace.sessions[idx], preferredId: nil, activeScene: activeScene) else {
+                showToast("当前场景「\(activeScene)」暂无可发言的存活角色", isError: true)
+                return
+            }
+            generateAssistantReply(
+                in: sessionId,
+                mode: .newMessage,
+                designatedSpeakerId: nextChar.id,
+                autoTurnDepth: 0,
+                userPromptText: trimmed
+            )
+
+        case .directorAuto:
+            let sessionSnap = workspace.sessions[idx]
+            let groupChars = characters(for: sessionSnap)
+            guard let directorConn = resolvedDirectorConnection(for: sessionSnap), groupChars.count > 1 else {
+                if let fallbackChar = resolveSpeaker(in: sessionSnap, preferredId: nil, activeScene: activeScene) {
+                    generateAssistantReply(
+                        in: sessionId,
+                        mode: .newMessage,
+                        designatedSpeakerId: fallbackChar.id,
+                        autoTurnDepth: 0,
+                        userPromptText: trimmed
+                    )
+                } else {
+                    showToast("当前场景「\(activeScene)」暂无可发言的存活角色", isError: true)
+                }
+                return
+            }
+
+            // Evaluate Director right after user input so death/faint/scene moves happen BEFORE anyone replies
+            stopGeneration(for: sessionId)
+            isGeneratingSessionIds.insert(sessionId)
+            directorStatusBySession[sessionId] = "导演正在判定场景与状态…"
+
+            let userMsgId = userMsg.id
+            let personaName = persona.name
+            let task = Task { [weak self] in
+                guard let self = self else { return }
+                let decision = await DirectorEngine.evaluate(
+                    connection: directorConn,
+                    session: sessionSnap,
+                    characters: groupChars,
+                    personaName: personaName,
+                    activeScene: activeScene,
+                    autoTurnSoFar: 0
+                )
+                if Task.isCancelled { return }
+
+                self.directorStatusBySession.removeValue(forKey: sessionId)
+                self.isGeneratingSessionIds.remove(sessionId)
+                self.generationTasks[sessionId] = nil
+
+                guard let freshIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+                var chosenSpeakerId: UUID? = nil
+
+                if let decision = decision {
+                    chosenSpeakerId = GroupTurnGuard.applyDecision(
+                        decision,
+                        to: &self.workspace.sessions[freshIdx],
+                        settledMessageId: userMsgId,
+                        characters: groupChars,
+                        activeScene: self.workspace.sessions[freshIdx].userCurrentScene
+                    )
+                    self.scheduleSave()
+                    self.notifyDirectorStateChanges(decision, characters: groupChars)
+
+                    // If director explicitly stopped turn (e.g. user moved into an empty room or killed everyone)
+                    if decision.stopTurn && chosenSpeakerId == nil {
+                        return
+                    }
+                }
+
+                let updatedSession = self.workspace.sessions[freshIdx]
+                let finalSpeaker = chosenSpeakerId
+                    ?? self.resolveSpeaker(in: updatedSession, preferredId: nil, activeScene: updatedSession.userCurrentScene)?.id
+
+                guard let speakerToRun = finalSpeaker else {
+                    self.showToast("当前场景「\(updatedSession.userCurrentScene)」暂无可发言的存活角色", isError: false)
+                    return
+                }
+
+                self.generateAssistantReply(
+                    in: sessionId,
+                    mode: .newMessage,
+                    designatedSpeakerId: speakerToRun,
+                    autoTurnDepth: 0,
+                    userPromptText: trimmed
+                )
+            }
+            generationTasks[sessionId] = task
+        }
     }
 
     func triggerGroupSpeakerReply(in sessionId: UUID, speakerId: UUID) {
-        generateAssistantReply(in: sessionId, mode: .newMessage, designatedSpeakerId: speakerId)
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        workspace.sessions[idx].ensureTreeAndStatesInitialized()
+        let session = workspace.sessions[idx]
+        let charName = character(for: speakerId)?.displayName ?? "该角色"
+        let isGroup = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
+
+        // Hard backend interception: dead / unconscious / muted / inactive / off-scene characters CANNOT speak
+        let verdict = GroupTurnGuard.canSpeak(
+            characterId: speakerId,
+            in: session,
+            activeScene: isGroup ? session.userCurrentScene : nil,
+            characterName: charName
+        )
+        guard verdict.allowed else {
+            showToast(verdict.blockReason ?? "「\(charName)」当前无法发言", isError: true)
+            return
+        }
+
+        generateAssistantReply(
+            in: sessionId,
+            mode: .newMessage,
+            designatedSpeakerId: speakerId,
+            autoTurnDepth: 0,
+            userPromptText: ""
+        )
     }
 
     func regenerateLastMessage(in sessionId: UUID) {
         guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
-              let last = workspace.sessions[idx].messages.last,
+              let last = workspace.sessions[idx].activeBranchMessages().last,
               last.role == .assistant else {
             return
         }
-        generateAssistantReply(in: sessionId, mode: .newSwipe(messageId: last.id), designatedSpeakerId: last.speakerCharacterId)
+        generateAssistantReply(
+            in: sessionId,
+            mode: .newSwipe(messageId: last.id),
+            designatedSpeakerId: last.speakerCharacterId,
+            autoTurnDepth: 0,
+            userPromptText: ""
+        )
     }
 
     func continueLastMessage(in sessionId: UUID) {
         guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
-              let last = workspace.sessions[idx].messages.last,
+              let last = workspace.sessions[idx].activeBranchMessages().last,
               last.role == .assistant else {
             return
         }
-        generateAssistantReply(in: sessionId, mode: .continueMessage(messageId: last.id), designatedSpeakerId: last.speakerCharacterId)
+        generateAssistantReply(
+            in: sessionId,
+            mode: .continueMessage(messageId: last.id),
+            designatedSpeakerId: last.speakerCharacterId,
+            autoTurnDepth: 0,
+            userPromptText: ""
+        )
     }
 
     func stopGeneration(for sessionId: UUID) {
@@ -666,6 +969,7 @@ final class TavernStore: ObservableObject {
         generationTasks[sessionId] = nil
         isGeneratingSessionIds.remove(sessionId)
         autoContinueProgressBySession.removeValue(forKey: sessionId)
+        directorStatusBySession.removeValue(forKey: sessionId)
     }
 
     func swipeMessage(in sessionId: UUID, messageId: UUID, delta: Int) {
@@ -677,6 +981,8 @@ final class TavernStore: ObservableObject {
         guard count > 1 else { return }
         let next = (workspace.sessions[sIdx].messages[mIdx].currentSwipeIndex + delta + count) % count
         workspace.sessions[sIdx].messages[mIdx].currentSwipeIndex = next
+        // Synchronize full roster status & scene snapshot to match the selected swipe!
+        workspace.sessions[sIdx].syncStatesFromActiveBranch()
         scheduleSave()
         Haptics.selection()
     }
@@ -691,9 +997,56 @@ final class TavernStore: ObservableObject {
         scheduleSave()
     }
 
+    @discardableResult
+    func rewindToMessage(in sessionId: UUID, targetMessageId: UUID, deleteTarget: Bool = true) -> RewindResult {
+        guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else {
+            return .empty
+        }
+        stopGeneration(for: sessionId)
+
+        // Atomic in-memory transaction: mutate an isolated copy and commit once
+        var txSession = workspace.sessions[sIdx]
+        let result = txSession.rewindToMessage(targetMessageId: targetMessageId, deleteTarget: deleteTarget)
+        workspace.sessions[sIdx] = txSession
+        scheduleSave()
+
+        // Out-of-transaction external RAG / vector cleanup (non-blocking, logs errors without interrupting main flow)
+        if !result.deletedMessageIds.isEmpty {
+            let hook = self.externalRewindCleanupHook
+            let deletedIds = result.deletedMessageIds
+            Task.detached(priority: .utility) {
+                do {
+                    try await hook.cleanupDerivedVectorData(sessionId: sessionId, deletedMessageIds: deletedIds)
+                } catch {
+                    NSLog("[PrivateDomain][Rewind] External vector cleanup failed for session %@: %@", sessionId.uuidString, error.localizedDescription)
+                }
+            }
+        }
+
+        if result.snapshotMissing {
+            let memNote = result.deletedMemoryCount > 0 ? "并清理 \(result.deletedMemoryCount) 条关联记忆，" : ""
+            showToast("已回溯删除 \(result.deletedMessageIds.count) 条消息，\(memNote)旧存档缺少状态快照，请手动核对角色状态与变量", isError: true)
+        } else if !result.deletedMessageIds.isEmpty {
+            let memNote = result.deletedMemoryCount > 0 ? "、\(result.deletedMemoryCount) 条关联记忆" : ""
+            showToast("已回溯 \(result.deletedMessageIds.count) 条消息，角色状态、变量\(memNote)已同步回滚")
+        }
+        return result
+    }
+
     func deleteMessage(in sessionId: UUID, messageId: UUID) {
+        _ = rewindToMessage(in: sessionId, targetMessageId: messageId, deleteTarget: true)
+    }
+
+    func saveManualMemorySummary(in sessionId: UUID, content: String) {
         guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
-        workspace.sessions[sIdx].messages.removeAll(where: { $0.id == messageId })
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        workspace.sessions[sIdx].memorySummary = trimmed
+        let leafId = workspace.sessions[sIdx].activeBranchMessages().last?.id
+        if trimmed.isEmpty {
+            workspace.sessions[sIdx].memoryRecords.removeAll()
+        } else {
+            workspace.sessions[sIdx].memoryRecords.append(MemorySummaryRecord(sourceMsgId: leafId, content: trimmed))
+        }
         workspace.sessions[sIdx].updatedAt = Date()
         scheduleSave()
     }
@@ -705,26 +1058,28 @@ final class TavernStore: ObservableObject {
             return
         }
         let session = workspace.sessions[sIdx]
-        let transcript = session.messages.suffix(36).compactMap { msg -> String? in
+        let branchMessages = session.activeBranchMessages()
+        let triggerMessageId = branchMessages.last?.id
+        let transcript = branchMessages.suffix(36).compactMap { msg -> String? in
             let plain = AutoContinueMerger.stripHTMLForStoryContext(msg.content)
             guard !plain.isEmpty else { return nil }
-            return "\(msg.senderName): \(plain)"
+            return "[\(msg.sceneId)] \(msg.senderName): \(plain)"
         }.joined(separator: "\n")
         let systemPrompt = session.memorySummaryPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? ChatSession.defaultMemorySummaryPrompt
             : session.memorySummaryPrompt
         let prompt = [
             AssembledPromptMessage(role: .system, content: systemPrompt),
-            AssembledPromptMessage(role: .user, content: "【已有连续性档案】\n\(session.memorySummary.isEmpty ? "无" : session.memorySummary)\n\n【最新虚构剧本片段（共 \(min(36, session.messages.count)) 条近期对话）】\n\(transcript)\n\n请合并并更新上述档案条目，每行一条客观中文记录。")
+            AssembledPromptMessage(role: .user, content: "【已有连续性档案】\n\(session.memorySummary.isEmpty ? "无" : session.memorySummary)\n\n【最新虚构剧本片段（共 \(min(36, branchMessages.count)) 条近期对话）】\n\(transcript)\n\n请合并并更新上述档案条目，每行一条客观中文记录。")
         ]
         let summaryPreset = ChatPreset(name: "Summary", temperature: 0.4, maxResponseTokens: 1200, maxContextTokens: 32768, streamResponse: false)
         do {
             let reply = try await LLMClient.sendOnce(connection: connection, preset: summaryPreset, messages: prompt, imageBase64Lookup: { _ in nil })
             let cleaned = RegexEngine.extractThinking(from: reply.contentDelta, externalReasoning: reply.reasoningDelta).visibleContent
             if let freshIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }), !cleaned.isEmpty {
-                workspace.sessions[freshIdx].memorySummary = cleaned
+                workspace.sessions[freshIdx].recordMemorySummary(cleaned, sourceMsgId: triggerMessageId)
                 scheduleSave()
-                showToast("长记忆已自动总结并保存")
+                showToast("长记忆已总结并绑定当前楼层快照")
             }
         } catch {
             showToast("生成总结失败：\(error.localizedDescription)", isError: true)
@@ -737,15 +1092,48 @@ final class TavernStore: ObservableObject {
         case continueMessage(messageId: UUID)
     }
 
-    private func resolveSpeaker(in session: ChatSession, preferredId: UUID?) -> CharacterCard? {
+    private func notifyDirectorStateChanges(_ decision: DirectorDecision, characters: [CharacterCard]) {
+        var notes: [String] = []
+        for ch in decision.statusChanges {
+            if let cid = GroupTurnGuard.resolveCharacterId(ch.charId, characters: characters),
+               let name = characters.first(where: { $0.id == cid })?.displayName {
+                notes.append("\(name)→\(ch.newStatus.displayTitle)")
+            }
+        }
+        for mv in decision.sceneChanges {
+            if mv.charId.lowercased() == "user" {
+                notes.append("你→\(mv.newScene)")
+            } else if let cid = GroupTurnGuard.resolveCharacterId(mv.charId, characters: characters),
+                      let name = characters.first(where: { $0.id == cid })?.displayName {
+                notes.append("\(name)→\(mv.newScene)")
+            }
+        }
+        if !notes.isEmpty {
+            showToast("导演结算：" + notes.joined(separator: " · "), isError: false)
+        }
+    }
+
+    private func resolveSpeaker(in session: ChatSession, preferredId: UUID?, activeScene: String? = nil) -> CharacterCard? {
         if let pid = preferredId, let c = character(for: pid) { return c }
         let chars = characters(for: session)
         guard !chars.isEmpty else { return nil }
-        if session.isGroupChat && chars.count > 1 {
-            let lastSpeaker = session.messages.last(where: { $0.role == .assistant })?.speakerCharacterId
-            if let last = lastSpeaker, let lastIdx = chars.firstIndex(where: { $0.id == last }) {
-                return chars[(lastIdx + 1) % chars.count]
+        let isGroup = session.chatMode == .group || session.isGroupChat || chars.count > 1
+
+        if isGroup {
+            let eligible = chars.filter { card in
+                GroupTurnGuard.canSpeak(
+                    characterId: card.id,
+                    in: session,
+                    activeScene: activeScene,
+                    characterName: card.displayName
+                ).allowed
             }
+            guard !eligible.isEmpty else { return nil }
+            let lastSpeaker = session.activeBranchMessages().last(where: { $0.role == .assistant })?.speakerCharacterId
+            if let last = lastSpeaker, let lastIdx = eligible.firstIndex(where: { $0.id == last }) {
+                return eligible[(lastIdx + 1) % eligible.count]
+            }
+            return eligible.first
         }
         return chars.first
     }
@@ -767,58 +1155,105 @@ final class TavernStore: ObservableObject {
         return []
     }
 
-    private func generateAssistantReply(in sessionId: UUID, mode: GenerationMode, designatedSpeakerId: UUID?) {
+    private func generateAssistantReply(
+        in sessionId: UUID,
+        mode: GenerationMode,
+        designatedSpeakerId: UUID?,
+        autoTurnDepth: Int = 0,
+        userPromptText: String = ""
+    ) {
         stopGeneration(for: sessionId)
 
         guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        workspace.sessions[sIdx].ensureTreeAndStatesInitialized()
         let candidateConnections = buildCandidateConnections(for: workspace.sessions[sIdx])
         guard !candidateConnections.isEmpty else {
             showToast("请先前往「聊天 API」配置至少一个模型连接", isError: true)
             return
         }
 
+        let isGroup = workspace.sessions[sIdx].chatMode == .group
+            || workspace.sessions[sIdx].isGroupChat
+            || workspace.sessions[sIdx].characterIds.count > 1
         let groupChars = characters(for: workspace.sessions[sIdx])
-        let speaker = resolveSpeaker(in: workspace.sessions[sIdx], preferredId: designatedSpeakerId)
-            ?? CharacterCard(name: workspace.sessions[sIdx].title)
+        let activeScene = workspace.sessions[sIdx].userCurrentScene
+        guard let speaker = resolveSpeaker(
+            in: workspace.sessions[sIdx],
+            preferredId: designatedSpeakerId,
+            activeScene: isGroup ? activeScene : nil
+        ) ?? (isGroup ? nil : CharacterCard(name: workspace.sessions[sIdx].title)) else {
+            showToast("当前场景「\(activeScene)」暂无可发言的存活角色", isError: true)
+            return
+        }
+
+        // Physical backend turn guard before launching any LLM call
+        if case .newMessage = mode {
+            let verdict = GroupTurnGuard.canSpeak(
+                characterId: speaker.id,
+                in: workspace.sessions[sIdx],
+                activeScene: isGroup ? activeScene : nil,
+                characterName: speaker.displayName
+            )
+            guard verdict.allowed else {
+                showToast(verdict.blockReason ?? "「\(speaker.displayName)」当前无法发言", isError: true)
+                return
+            }
+        }
+
         let persona = resolvedPersona(for: workspace.sessions[sIdx])
         let preset = resolvedPreset(for: workspace.sessions[sIdx])
         let lorebooks = activeLorebooks(for: workspace.sessions[sIdx])
         let activeRegex = activeRegexScripts(for: workspace.sessions[sIdx])
 
+        let speakerState = workspace.sessions[sIdx].characterState(for: speaker.id)
+        let speakerScene = isGroup ? speakerState.currentScene : activeScene
+        let visibleIds = isGroup
+            ? workspace.sessions[sIdx].visibleParticipantIds(inScene: speakerScene)
+            : (["user"] + workspace.sessions[sIdx].characterIds.map(\.uuidString))
+
         var promptSession = workspace.sessions[sIdx]
         var targetMessageId: UUID
         var existingPrefix = ""
+        var existingPrivateThought = ""
 
         switch mode {
         case .newMessage:
             let placeholder = ChatMessage(
                 role: .assistant,
+                senderId: speaker.id.uuidString,
                 senderName: speaker.displayName,
                 speakerCharacterId: speaker.id,
-                content: ""
+                sceneId: speakerScene,
+                content: "",
+                visibleTo: visibleIds
             )
             targetMessageId = placeholder.id
-            workspace.sessions[sIdx].messages.append(placeholder)
+            workspace.sessions[sIdx].appendTreeMessage(placeholder)
 
         case .newSwipe(let msgId):
             targetMessageId = msgId
             if let mIdx = promptSession.messages.firstIndex(where: { $0.id == msgId }) {
-                promptSession.messages.remove(at: mIdx)
+                // Roll back promptSession leaf to parentId & restore pre-turn states so swipe regenerates cleanly
+                let parentBefore = promptSession.messages[mIdx].parentId
+                promptSession.activeLeafMessageId = parentBefore
+                promptSession.syncStatesFromActiveBranch()
             }
             if let liveIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) {
                 workspace.sessions[sIdx].messages[liveIdx].appendSwipe("")
+                workspace.sessions[sIdx].activeLeafMessageId = msgId
             }
 
         case .continueMessage(let msgId):
             targetMessageId = msgId
             if let liveIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) {
                 existingPrefix = workspace.sessions[sIdx].messages[liveIdx].content
+                existingPrivateThought = workspace.sessions[sIdx].messages[liveIdx].privateThought
             }
         }
 
-        let assembled = PromptAssembler.assemble(
+        let assembled = ContextProjector.project(
             session: promptSession,
-            activeCharacter: speaker,
+            targetCharacter: speaker,
             groupCharacters: groupChars,
             persona: persona,
             preset: preset,
@@ -849,15 +1284,20 @@ final class TavernStore: ObservableObject {
         let htmlRendererPrompt = sessionSnapshot.htmlRendererPrompt
         let htmlTriggersStoryContinue = sessionSnapshot.htmlTriggersStoryContinue
         let htmlAutoPreFilterEnabled = sessionSnapshot.htmlAutoPreFilterEnabled
-        let previousStateDigest = sessionSnapshot.messages.reversed().first(where: { !$0.stateDigest.isEmpty })?.stateDigest ?? ""
+        let previousStateDigest = sessionSnapshot.activeBranchMessages().reversed().first(where: { !$0.stateDigest.isEmpty })?.stateDigest ?? ""
         let basePromptSession = promptSession
+        let latestUserTextForHTML = userPromptText.isEmpty
+            ? (basePromptSession.activeBranchMessages().last(where: { $0.role == .user })?.content ?? "")
+            : userPromptText
 
         let task = Task { [weak self] in
             guard let self = self else { return }
             var accumulatedVisible = existingPrefix
             var accumulatedReasoning = ""
+            var accumulatedPrivateThought = existingPrivateThought
             var lastError: Error?
             var succeededAnyRound = false
+            var nextAutoSpeakerId: UUID? = nil
 
             for round in 1...totalRounds {
                 if Task.isCancelled { break }
@@ -879,15 +1319,19 @@ final class TavernStore: ObservableObject {
                     )
 
                     var nextSession = basePromptSession
-                    nextSession.messages.append(ChatMessage(
+                    nextSession.appendTreeMessage(ChatMessage(
                         role: .assistant,
+                        senderId: speaker.id.uuidString,
                         senderName: speaker.displayName,
                         speakerCharacterId: speaker.id,
-                        content: accumulatedVisible
+                        sceneId: speakerScene,
+                        content: accumulatedVisible,
+                        privateThought: accumulatedPrivateThought,
+                        visibleTo: visibleIds
                     ))
-                    var nextAssembled = PromptAssembler.assemble(
+                    var nextAssembled = ContextProjector.project(
                         session: nextSession,
-                        activeCharacter: speaker,
+                        targetCharacter: speaker,
                         groupCharacters: groupChars,
                         persona: persona,
                         preset: preset,
@@ -909,6 +1353,7 @@ final class TavernStore: ObservableObject {
 
                 let prefixBeforeRound = accumulatedVisible
                 let reasoningBeforeRound = accumulatedReasoning
+                let thoughtBeforeRound = accumulatedPrivateThought
                 var roundRawContent = ""
                 var roundRawReasoning = ""
                 var roundSucceeded = false
@@ -940,14 +1385,19 @@ final class TavernStore: ObservableObject {
                             let mergedReasoning = [reasoningBeforeRound, extracted.thinking]
                                 .filter { !$0.isEmpty }
                                 .joined(separator: "\n\n")
+                            let mergedThought = [thoughtBeforeRound, extracted.privateThought]
+                                .filter { !$0.isEmpty }
+                                .joined(separator: "\n")
 
                             accumulatedVisible = mergedVisible
                             accumulatedReasoning = mergedReasoning
+                            accumulatedPrivateThought = mergedThought
 
                             if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
                                let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
                                 self.workspace.sessions[liveSIdx].messages[liveMIdx].content = mergedVisible
                                 self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = mergedReasoning
+                                self.workspace.sessions[liveSIdx].messages[liveMIdx].privateThought = mergedThought
                             }
                             if targetMinChars > 0 {
                                 self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
@@ -997,15 +1447,18 @@ final class TavernStore: ObservableObject {
                         forPrompt: false,
                         macroContext: &macroCtx
                     )
-                    self.workspace.sessions[liveSIdx].messages[liveMIdx].content = finalVisible
-                    self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = accumulatedReasoning
                     self.workspace.sessions[liveSIdx].chatVariables = macroCtx.chatVariables
                     self.workspace.globalVariables = macroCtx.globalVariables
+                    self.workspace.sessions[liveSIdx].messages[liveMIdx].content = finalVisible
+                    self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = accumulatedReasoning
+                    self.workspace.sessions[liveSIdx].messages[liveMIdx].privateThought = accumulatedPrivateThought
+                    self.workspace.sessions[liveSIdx].messages[liveMIdx].stateSnapshot = self.workspace.sessions[liveSIdx].captureCurrentStateSnapshot()
                     self.workspace.sessions[liveSIdx].updatedAt = Date()
                     self.scheduleSave()
 
                     // Stage 2 (Optional): Dedicated HTML Renderer Model (per-session opt-in + local pre-filter + <skip/> gate)
-                    let passesLocalGate = !htmlAutoPreFilterEnabled || AutoContinueMerger.shouldTriggerObjectiveVisualScene(finalVisible)
+                    let passesLocalGate = !htmlAutoPreFilterEnabled
+                        || AutoContinueMerger.shouldTriggerObjectiveVisualScene(finalVisible, userPromptText: latestUserTextForHTML)
                     if let htmlConn = htmlRendererConn, passesLocalGate, !Task.isCancelled, !finalVisible.isEmpty {
                         self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
                             currentRound: 1,
@@ -1015,7 +1468,7 @@ final class TavernStore: ObservableObject {
                             phaseLabel: "检查客观场景并按需生成视觉卡片"
                         )
 
-                        let recentPlainContext = basePromptSession.messages.suffix(4).compactMap { msg -> String? in
+                        let recentPlainContext = basePromptSession.activeBranchMessages().suffix(4).compactMap { msg -> String? in
                             let clean = AutoContinueMerger.stripHTMLForStoryContext(msg.content)
                             guard !clean.isEmpty else { return nil }
                             return "\(msg.senderName): \(String(clean.prefix(600)))"
@@ -1028,6 +1481,7 @@ final class TavernStore: ObservableObject {
                             userName: persona.name,
                             previousStateDigest: previousStateDigest,
                             recentContext: recentPlainContext,
+                            userPromptText: latestUserTextForHTML,
                             latestStoryText: finalVisible
                         )
 
@@ -1049,16 +1503,20 @@ final class TavernStore: ObservableObject {
                                 )
 
                                 var followUpSession = basePromptSession
-                                followUpSession.messages.append(ChatMessage(
+                                followUpSession.appendTreeMessage(ChatMessage(
                                     role: .assistant,
+                                    senderId: speaker.id.uuidString,
                                     senderName: speaker.displayName,
                                     speakerCharacterId: speaker.id,
+                                    sceneId: speakerScene,
                                     content: finalVisible,
-                                    stateDigest: rendered.visualFacts
+                                    privateThought: accumulatedPrivateThought,
+                                    stateDigest: rendered.visualFacts,
+                                    visibleTo: visibleIds
                                 ))
-                                var followUpAssembled = PromptAssembler.assemble(
+                                var followUpAssembled = ContextProjector.project(
                                     session: followUpSession,
-                                    activeCharacter: speaker,
+                                    targetCharacter: speaker,
                                     groupCharacters: groupChars,
                                     persona: persona,
                                     preset: preset,
@@ -1104,9 +1562,48 @@ final class TavernStore: ObservableObject {
                         }
                     }
 
+                    // Stage 4 (Group Chat): Director state settlement & bounded auto-turn routing
+                    if isGroup && !Task.isCancelled,
+                       let liveIdx4 = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
+                        let liveSession = self.workspace.sessions[liveIdx4]
+                        if liveSession.speakingMode == .directorAuto,
+                           let directorConn = self.resolvedDirectorConnection(for: liveSession),
+                           groupChars.count > 1 {
+                            self.directorStatusBySession[sessionId] = "导演正在结算角色状态与下一发言…"
+                            let decision = await DirectorEngine.evaluate(
+                                connection: directorConn,
+                                session: liveSession,
+                                characters: groupChars,
+                                personaName: persona.name,
+                                activeScene: speakerScene,
+                                autoTurnSoFar: autoTurnDepth + 1
+                            )
+                            self.directorStatusBySession.removeValue(forKey: sessionId)
+
+                            if let decision = decision, !Task.isCancelled,
+                               let liveIdx5 = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
+                                let validatedNext = GroupTurnGuard.applyDecision(
+                                    decision,
+                                    to: &self.workspace.sessions[liveIdx5],
+                                    settledMessageId: targetMessageId,
+                                    characters: groupChars,
+                                    activeScene: self.workspace.sessions[liveIdx5].userCurrentScene
+                                )
+                                self.scheduleSave()
+                                self.notifyDirectorStateChanges(decision, characters: groupChars)
+
+                                if let nextId = validatedNext,
+                                   nextId != speaker.id,
+                                   autoTurnDepth + 1 < self.workspace.sessions[liveIdx5].maxAutoTurns {
+                                    nextAutoSpeakerId = nextId
+                                }
+                            }
+                        }
+                    }
+
                     if let freshSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
                         let liveSession = self.workspace.sessions[freshSIdx]
-                        let userTurnCount = liveSession.messages.filter { $0.role == .user }.count
+                        let userTurnCount = liveSession.activeBranchMessages().filter { $0.role == .user }.count
                         if liveSession.longMemoryEnabled && liveSession.autoSummaryInterval > 0 && userTurnCount > 0 && (userTurnCount % liveSession.autoSummaryInterval == 0) {
                             Task { await self.generateMemorySummary(for: sessionId) }
                         }
@@ -1120,32 +1617,46 @@ final class TavernStore: ObservableObject {
                     if self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count > 1 {
                         self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.removeLast()
                         self.workspace.sessions[liveSIdx].messages[liveMIdx].currentSwipeIndex = max(0, self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count - 1)
+                        self.workspace.sessions[liveSIdx].syncStatesFromActiveBranch()
                     } else {
-                        self.workspace.sessions[liveSIdx].messages.remove(at: liveMIdx)
+                        self.workspace.sessions[liveSIdx].deleteMessageAndSubtree(id: targetMessageId)
                     }
                 }
             }
 
             self.isGeneratingSessionIds.remove(sessionId)
             self.autoContinueProgressBySession.removeValue(forKey: sessionId)
+            self.directorStatusBySession.removeValue(forKey: sessionId)
             self.generationTasks[sessionId] = nil
+
+            if let nextId = nextAutoSpeakerId, !Task.isCancelled {
+                self.generateAssistantReply(
+                    in: sessionId,
+                    mode: .newMessage,
+                    designatedSpeakerId: nextId,
+                    autoTurnDepth: autoTurnDepth + 1,
+                    userPromptText: ""
+                )
+            }
         }
 
         generationTasks[sessionId] = task
     }
 
-    func previewAssembledContext(for sessionId: UUID) -> AssembledPromptResult? {
+    func previewAssembledContext(for sessionId: UUID, asCharacterId: UUID? = nil) -> AssembledPromptResult? {
         guard let session = workspace.sessions.first(where: { $0.id == sessionId }) else { return nil }
         let groupChars = characters(for: session)
-        let speaker = resolveSpeaker(in: session, preferredId: nil) ?? CharacterCard(name: session.title)
+        let speaker = resolveSpeaker(in: session, preferredId: asCharacterId, activeScene: nil)
+            ?? groupChars.first
+            ?? CharacterCard(name: session.title)
         let persona = resolvedPersona(for: session)
         let preset = resolvedPreset(for: session)
         let lorebooks = activeLorebooks(for: session)
         let activeRegex = activeRegexScripts(for: session)
 
-        return PromptAssembler.assemble(
+        return ContextProjector.project(
             session: session,
-            activeCharacter: speaker,
+            targetCharacter: speaker,
             groupCharacters: groupChars,
             persona: persona,
             preset: preset,
@@ -1163,14 +1674,21 @@ final class TavernStore: ObservableObject {
         userName: String,
         previousStateDigest: String,
         recentContext: String,
+        userPromptText: String,
         latestStoryText: String
     ) async -> (skipped: Bool, html: String, visualFacts: String)? {
         let promptText = systemInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? ChatSession.defaultHTMLRendererPrompt
             : systemInstruction
+        let userRequestLine = userPromptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "无"
+            : String(userPromptText.prefix(600))
         let userContent = """
         角色：\(characterName) | 用户：\(userName)
         已有客观视角事实：\(previousStateDigest.isEmpty ? "无" : previousStateDigest)
+
+        玩家本轮输入：
+        \(userRequestLine)
 
         近期对话上下文（纯文本）：
         \(recentContext.isEmpty ? "无" : recentContext)
@@ -1178,7 +1696,7 @@ final class TavernStore: ObservableObject {
         本轮最新剧情：
         \(String(latestStoryText.suffix(2200)))
 
-        请结合近期上下文判断本轮是否包含需要视觉辅助的客观场景（看时间/房间布局缩略图/位置方位/纯文字菜单或票据等）；若无（或为日常聊天/亲密大尺度描写），请直接输出 <skip/>。
+        请结合玩家输入与最新剧情判断本轮是否包含需要视觉辅助的客观场景（看时间/房间布局缩略图/位置方位/纯文字菜单或票据，或玩家明确要求 HTML 测试渲染）；若无（或为日常聊天/亲密大尺度描写），请直接输出 <skip/>。
         """
         let rendererPreset = ChatPreset(
             name: "HTMLRenderer",

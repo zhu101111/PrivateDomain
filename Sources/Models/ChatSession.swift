@@ -6,55 +6,254 @@ enum MessageRole: String, Codable, Sendable {
     case assistant
 }
 
+enum CharacterLifeStatus: String, Codable, CaseIterable, Hashable, Sendable {
+    case alive = "alive"
+    case unconscious = "unconscious"
+    case dead = "dead"
+    case muted = "muted"
+
+    var displayTitle: String {
+        switch self {
+        case .alive: return "存活"
+        case .unconscious: return "昏迷"
+        case .dead: return "死亡"
+        case .muted: return "禁言"
+        }
+    }
+
+    var systemIcon: String {
+        switch self {
+        case .alive: return "checkmark.circle.fill"
+        case .unconscious: return "zzz"
+        case .dead: return "xmark.octagon.fill"
+        case .muted: return "speaker.slash.fill"
+        }
+    }
+
+    var canSpeak: Bool {
+        self == .alive
+    }
+}
+
+enum ChatMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case single = "single"
+    case group = "group"
+
+    var displayTitle: String {
+        switch self {
+        case .single: return "单人对话"
+        case .group: return "多角色群聊"
+        }
+    }
+}
+
+enum GroupSpeakingMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case directorAuto = "director_auto"
+    case manualOnly = "manual_only"
+    case roundRobin = "round_robin"
+
+    var displayTitle: String {
+        switch self {
+        case .directorAuto: return "导演自动编排"
+        case .manualOnly: return "仅手动点名"
+        case .roundRobin: return "按序轮流发言"
+        }
+    }
+}
+
+struct CharacterRuntimeSnapshot: Codable, Hashable, Sendable {
+    var status: CharacterLifeStatus
+    var currentScene: String
+    var isActive: Bool
+
+    init(status: CharacterLifeStatus = .alive, currentScene: String = "default", isActive: Bool = true) {
+        self.status = status
+        self.currentScene = currentScene
+        self.isActive = isActive
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.status = try c.decodeIfPresent(CharacterLifeStatus.self, forKey: .status) ?? .alive
+        self.currentScene = try c.decodeIfPresent(String.self, forKey: .currentScene) ?? "default"
+        self.isActive = try c.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
+    }
+}
+
+struct SessionStateSnapshot: Codable, Hashable, Sendable {
+    var characters: [String: CharacterRuntimeSnapshot]
+    var userCurrentScene: String
+    var chatVariables: [String: String]
+
+    init(
+        characters: [String: CharacterRuntimeSnapshot] = [:],
+        userCurrentScene: String = "default",
+        chatVariables: [String: String] = [:]
+    ) {
+        self.characters = characters
+        self.userCurrentScene = userCurrentScene.isEmpty ? "default" : userCurrentScene
+        self.chatVariables = chatVariables
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.characters = try c.decodeIfPresent([String: CharacterRuntimeSnapshot].self, forKey: .characters) ?? [:]
+        let scene = try c.decodeIfPresent(String.self, forKey: .userCurrentScene) ?? "default"
+        self.userCurrentScene = scene.isEmpty ? "default" : scene
+        self.chatVariables = try c.decodeIfPresent([String: String].self, forKey: .chatVariables) ?? [:]
+    }
+}
+
+struct MemorySummaryRecord: Identifiable, Codable, Hashable, Sendable {
+    var id: UUID
+    var sourceMsgId: UUID?
+    var content: String
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        sourceMsgId: UUID? = nil,
+        content: String,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.sourceMsgId = sourceMsgId
+        self.content = content
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.sourceMsgId = try c.decodeIfPresent(UUID.self, forKey: .sourceMsgId)
+        self.content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
+}
+
+struct RewindResult: Equatable, Sendable {
+    let deletedMessageIds: [UUID]
+    let deletedMemoryCount: Int
+    let snapshotMissing: Bool
+    let restoredToInitial: Bool
+
+    static let empty = RewindResult(deletedMessageIds: [], deletedMemoryCount: 0, snapshotMissing: false, restoredToInitial: false)
+}
+
+struct SessionCharacterState: Identifiable, Codable, Hashable, Sendable {
+    var id: UUID { characterId }
+    var characterId: UUID
+    var status: CharacterLifeStatus
+    var currentScene: String
+    var isActive: Bool
+    var lastStatusReason: String
+
+    init(
+        characterId: UUID,
+        status: CharacterLifeStatus = .alive,
+        currentScene: String = "default",
+        isActive: Bool = true,
+        lastStatusReason: String = ""
+    ) {
+        self.characterId = characterId
+        self.status = status
+        self.currentScene = currentScene
+        self.isActive = isActive
+        self.lastStatusReason = lastStatusReason
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.characterId = try c.decode(UUID.self, forKey: .characterId)
+        self.status = try c.decodeIfPresent(CharacterLifeStatus.self, forKey: .status) ?? .alive
+        self.currentScene = try c.decodeIfPresent(String.self, forKey: .currentScene) ?? "default"
+        self.isActive = try c.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
+        self.lastStatusReason = try c.decodeIfPresent(String.self, forKey: .lastStatusReason) ?? ""
+    }
+
+    var snapshot: CharacterRuntimeSnapshot {
+        CharacterRuntimeSnapshot(status: status, currentScene: currentScene, isActive: isActive)
+    }
+}
+
 struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
+    var parentId: UUID?
     var role: MessageRole
+    var senderId: String
     var senderName: String
     var speakerCharacterId: UUID?
+    var sceneId: String
     var swipes: [String]
     var currentSwipeIndex: Int
     var reasoningSwipes: [String]
+    var privateThoughtSwipes: [String]
     var renderedHTMLSwipes: [String]
     var stateDigestSwipes: [String]
+    var visibleTo: [String]
+    var stateSnapshotSwipes: [SessionStateSnapshot?]
     var imageFileNames: [String]
     var createdAt: Date
     var isHiddenFromPrompt: Bool
 
     init(
         id: UUID = UUID(),
+        parentId: UUID? = nil,
         role: MessageRole,
+        senderId: String? = nil,
         senderName: String,
         speakerCharacterId: UUID? = nil,
+        sceneId: String = "default",
         content: String,
         swipes: [String]? = nil,
         currentSwipeIndex: Int = 0,
         reasoning: String = "",
+        privateThought: String = "",
         renderedHTML: String = "",
         stateDigest: String = "",
+        visibleTo: [String] = [],
+        stateSnapshot: SessionStateSnapshot? = nil,
         imageFileNames: [String] = [],
         createdAt: Date = Date(),
         isHiddenFromPrompt: Bool = false
     ) {
         self.id = id
+        self.parentId = parentId
         self.role = role
+        if let sid = senderId, !sid.isEmpty {
+            self.senderId = sid
+        } else if role == .user {
+            self.senderId = "user"
+        } else if role == .system {
+            self.senderId = "system"
+        } else {
+            self.senderId = speakerCharacterId?.uuidString ?? "assistant"
+        }
         self.senderName = senderName
         self.speakerCharacterId = speakerCharacterId
+        self.sceneId = sceneId.isEmpty ? "default" : sceneId
         let resolvedSwipes = (swipes?.isEmpty == false) ? swipes! : [content]
         self.swipes = resolvedSwipes
         self.currentSwipeIndex = min(max(0, currentSwipeIndex), max(0, resolvedSwipes.count - 1))
+
         var reasons = Array(repeating: "", count: resolvedSwipes.count)
-        if !reasons.isEmpty {
-            reasons[self.currentSwipeIndex] = reasoning
-        }
-        self.reasoningSwipes = reasons
+        var thoughts = Array(repeating: "", count: resolvedSwipes.count)
         var htmls = Array(repeating: "", count: resolvedSwipes.count)
         var digests = Array(repeating: "", count: resolvedSwipes.count)
-        if !htmls.isEmpty {
+        var snaps: [SessionStateSnapshot?] = Array(repeating: nil, count: resolvedSwipes.count)
+        if !resolvedSwipes.isEmpty {
+            reasons[self.currentSwipeIndex] = reasoning
+            thoughts[self.currentSwipeIndex] = privateThought
             htmls[self.currentSwipeIndex] = renderedHTML
             digests[self.currentSwipeIndex] = stateDigest
+            snaps[self.currentSwipeIndex] = stateSnapshot
         }
+        self.reasoningSwipes = reasons
+        self.privateThoughtSwipes = thoughts
         self.renderedHTMLSwipes = htmls
         self.stateDigestSwipes = digests
+        self.visibleTo = visibleTo
+        self.stateSnapshotSwipes = snaps
         self.imageFileNames = imageFileNames
         self.createdAt = createdAt
         self.isHiddenFromPrompt = isHiddenFromPrompt
@@ -63,22 +262,50 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        self.role = try c.decodeIfPresent(MessageRole.self, forKey: .role) ?? .assistant
+        self.parentId = try c.decodeIfPresent(UUID.self, forKey: .parentId)
+        let decodedRole = try c.decodeIfPresent(MessageRole.self, forKey: .role) ?? .assistant
+        self.role = decodedRole
         self.senderName = try c.decodeIfPresent(String.self, forKey: .senderName) ?? ""
-        self.speakerCharacterId = try c.decodeIfPresent(UUID.self, forKey: .speakerCharacterId)
+        let decodedSpeaker = try c.decodeIfPresent(UUID.self, forKey: .speakerCharacterId)
+        self.speakerCharacterId = decodedSpeaker
+        if let explicitSenderId = try c.decodeIfPresent(String.self, forKey: .senderId), !explicitSenderId.isEmpty {
+            self.senderId = explicitSenderId
+        } else if decodedRole == .user {
+            self.senderId = "user"
+        } else if decodedRole == .system {
+            self.senderId = "system"
+        } else {
+            self.senderId = decodedSpeaker?.uuidString ?? "assistant"
+        }
+        self.sceneId = try c.decodeIfPresent(String.self, forKey: .sceneId) ?? "default"
+
         let decodedSwipes = try c.decodeIfPresent([String].self, forKey: .swipes) ?? [""]
         self.swipes = decodedSwipes.isEmpty ? [""] : decodedSwipes
         let idx = try c.decodeIfPresent(Int.self, forKey: .currentSwipeIndex) ?? 0
         self.currentSwipeIndex = min(max(0, idx), max(0, self.swipes.count - 1))
+
         var reasons = try c.decodeIfPresent([String].self, forKey: .reasoningSwipes) ?? []
         while reasons.count < self.swipes.count { reasons.append("") }
         self.reasoningSwipes = reasons
+
+        var thoughts = try c.decodeIfPresent([String].self, forKey: .privateThoughtSwipes) ?? []
+        while thoughts.count < self.swipes.count { thoughts.append("") }
+        self.privateThoughtSwipes = thoughts
+
         var htmls = try c.decodeIfPresent([String].self, forKey: .renderedHTMLSwipes) ?? []
         while htmls.count < self.swipes.count { htmls.append("") }
         self.renderedHTMLSwipes = htmls
+
         var digests = try c.decodeIfPresent([String].self, forKey: .stateDigestSwipes) ?? []
         while digests.count < self.swipes.count { digests.append("") }
         self.stateDigestSwipes = digests
+
+        self.visibleTo = try c.decodeIfPresent([String].self, forKey: .visibleTo) ?? []
+
+        var snaps = (try? c.decodeIfPresent([SessionStateSnapshot?].self, forKey: .stateSnapshotSwipes)) ?? []
+        while snaps.count < self.swipes.count { snaps.append(nil) }
+        self.stateSnapshotSwipes = snaps
+
         self.imageFileNames = try c.decodeIfPresent([String].self, forKey: .imageFileNames) ?? []
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.isHiddenFromPrompt = try c.decodeIfPresent(Bool.self, forKey: .isHiddenFromPrompt) ?? false
@@ -93,6 +320,10 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
             if swipes.isEmpty {
                 swipes = [newValue]
                 reasoningSwipes = [""]
+                privateThoughtSwipes = [""]
+                renderedHTMLSwipes = [""]
+                stateDigestSwipes = [""]
+                stateSnapshotSwipes = [nil]
                 currentSwipeIndex = 0
             } else {
                 let idx = min(max(0, currentSwipeIndex), swipes.count - 1)
@@ -107,11 +338,21 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
             return reasoningSwipes[currentSwipeIndex]
         }
         set {
-            while reasoningSwipes.count < max(1, swipes.count) {
-                reasoningSwipes.append("")
-            }
+            while reasoningSwipes.count < max(1, swipes.count) { reasoningSwipes.append("") }
             let idx = min(max(0, currentSwipeIndex), reasoningSwipes.count - 1)
             reasoningSwipes[idx] = newValue
+        }
+    }
+
+    var privateThought: String {
+        get {
+            guard privateThoughtSwipes.indices.contains(currentSwipeIndex) else { return "" }
+            return privateThoughtSwipes[currentSwipeIndex]
+        }
+        set {
+            while privateThoughtSwipes.count < max(1, swipes.count) { privateThoughtSwipes.append("") }
+            let idx = min(max(0, currentSwipeIndex), privateThoughtSwipes.count - 1)
+            privateThoughtSwipes[idx] = newValue
         }
     }
 
@@ -139,14 +380,30 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         }
     }
 
-    mutating func appendSwipe(_ text: String, reasoning: String = "") {
+    var stateSnapshot: SessionStateSnapshot? {
+        get {
+            guard stateSnapshotSwipes.indices.contains(currentSwipeIndex) else { return nil }
+            return stateSnapshotSwipes[currentSwipeIndex]
+        }
+        set {
+            while stateSnapshotSwipes.count < max(1, swipes.count) { stateSnapshotSwipes.append(nil) }
+            let idx = min(max(0, currentSwipeIndex), stateSnapshotSwipes.count - 1)
+            stateSnapshotSwipes[idx] = newValue
+        }
+    }
+
+    mutating func appendSwipe(_ text: String, reasoning: String = "", privateThought: String = "") {
         swipes.append(text)
         while reasoningSwipes.count < swipes.count - 1 { reasoningSwipes.append("") }
         reasoningSwipes.append(reasoning)
+        while privateThoughtSwipes.count < swipes.count - 1 { privateThoughtSwipes.append("") }
+        privateThoughtSwipes.append(privateThought)
         while renderedHTMLSwipes.count < swipes.count - 1 { renderedHTMLSwipes.append("") }
         renderedHTMLSwipes.append("")
         while stateDigestSwipes.count < swipes.count - 1 { stateDigestSwipes.append("") }
         stateDigestSwipes.append("")
+        while stateSnapshotSwipes.count < swipes.count - 1 { stateSnapshotSwipes.append(nil) }
+        stateSnapshotSwipes.append(nil)
         currentSwipeIndex = swipes.count - 1
     }
 }
@@ -226,7 +483,16 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var title: String
     var characterIds: [UUID]
     var isGroupChat: Bool
+    var chatMode: ChatMode
+    var speakingMode: GroupSpeakingMode
+    var maxAutoTurns: Int
+    var directorConnectionId: UUID?
+    var userCurrentScene: String
+    var knownScenes: [String]
+    var sessionCharacters: [SessionCharacterState]
+    var initialStateSnapshot: SessionStateSnapshot?
     var messages: [ChatMessage]
+    var activeLeafMessageId: UUID?
     var presetId: UUID?
     var apiConnectionId: UUID?
     var apiRouteId: UUID?
@@ -240,6 +506,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var memorySummaryConnectionId: UUID?
     var memorySummaryPrompt: String
     var memorySummary: String
+    var memoryRecords: [MemorySummaryRecord]
     var authorNote: String
     var authorNoteDepth: Int
     var fontScalePercent: Int
@@ -264,7 +531,16 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         title: String,
         characterIds: [UUID],
         isGroupChat: Bool = false,
+        chatMode: ChatMode? = nil,
+        speakingMode: GroupSpeakingMode = .directorAuto,
+        maxAutoTurns: Int = 3,
+        directorConnectionId: UUID? = nil,
+        userCurrentScene: String = "default",
+        knownScenes: [String] = ["default"],
+        sessionCharacters: [SessionCharacterState]? = nil,
+        initialStateSnapshot: SessionStateSnapshot? = nil,
         messages: [ChatMessage] = [],
+        activeLeafMessageId: UUID? = nil,
         presetId: UUID? = nil,
         apiConnectionId: UUID? = nil,
         apiRouteId: UUID? = nil,
@@ -278,6 +554,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         memorySummaryConnectionId: UUID? = nil,
         memorySummaryPrompt: String = ChatSession.defaultMemorySummaryPrompt,
         memorySummary: String = "",
+        memoryRecords: [MemorySummaryRecord] = [],
         authorNote: String = "",
         authorNoteDepth: Int = 3,
         fontScalePercent: Int = 100,
@@ -300,8 +577,18 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.id = id
         self.title = title
         self.characterIds = characterIds
-        self.isGroupChat = isGroupChat
+        let resolvedGroup = isGroupChat || (chatMode == .group) || characterIds.count > 1
+        self.isGroupChat = resolvedGroup
+        self.chatMode = chatMode ?? (resolvedGroup ? .group : .single)
+        self.speakingMode = speakingMode
+        self.maxAutoTurns = max(1, min(10, maxAutoTurns))
+        self.directorConnectionId = directorConnectionId
+        self.userCurrentScene = userCurrentScene.isEmpty ? "default" : userCurrentScene
+        self.knownScenes = knownScenes.isEmpty ? ["default"] : knownScenes
+        self.sessionCharacters = sessionCharacters ?? characterIds.map { SessionCharacterState(characterId: $0, status: .alive, currentScene: self.userCurrentScene, isActive: true) }
+        self.initialStateSnapshot = initialStateSnapshot
         self.messages = messages
+        self.activeLeafMessageId = activeLeafMessageId ?? messages.last?.id
         self.presetId = presetId
         self.apiConnectionId = apiConnectionId
         self.apiRouteId = apiRouteId
@@ -315,6 +602,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.memorySummaryConnectionId = memorySummaryConnectionId
         self.memorySummaryPrompt = memorySummaryPrompt
         self.memorySummary = memorySummary
+        self.memoryRecords = memoryRecords
         self.authorNote = authorNote
         self.authorNoteDepth = authorNoteDepth
         self.fontScalePercent = fontScalePercent
@@ -333,6 +621,10 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.isPinned = isPinned
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.ensureTreeAndStatesInitialized()
+        if self.initialStateSnapshot == nil {
+            self.initialStateSnapshot = self.captureCurrentStateSnapshot()
+        }
     }
 
     init(from decoder: Decoder) throws {
@@ -340,8 +632,18 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? "新对话"
         self.characterIds = try c.decodeIfPresent([UUID].self, forKey: .characterIds) ?? []
-        self.isGroupChat = try c.decodeIfPresent(Bool.self, forKey: .isGroupChat) ?? (self.characterIds.count > 1)
+        let decodedGroup = try c.decodeIfPresent(Bool.self, forKey: .isGroupChat) ?? (self.characterIds.count > 1)
+        self.isGroupChat = decodedGroup
+        self.chatMode = try c.decodeIfPresent(ChatMode.self, forKey: .chatMode) ?? (decodedGroup ? .group : .single)
+        self.speakingMode = try c.decodeIfPresent(GroupSpeakingMode.self, forKey: .speakingMode) ?? .directorAuto
+        self.maxAutoTurns = max(1, min(10, try c.decodeIfPresent(Int.self, forKey: .maxAutoTurns) ?? 3))
+        self.directorConnectionId = try c.decodeIfPresent(UUID.self, forKey: .directorConnectionId)
+        self.userCurrentScene = try c.decodeIfPresent(String.self, forKey: .userCurrentScene) ?? "default"
+        self.knownScenes = try c.decodeIfPresent([String].self, forKey: .knownScenes) ?? ["default"]
+        self.sessionCharacters = try c.decodeIfPresent([SessionCharacterState].self, forKey: .sessionCharacters) ?? []
+        self.initialStateSnapshot = try c.decodeIfPresent(SessionStateSnapshot.self, forKey: .initialStateSnapshot)
         self.messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
+        self.activeLeafMessageId = try c.decodeIfPresent(UUID.self, forKey: .activeLeafMessageId)
         self.presetId = try c.decodeIfPresent(UUID.self, forKey: .presetId)
         self.apiConnectionId = try c.decodeIfPresent(UUID.self, forKey: .apiConnectionId)
         self.apiRouteId = try c.decodeIfPresent(UUID.self, forKey: .apiRouteId)
@@ -355,6 +657,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.memorySummaryConnectionId = try c.decodeIfPresent(UUID.self, forKey: .memorySummaryConnectionId)
         self.memorySummaryPrompt = try c.decodeIfPresent(String.self, forKey: .memorySummaryPrompt) ?? ChatSession.defaultMemorySummaryPrompt
         self.memorySummary = try c.decodeIfPresent(String.self, forKey: .memorySummary) ?? ""
+        self.memoryRecords = try c.decodeIfPresent([MemorySummaryRecord].self, forKey: .memoryRecords) ?? []
         self.authorNote = try c.decodeIfPresent(String.self, forKey: .authorNote) ?? ""
         self.authorNoteDepth = try c.decodeIfPresent(Int.self, forKey: .authorNoteDepth) ?? 3
         self.fontScalePercent = try c.decodeIfPresent(Int.self, forKey: .fontScalePercent) ?? 100
@@ -373,6 +676,274 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        self.ensureTreeAndStatesInitialized()
+    }
+
+    // MARK: - Single-Stream Message Tree & State Consistency
+
+    /// Seamlessly migrates legacy linear arrays into a parent_id tree and ensures every character has runtime state.
+    mutating func ensureTreeAndStatesInitialized() {
+        // Ensure character states exist for all session characters
+        var existingByCharId: [UUID: SessionCharacterState] = [:]
+        for st in sessionCharacters {
+            existingByCharId[st.characterId] = st
+        }
+        var syncedStates: [SessionCharacterState] = []
+        for cid in characterIds {
+            if let existing = existingByCharId[cid] {
+                syncedStates.append(existing)
+            } else {
+                syncedStates.append(SessionCharacterState(characterId: cid, status: .alive, currentScene: userCurrentScene, isActive: true))
+            }
+        }
+        sessionCharacters = syncedStates
+
+        if !knownScenes.contains(userCurrentScene) {
+            knownScenes.append(userCurrentScene)
+        }
+        for st in sessionCharacters where !knownScenes.contains(st.currentScene) {
+            knownScenes.append(st.currentScene)
+        }
+
+        // Link legacy linear messages (where multiple messages have parentId == nil) into a proper chain
+        if messages.count > 1 && messages.dropFirst().allSatisfy({ $0.parentId == nil }) {
+            for idx in 1..<messages.count {
+                messages[idx].parentId = messages[idx - 1].id
+            }
+        }
+
+        // Normalize senderId for assistant messages if missing speakerCharacterId in single chat
+        let allParticipantIds = ["user"] + characterIds.map(\.uuidString)
+        for idx in messages.indices {
+            if messages[idx].role == .assistant && messages[idx].speakerCharacterId == nil, let primary = characterIds.first {
+                messages[idx].speakerCharacterId = primary
+                if messages[idx].senderId == "assistant" {
+                    messages[idx].senderId = primary.uuidString
+                }
+            }
+            if messages[idx].visibleTo.isEmpty {
+                messages[idx].visibleTo = allParticipantIds
+            }
+        }
+
+        if let leaf = activeLeafMessageId, messages.contains(where: { $0.id == leaf }) {
+            // valid leaf
+        } else {
+            activeLeafMessageId = messages.last?.id
+        }
+    }
+
+    /// Walks up `parentId` from `activeLeafMessageId` to root, yielding the exact active branch in chronological order.
+    func activeBranchMessages() -> [ChatMessage] {
+        guard !messages.isEmpty else { return [] }
+        let byId = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        let startId = activeLeafMessageId ?? messages.last?.id
+        guard let leafId = startId, byId[leafId] != nil else {
+            return messages
+        }
+
+        var path: [ChatMessage] = []
+        var visited = Set<UUID>()
+        var cursor: UUID? = leafId
+        while let cid = cursor, !visited.contains(cid), let node = byId[cid] {
+            visited.insert(cid)
+            path.append(node)
+            cursor = node.parentId
+        }
+        path.reverse()
+        return path
+    }
+
+    /// Returns all sibling message nodes sharing the same parentId (for in-session tree branch switching).
+    func siblingBranches(of messageId: UUID) -> [ChatMessage] {
+        guard let target = messages.first(where: { $0.id == messageId }) else { return [] }
+        return messages
+            .filter { $0.parentId == target.parentId }
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// Switches active branch to the given node (advancing to its newest descendant leaf) and rolls back all character states.
+    mutating func switchBranch(toNodeId nodeId: UUID) {
+        guard messages.contains(where: { $0.id == nodeId }) else { return }
+        // Descend along the latest child until reaching a leaf
+        var current = nodeId
+        var visited = Set<UUID>([nodeId])
+        while true {
+            let children = messages
+                .filter { $0.parentId == current && !visited.contains($0.id) }
+                .sorted { $0.createdAt < $1.createdAt }
+            guard let next = children.last else { break }
+            visited.insert(next.id)
+            current = next.id
+        }
+        activeLeafMessageId = current
+        syncStatesFromActiveBranch()
+    }
+
+    /// Applies a verified `SessionStateSnapshot` back onto live character states, scene, and single/group chat variables.
+    mutating func applyStateSnapshot(_ snapshot: SessionStateSnapshot) {
+        userCurrentScene = snapshot.userCurrentScene
+        if !knownScenes.contains(userCurrentScene) {
+            knownScenes.append(userCurrentScene)
+        }
+        chatVariables = snapshot.chatVariables
+        for idx in sessionCharacters.indices {
+            let key = sessionCharacters[idx].characterId.uuidString
+            if let saved = snapshot.characters[key] {
+                sessionCharacters[idx].status = saved.status
+                sessionCharacters[idx].currentScene = saved.currentScene
+                sessionCharacters[idx].isActive = saved.isActive
+                if !knownScenes.contains(saved.currentScene) {
+                    knownScenes.append(saved.currentScene)
+                }
+            } else {
+                sessionCharacters[idx].status = .alive
+                sessionCharacters[idx].currentScene = snapshot.userCurrentScene
+                sessionCharacters[idx].isActive = true
+            }
+        }
+    }
+
+    /// Reconstructs exact character runtime states & chatVariables from the active leaf's snapshot (or initial snapshot when empty).
+    /// Returns `true` when the target node has NO snapshot (legacy archive fallback — live state is left untouched).
+    @discardableResult
+    mutating func syncStatesFromActiveBranch() -> Bool {
+        let branch = activeBranchMessages()
+        guard let leaf = branch.last else {
+            if let initSnap = initialStateSnapshot {
+                applyStateSnapshot(initSnap)
+                return false
+            }
+            return true
+        }
+        if let snap = leaf.stateSnapshot {
+            applyStateSnapshot(snap)
+            return false
+        }
+        // Legacy archive fallback: target message lacks a snapshot -> skip overwriting live state and notify caller
+        return true
+    }
+
+    func captureCurrentStateSnapshot() -> SessionStateSnapshot {
+        var map: [String: CharacterRuntimeSnapshot] = [:]
+        for st in sessionCharacters {
+            map[st.characterId.uuidString] = st.snapshot
+        }
+        return SessionStateSnapshot(
+            characters: map,
+            userCurrentScene: userCurrentScene,
+            chatVariables: chatVariables
+        )
+    }
+
+    /// Appends a source-tracked memory summary record and updates the active `memorySummary` view.
+    mutating func recordMemorySummary(_ content: String, sourceMsgId: UUID?) {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        memoryRecords.append(MemorySummaryRecord(sourceMsgId: sourceMsgId, content: trimmed))
+        memorySummary = trimmed
+        updatedAt = Date()
+    }
+
+    func characterState(for characterId: UUID) -> SessionCharacterState {
+        sessionCharacters.first(where: { $0.characterId == characterId })
+            ?? SessionCharacterState(characterId: characterId, status: .alive, currentScene: userCurrentScene, isActive: true)
+    }
+
+    func visibleParticipantIds(inScene scene: String) -> [String] {
+        var ids: [String] = ["user"]
+        for st in sessionCharacters {
+            if st.isActive && st.status == .alive && st.currentScene == scene {
+                ids.append(st.characterId.uuidString)
+            }
+        }
+        return ids
+    }
+
+    /// Appends a new message node attached to the current active leaf and advances `activeLeafMessageId`.
+    mutating func appendTreeMessage(_ message: ChatMessage, explicitParentId: UUID? = nil) {
+        var node = message
+        node.parentId = explicitParentId ?? activeLeafMessageId
+        if node.stateSnapshot == nil {
+            node.stateSnapshot = captureCurrentStateSnapshot()
+        }
+        messages.append(node)
+        activeLeafMessageId = node.id
+        updatedAt = Date()
+    }
+
+    /// Unified transactional Rewind:
+    /// 1. Collects all deleted message IDs (either target+descendants or descendants-only).
+    /// 2. Cascade-deletes derived `memoryRecords` whose `sourceMsgId` is in `deletedIds`, restoring `memorySummary`.
+    /// 3. Deletes the message nodes and repositions `activeLeafMessageId`.
+    /// 4. Restores live roster + scene + `chatVariables` from target's `stateSnapshot` (or `initialStateSnapshot` when empty; skips & sets `snapshotMissing` on legacy archives).
+    @discardableResult
+    mutating func rewindToMessage(targetMessageId: UUID, deleteTarget: Bool = true) -> RewindResult {
+        guard let target = messages.first(where: { $0.id == targetMessageId }) else {
+            return .empty
+        }
+
+        let newLeafId: UUID?
+        var toRemove = Set<UUID>()
+        if deleteTarget {
+            toRemove.insert(targetMessageId)
+            newLeafId = target.parentId
+        } else {
+            newLeafId = targetMessageId
+            for m in messages where m.parentId == targetMessageId {
+                toRemove.insert(m.id)
+            }
+        }
+
+        // Collect full descendant subtree
+        var changed = true
+        while changed {
+            changed = false
+            for m in messages where !toRemove.contains(m.id) {
+                if let pid = m.parentId, toRemove.contains(pid) {
+                    toRemove.insert(m.id)
+                    changed = true
+                }
+            }
+        }
+
+        // Cascade-delete derived memory summary records linked to any deleted message ID
+        let beforeMemoryCount = memoryRecords.count
+        if !toRemove.isEmpty {
+            memoryRecords.removeAll { rec in
+                guard let srcId = rec.sourceMsgId else { return false }
+                return toRemove.contains(srcId)
+            }
+        }
+        let deletedMemoryCount = beforeMemoryCount - memoryRecords.count
+        if deletedMemoryCount > 0 {
+            memorySummary = memoryRecords.last?.content ?? ""
+        }
+
+        // Remove messages and reposition active leaf
+        messages.removeAll { toRemove.contains($0.id) }
+        if let candidateLeaf = newLeafId, messages.contains(where: { $0.id == candidateLeaf }) {
+            activeLeafMessageId = candidateLeaf
+        } else if deleteTarget && newLeafId == nil {
+            activeLeafMessageId = nil
+        } else if let currentLeaf = activeLeafMessageId, !messages.contains(where: { $0.id == currentLeaf }) {
+            activeLeafMessageId = messages.last?.id
+        }
+
+        let snapshotMissing = syncStatesFromActiveBranch()
+        updatedAt = Date()
+
+        return RewindResult(
+            deletedMessageIds: Array(toRemove),
+            deletedMemoryCount: deletedMemoryCount,
+            snapshotMissing: snapshotMissing,
+            restoredToInitial: activeBranchMessages().isEmpty
+        )
+    }
+
+    /// Backward-compatible alias calling unified `rewindToMessage(targetMessageId:deleteTarget: true)`.
+    mutating func deleteMessageAndSubtree(id: UUID) {
+        _ = rewindToMessage(targetMessageId: id, deleteTarget: true)
     }
 
     var primaryCharacterId: UUID? {
@@ -380,15 +951,17 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     }
 
     var lastPreviewText: String {
-        guard let last = messages.last else { return "暂无消息" }
+        let branch = activeBranchMessages()
+        guard let last = branch.last else { return "暂无消息" }
         let cleaned = last.content.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? "（空白消息）" : cleaned
     }
 
     func computeStats(now: Date = Date()) -> ChatSessionStats {
+        let branch = activeBranchMessages()
         let days = max(0, Calendar.current.dateComponents([.day], from: createdAt, to: now).day ?? 0)
-        let chars = messages.reduce(0) { $0 + $1.content.count }
-        return ChatSessionStats(companionDays: days, messageCount: messages.count, totalCharacters: chars)
+        let chars = branch.reduce(0) { $0 + $1.content.count }
+        return ChatSessionStats(companionDays: days, messageCount: branch.count, totalCharacters: chars)
     }
 
     static let defaultMemorySummaryPrompt = """
@@ -405,11 +978,11 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     你是角色扮演的「客观场景视觉辅助渲染器」。请严格遵守以下规则：
 
     【一、何时生成 vs 何时跳过（极其重要）】
-    1. 仅当最新剧情明确出现适合直观展示的「客观场景元素」时才生成 HTML，例如：
+    1. 仅当最新剧情或玩家请求明确出现适合直观展示的「客观场景元素」时才生成 HTML，例如：
        - 看时间/钟表/倒计时：画一个简洁精致的时钟表盘或电子时间显示；
        - 房间布局/建筑位置/方位关系：画一张极简的「缩略平面图」（只标出轮廓、门窗和几个关键点位/人物相对位置，切忌过度详细）；
        - 菜单/酒单/价目表/清单/票据/路标：纯文字排版呈现（例如菜单只需食物/饮品名称与价格，可用雅致艺术字排版，严禁堆砌图片或卡通图案）；
-       - 其他纯客观、文字难以直接说清的位置/空间/视角信息。
+       - 玩家显式要求用 HTML 渲染/测试的卡片或面板。
     2. 如果本轮只是普通日常聊天、心理描写、或任何亲密/大尺度互动桥段，没有上述客观视觉要素，请**只输出** `<skip/>`，不要强行生成任何 HTML！
 
     【二、输出协议（让剧情模型精准获知视角信息，零无关噪音）】
