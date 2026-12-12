@@ -982,7 +982,7 @@ final class TavernStore: ObservableObject {
                             maxRounds: htmlTriggersStoryContinue ? 2 : 1,
                             currentCharacters: AutoContinueMerger.visibleCharacterCount(finalVisible),
                             targetCharacters: targetMinChars,
-                            phaseLabel: "HTML 渲染模型生成界面中"
+                            phaseLabel: "检查客观场景并按需生成视觉卡片"
                         )
 
                         let rendered = await self.invokeDedicatedHTMLRenderer(
@@ -994,21 +994,21 @@ final class TavernStore: ObservableObject {
                             latestStoryText: finalVisible
                         )
 
-                        if let rendered = rendered,
+                        if let rendered = rendered, !rendered.skipped, !rendered.html.isEmpty,
                            let sIdx2 = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
                            let mIdx2 = self.workspace.sessions[sIdx2].messages.firstIndex(where: { $0.id == targetMessageId }) {
                             self.workspace.sessions[sIdx2].messages[mIdx2].renderedHTML = rendered.html
-                            self.workspace.sessions[sIdx2].messages[mIdx2].stateDigest = rendered.stateDigest
+                            self.workspace.sessions[sIdx2].messages[mIdx2].stateDigest = rendered.visualFacts
                             self.scheduleSave()
 
-                            // Stage 3 (Optional): HTML output finished -> trigger story model to continue seamlessly with compact state digest only
+                            // Stage 3 (Optional): HTML rendered -> trigger story model to continue seamlessly with compact objective visual facts only
                             if htmlTriggersStoryContinue && !Task.isCancelled {
                                 self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
                                     currentRound: 2,
                                     maxRounds: 2,
                                     currentCharacters: AutoContinueMerger.visibleCharacterCount(finalVisible),
                                     targetCharacters: targetMinChars,
-                                    phaseLabel: "HTML 完成，激发剧情模型继续创作"
+                                    phaseLabel: "已同步画面客观信息，剧情模型继续创作"
                                 )
 
                                 var followUpSession = basePromptSession
@@ -1017,7 +1017,7 @@ final class TavernStore: ObservableObject {
                                     senderName: speaker.displayName,
                                     speakerCharacterId: speaker.id,
                                     content: finalVisible,
-                                    stateDigest: rendered.stateDigest
+                                    stateDigest: rendered.visualFacts
                                 ))
                                 var followUpAssembled = PromptAssembler.assemble(
                                     session: followUpSession,
@@ -1032,7 +1032,7 @@ final class TavernStore: ObservableObject {
                                 )
                                 followUpAssembled.messages.append(AssembledPromptMessage(
                                     role: .user,
-                                    content: "[场景界面已同步更新。请结合最新状态摘要紧接上文自然继续推进故事，严禁重复已写内容，也不要输出任何 HTML 标签。]"
+                                    content: "[客观视觉画面已呈现。请严格对齐上方【客观画面与空间信息】中的时间/布局/位置/菜单等视角事实，紧接上文自然继续写故事，严禁重复已写内容，也不要输出任何 HTML 标签。]"
                                 ))
 
                                 let storyPrefix = finalVisible
@@ -1104,20 +1104,22 @@ final class TavernStore: ObservableObject {
         userName: String,
         previousStateDigest: String,
         latestStoryText: String
-    ) async -> (html: String, stateDigest: String)? {
+    ) async -> (skipped: Bool, html: String, visualFacts: String)? {
         let promptText = systemInstruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? ChatSession.defaultHTMLRendererPrompt
             : systemInstruction
         let userContent = """
         角色：\(characterName) | 用户：\(userName)
-        上一轮状态摘要：\(previousStateDigest.isEmpty ? "无" : previousStateDigest)
+        已有客观视角事实：\(previousStateDigest.isEmpty ? "无" : previousStateDigest)
 
-        最新剧情片段：
-        \(String(latestStoryText.suffix(2400)))
+        本轮最新剧情：
+        \(String(latestStoryText.suffix(2200)))
+
+        请判断本轮是否包含需要视觉辅助的客观场景（看时间/房间布局缩略图/位置方位/纯文字菜单或票据等）；若无（或为日常聊天/亲密大尺度描写），请直接输出 <skip/>。
         """
         let rendererPreset = ChatPreset(
             name: "HTMLRenderer",
-            temperature: 0.45,
+            temperature: 0.35,
             topP: 0.9,
             maxResponseTokens: 1600,
             maxContextTokens: 8192,
@@ -1135,7 +1137,6 @@ final class TavernStore: ObservableObject {
                 imageBase64Lookup: { _ in nil }
             )
             let parsed = AutoContinueMerger.parseRendererOutput(reply.contentDelta)
-            guard !parsed.html.isEmpty else { return nil }
             return parsed
         } catch {
             return nil

@@ -149,11 +149,22 @@ enum PromptAssembler {
         }
         selectedHistory.reverse()
 
-        // Inject ONLY the single latest ultra-compact plain-text state digest (zero historical HTML bloat)
-        if let latestDigest = visibleHistory.reversed().first(where: { !$0.stateDigest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.stateDigest {
+        // Inject ONLY the latest 1-2 ultra-compact objective visual facts (zero HTML/CSS markup, stale ones auto-dropped)
+        var recentFacts: [String] = []
+        for msg in visibleHistory.reversed() {
+            let fact = msg.stateDigest.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !fact.isEmpty else { continue }
+            if !recentFacts.contains(fact) {
+                recentFacts.append(String(fact.prefix(140)))
+            }
+            if recentFacts.count >= 2 { break }
+        }
+        if !recentFacts.isEmpty {
+            recentFacts.reverse()
+            let joined = recentFacts.map { "• \($0)" }.joined(separator: "\n")
             selectedHistory.append(AssembledPromptMessage(
                 role: .system,
-                content: "[最新场景状态摘要（仅供参考，勿重复输出标签）] \(latestDigest)"
+                content: "[客观画面与空间信息（仅同步时间/布局/位置/菜单等视觉事实，供剧情对齐，勿复述此提示）]\n\(joined)"
             ))
         }
 

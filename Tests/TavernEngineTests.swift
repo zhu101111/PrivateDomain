@@ -272,37 +272,63 @@ final class TavernEngineTests: XCTestCase {
         XCTAssertFalse(stripped.contains("<table>"))
 
         let rendererRaw = """
-        <state>雨夜|星灯酒馆|温柔|好感85</state>
+        <visual_facts>表盘显示23:47；房间缩略图：南门、东窗、中央吧台</visual_facts>
         ```html
-        <div class="card"><b>状态栏</b></div>
+        <div class="card"><b>怀表 23:47</b></div>
         ```
         """
         let parsed = AutoContinueMerger.parseRendererOutput(rendererRaw)
-        XCTAssertEqual(parsed.stateDigest, "雨夜|星灯酒馆|温柔|好感85")
-        XCTAssertEqual(parsed.html, "<div class=\"card\"><b>状态栏</b></div>")
+        XCTAssertFalse(parsed.skipped)
+        XCTAssertEqual(parsed.visualFacts, "表盘显示23:47；房间缩略图：南门、东窗、中央吧台")
+        XCTAssertEqual(parsed.html, "<div class=\"card\"><b>怀表 23:47</b></div>")
     }
 
-    func testPromptAssemblerIsolatesHTMLAndInjectsOnlyLatestStateDigest() {
+    func testRendererSkipGateForIntimateOrPlainChat() {
+        let skip1 = AutoContinueMerger.parseRendererOutput("<skip/>")
+        XCTAssertTrue(skip1.skipped)
+        XCTAssertTrue(skip1.html.isEmpty)
+        XCTAssertTrue(skip1.visualFacts.isEmpty)
+
+        let skip2 = AutoContinueMerger.parseRendererOutput("<think>本轮为亲密互动无客观场景</think>\n<skip />")
+        XCTAssertTrue(skip2.skipped)
+    }
+
+    func testRendererFallbackExtractsPlainFactsWhenTagOmitted() {
+        let menuHTML = "<style>.m{font-family:serif;}</style><div class=\"m\"><h3>今夜酒单</h3><p>琥珀蜂蜜酒 38元 · 烟熏雪松 52元</p></div>"
+        let parsed = AutoContinueMerger.parseRendererOutput(menuHTML)
+        XCTAssertFalse(parsed.skipped)
+        XCTAssertTrue(parsed.visualFacts.contains("琥珀蜂蜜酒"))
+        XCTAssertFalse(parsed.visualFacts.contains("font-family"))
+    }
+
+    func testPromptAssemblerIsolatesHTMLAndKeepsOnlyLatestTwoVisualFacts() {
         let ws = SampleDataFactory.makeInitialWorkspace()
         let m1 = ChatMessage(
             role: .assistant,
             senderName: "苏晚晴",
             content: "第一段剧情。<style>.old{display:block;}</style>",
             renderedHTML: "<div class=\"huge-old-html\">BIG_HTML_1</div>",
-            stateDigest: "旧状态：好感50"
+            stateDigest: "很旧的菜单：旧菜A"
         )
-        let m2 = ChatMessage(role: .user, senderName: "旅人", content: "继续讲讲钟楼的事。")
+        let m2 = ChatMessage(role: .user, senderName: "旅人", content: "看看房间布局和时间。")
         let m3 = ChatMessage(
             role: .assistant,
             senderName: "苏晚晴",
             content: "第二段剧情。",
-            renderedHTML: "<div class=\"huge-new-html\">BIG_HTML_2</div>",
-            stateDigest: "最新状态：好感88"
+            renderedHTML: "<div class=\"huge-mid-html\">BIG_HTML_2</div>",
+            stateDigest: "房间缩略图：南门、东窗、中央吧台"
+        )
+        let m4 = ChatMessage(
+            role: .assistant,
+            senderName: "苏晚晴",
+            content: "第三段剧情。",
+            renderedHTML: "<div class=\"huge-new-html\">BIG_HTML_3</div>",
+            stateDigest: "表盘显示23:47"
         )
         let session = ChatSession(
             title: "零污染测试",
             characterIds: [ws.characters[0].id],
-            messages: [m1, m2, m3],
+            messages: [m1, m2, m3, m4],
             stripHTMLFromStoryContext: true
         )
 
@@ -320,8 +346,10 @@ final class TavernEngineTests: XCTestCase {
         let combined = assembled.messages.map(\.content).joined(separator: "\n")
         XCTAssertFalse(combined.contains("BIG_HTML_1"))
         XCTAssertFalse(combined.contains("BIG_HTML_2"))
+        XCTAssertFalse(combined.contains("BIG_HTML_3"))
         XCTAssertFalse(combined.contains(".old{display:block;}"))
-        XCTAssertFalse(combined.contains("旧状态：好感50"))
-        XCTAssertTrue(combined.contains("最新状态：好感88"))
+        XCTAssertFalse(combined.contains("很旧的菜单：旧菜A"))
+        XCTAssertTrue(combined.contains("房间缩略图：南门、东窗、中央吧台"))
+        XCTAssertTrue(combined.contains("表盘显示23:47"))
     }
 }

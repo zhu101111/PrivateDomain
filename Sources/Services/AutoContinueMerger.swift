@@ -75,16 +75,36 @@ enum AutoContinueMerger {
         return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Splits a dedicated HTML renderer model's output into `(html, stateDigest)`.
-    static func parseRendererOutput(_ raw: String) -> (html: String, stateDigest: String) {
-        var working = RegexEngine.extractThinking(from: raw).visibleContent
-        var digest = ""
+    /// Splits a dedicated HTML renderer model's output into `(skipped, html, visualFacts)`.
+    /// Recognizes `<skip/>` when no objective visual scene applies, and extracts `<visual_facts>` (or legacy `<state>`) for zero-bloat story sync.
+    static func parseRendererOutput(_ raw: String) -> (skipped: Bool, html: String, visualFacts: String) {
+        var working = RegexEngine.extractThinking(from: raw).visibleContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = working.lowercased()
+        if working.isEmpty
+            || lower == "<skip/>"
+            || lower == "<skip />"
+            || lower == "<skip></skip>"
+            || lower == "skip"
+            || lower.contains("<skip/>")
+            || lower.contains("<skip />") {
+            return (true, "", "")
+        }
 
-        if let regex = try? NSRegularExpression(pattern: "<state>([\\s\\S]*?)</state>", options: [.caseInsensitive]) {
-            let ns = working as NSString
-            if let match = regex.firstMatch(in: working, options: [], range: NSRange(location: 0, length: ns.length)) {
-                digest = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-                working = regex.stringByReplacingMatches(in: working, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "")
+        var facts = ""
+        let factPatterns = [
+            "<visual_facts>([\\s\\S]*?)</visual_facts>",
+            "<state>([\\s\\S]*?)</state>"
+        ]
+        for pat in factPatterns {
+            if let regex = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]) {
+                let ns = working as NSString
+                if let match = regex.firstMatch(in: working, options: [], range: NSRange(location: 0, length: ns.length)) {
+                    let extracted = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if facts.isEmpty && !extracted.isEmpty {
+                        facts = extracted
+                    }
+                    working = regex.stringByReplacingMatches(in: working, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "")
+                }
             }
         }
 
@@ -96,7 +116,22 @@ enum AutoContinueMerger {
             }
         }
 
-        return (working.trimmingCharacters(in: .whitespacesAndNewlines), digest)
+        let cleanHTML = working.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanHTML.isEmpty else {
+            return (true, "", "")
+        }
+
+        // Fallback: if a custom prompt forgot <visual_facts>, distill <= 100 chars of stripped plain text so story model still knows the objective visual info
+        if facts.isEmpty {
+            let plain = stripHTMLForStoryContext(cleanHTML)
+                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !plain.isEmpty {
+                facts = String(plain.prefix(100))
+            }
+        }
+
+        return (false, cleanHTML, String(facts.prefix(160)))
     }
 
     /// Detects whether text contains HTML/CSS/SVG/table/code/rich markdown constructs that benefit from rich WebView rendering.

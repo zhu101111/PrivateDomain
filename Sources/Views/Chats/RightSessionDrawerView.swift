@@ -1024,18 +1024,26 @@ private struct SessionLongOutputRenderSheet: View {
                                 Toggle("HTML 输出完毕后激发剧情模型继续写故事", isOn: $store.workspace.sessions[idx].htmlTriggersStoryContinue)
 
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text("HTML 渲染模型提示词")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
+                                    HStack {
+                                        Text("客观场景渲染提示词")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                        Spacer()
+                                        Button("恢复默认") {
+                                            store.workspace.sessions[idx].htmlRendererPrompt = ChatSession.defaultHTMLRendererPrompt
+                                            Haptics.selection()
+                                        }
+                                        .font(.caption2)
+                                    }
                                     TextEditor(text: $store.workspace.sessions[idx].htmlRendererPrompt)
                                         .font(.caption)
-                                        .frame(minHeight: 110)
+                                        .frame(minHeight: 130)
                                 }
                             }
                         } header: {
-                            Text("双模型 Agent 协同（独立 HTML 模型 ↔ 剧情模型）")
+                            Text("双模型 Agent 协同（客观场景 HTML ↔ 剧情模型）")
                         } footer: {
-                            Text("可为状态栏/场景 HTML 单独指定高速廉价模型；它仅读取本轮剧情生成独立 HTML 卡片与 30 字摘要（0 字节 HTML 回流主上下文），完成后可自动激发剧情模型无缝继续写故事。")
+                            Text("仅在剧情涉及时间表盘、房间布局缩略图、方位位置、无图纯文字艺术字菜单等客观场景时按需生成（日常聊天或亲密尺度自动 <skip/> 静默）；仅将 <visual_facts> 客观视角事实同步给剧情模型，绝不让 HTML/无关信息占用上下文。")
                         }
 
                         Section {

@@ -23,6 +23,7 @@ struct MessageBubbleView: View {
     let onPreviewImages: ([String], Int) -> Void
 
     @State private var showThinking: Bool = false
+    @State private var showVisualFacts: Bool = false
     @State private var webViewHeight: CGFloat = 44
     @State private var dedicatedHTMLHeight: CGFloat = 60
 
@@ -125,13 +126,44 @@ struct MessageBubbleView: View {
                     // Independent HTML card rendered by the dedicated HTML model (isolated from story context)
                     if enableRichHTMLRendering && !message.renderedHTML.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Image(systemName: "sparkles.rectangle.stack")
                                     .font(.caption2)
-                                Text("独立视觉渲染面板（不占用剧情上下文）")
+                                Text("客观场景视觉卡片")
                                     .font(.system(size: 10.5, weight: .medium))
+                                Spacer()
+                                if !message.stateDigest.isEmpty {
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            showVisualFacts.toggle()
+                                        }
+                                        Haptics.selection()
+                                    } label: {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "eye")
+                                            Text(showVisualFacts ? "收起同步事实" : "已同步视角事实")
+                                        }
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundColor(accentColor)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(accentColor.opacity(0.12))
+                                        .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
-                            .foregroundColor(accentColor.opacity(0.8))
+                            .foregroundColor(accentColor.opacity(0.82))
+
+                            if showVisualFacts && !message.stateDigest.isEmpty {
+                                Text("剧情模型可见事实（0 HTML 占用）：\(message.stateDigest)")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(textColor.opacity(0.72))
+                                    .padding(8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.white.opacity(0.05))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
 
                             RichMessageWebView(
                                 content: message.renderedHTML,

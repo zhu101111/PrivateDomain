@@ -10,6 +10,8 @@ struct ChatRoomView: View {
     let onOpenRightDrawer: () -> Void
 
     @State private var inputText: String = ""
+    @State private var composerResetToken: Int = 0
+    @FocusState private var isComposerFocused: Bool
     @State private var pendingImageData: [Data] = []
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var showingPhotoPicker: Bool = false
@@ -397,6 +399,8 @@ struct ChatRoomView: View {
                 }
 
                 TextField("随便聊聊…", text: $inputText, axis: .vertical)
+                    .id(composerResetToken)
+                    .focused($isComposerFocused)
                     .lineLimit(1...5)
                     .font(.system(size: 15.5))
                     .foregroundColor(Color(hex: theme.assistantTextHex))
@@ -418,8 +422,14 @@ struct ChatRoomView: View {
                     Button {
                         let text = inputText
                         let imgs = pendingImageData
+                        // Dismiss IME marked-text composition & rebuild TextField identity so Chinese IME never leaves a ghost copy
+                        isComposerFocused = false
                         inputText = ""
                         pendingImageData = []
+                        composerResetToken += 1
+                        DispatchQueue.main.async {
+                            inputText = ""
+                        }
                         store.sendUserMessage(in: sessionId, text: text, attachedImageData: imgs)
                     } label: {
                         Image(systemName: "arrow.up")
