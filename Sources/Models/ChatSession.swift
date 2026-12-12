@@ -157,6 +157,12 @@ struct QuickPhrase: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+struct ChatSessionStats: Sendable {
+    let companionDays: Int
+    let messageCount: Int
+    let totalCharacters: Int
+}
+
 struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var title: String
@@ -165,12 +171,19 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var messages: [ChatMessage]
     var presetId: UUID?
     var apiConnectionId: UUID?
+    var apiRouteId: UUID?
     var personaId: UUID?
     var themeId: UUID?
     var attachedLorebookIds: [UUID]
+    var attachedRegexIds: [UUID]?
+    var longMemoryEnabled: Bool
+    var autoSummaryInterval: Int
     var memorySummary: String
     var authorNote: String
     var authorNoteDepth: Int
+    var fontScalePercent: Int
+    var useListStyle: Bool
+    var enableBackground: Bool
     var chatVariables: [String: String]
     var isPinned: Bool
     var createdAt: Date
@@ -184,12 +197,19 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         messages: [ChatMessage] = [],
         presetId: UUID? = nil,
         apiConnectionId: UUID? = nil,
+        apiRouteId: UUID? = nil,
         personaId: UUID? = nil,
         themeId: UUID? = nil,
         attachedLorebookIds: [UUID] = [],
+        attachedRegexIds: [UUID]? = nil,
+        longMemoryEnabled: Bool = true,
+        autoSummaryInterval: Int = 10,
         memorySummary: String = "",
         authorNote: String = "",
         authorNoteDepth: Int = 3,
+        fontScalePercent: Int = 100,
+        useListStyle: Bool = false,
+        enableBackground: Bool = true,
         chatVariables: [String: String] = [:],
         isPinned: Bool = false,
         createdAt: Date = Date(),
@@ -202,12 +222,19 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.messages = messages
         self.presetId = presetId
         self.apiConnectionId = apiConnectionId
+        self.apiRouteId = apiRouteId
         self.personaId = personaId
         self.themeId = themeId
         self.attachedLorebookIds = attachedLorebookIds
+        self.attachedRegexIds = attachedRegexIds
+        self.longMemoryEnabled = longMemoryEnabled
+        self.autoSummaryInterval = autoSummaryInterval
         self.memorySummary = memorySummary
         self.authorNote = authorNote
         self.authorNoteDepth = authorNoteDepth
+        self.fontScalePercent = fontScalePercent
+        self.useListStyle = useListStyle
+        self.enableBackground = enableBackground
         self.chatVariables = chatVariables
         self.isPinned = isPinned
         self.createdAt = createdAt
@@ -223,12 +250,19 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
         self.presetId = try c.decodeIfPresent(UUID.self, forKey: .presetId)
         self.apiConnectionId = try c.decodeIfPresent(UUID.self, forKey: .apiConnectionId)
+        self.apiRouteId = try c.decodeIfPresent(UUID.self, forKey: .apiRouteId)
         self.personaId = try c.decodeIfPresent(UUID.self, forKey: .personaId)
         self.themeId = try c.decodeIfPresent(UUID.self, forKey: .themeId)
         self.attachedLorebookIds = try c.decodeIfPresent([UUID].self, forKey: .attachedLorebookIds) ?? []
+        self.attachedRegexIds = try c.decodeIfPresent([UUID].self, forKey: .attachedRegexIds)
+        self.longMemoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .longMemoryEnabled) ?? true
+        self.autoSummaryInterval = try c.decodeIfPresent(Int.self, forKey: .autoSummaryInterval) ?? 10
         self.memorySummary = try c.decodeIfPresent(String.self, forKey: .memorySummary) ?? ""
         self.authorNote = try c.decodeIfPresent(String.self, forKey: .authorNote) ?? ""
         self.authorNoteDepth = try c.decodeIfPresent(Int.self, forKey: .authorNoteDepth) ?? 3
+        self.fontScalePercent = try c.decodeIfPresent(Int.self, forKey: .fontScalePercent) ?? 100
+        self.useListStyle = try c.decodeIfPresent(Bool.self, forKey: .useListStyle) ?? false
+        self.enableBackground = try c.decodeIfPresent(Bool.self, forKey: .enableBackground) ?? true
         self.chatVariables = try c.decodeIfPresent([String: String].self, forKey: .chatVariables) ?? [:]
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
@@ -243,5 +277,11 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         guard let last = messages.last else { return "暂无消息" }
         let cleaned = last.content.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? "（空白消息）" : cleaned
+    }
+
+    func computeStats(now: Date = Date()) -> ChatSessionStats {
+        let days = max(0, Calendar.current.dateComponents([.day], from: createdAt, to: now).day ?? 0)
+        let chars = messages.reduce(0) { $0 + $1.content.count }
+        return ChatSessionStats(companionDays: days, messageCount: messages.count, totalCharacters: chars)
     }
 }

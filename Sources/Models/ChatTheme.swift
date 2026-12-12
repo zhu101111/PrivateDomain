@@ -106,18 +106,23 @@ struct TavernWorkspaceData: Codable, Sendable {
     var regexScripts: [RegexScript]
     var personas: [UserPersona]
     var apiConnections: [APIConnection]
+    var apiRoutes: [APIRoute]
     var themes: [ChatTheme]
     var quickPhrases: [QuickPhrase]
+    var deletedSessions: [ChatSession]
+    var deletedCharacters: [CharacterCard]
     var globalVariables: [String: String]
+    var activeSessionId: UUID?
     var activePresetId: UUID?
     var activeConnectionId: UUID?
+    var activeRouteId: UUID?
     var activePersonaId: UUID?
     var activeThemeId: UUID?
     var autoCollapseThinking: Bool
     var showTokenCounter: Bool
 
     init(
-        schemaVersion: Int = 1,
+        schemaVersion: Int = 2,
         characters: [CharacterCard] = [],
         sessions: [ChatSession] = [],
         lorebooks: [Lorebook] = [],
@@ -125,11 +130,16 @@ struct TavernWorkspaceData: Codable, Sendable {
         regexScripts: [RegexScript] = [],
         personas: [UserPersona] = [],
         apiConnections: [APIConnection] = [],
+        apiRoutes: [APIRoute] = [],
         themes: [ChatTheme] = [],
         quickPhrases: [QuickPhrase] = [],
+        deletedSessions: [ChatSession] = [],
+        deletedCharacters: [CharacterCard] = [],
         globalVariables: [String: String] = [:],
+        activeSessionId: UUID? = nil,
         activePresetId: UUID? = nil,
         activeConnectionId: UUID? = nil,
+        activeRouteId: UUID? = nil,
         activePersonaId: UUID? = nil,
         activeThemeId: UUID? = nil,
         autoCollapseThinking: Bool = true,
@@ -143,11 +153,16 @@ struct TavernWorkspaceData: Codable, Sendable {
         self.regexScripts = regexScripts
         self.personas = personas
         self.apiConnections = apiConnections
+        self.apiRoutes = apiRoutes
         self.themes = themes
         self.quickPhrases = quickPhrases
+        self.deletedSessions = deletedSessions
+        self.deletedCharacters = deletedCharacters
         self.globalVariables = globalVariables
+        self.activeSessionId = activeSessionId
         self.activePresetId = activePresetId
         self.activeConnectionId = activeConnectionId
+        self.activeRouteId = activeRouteId
         self.activePersonaId = activePersonaId
         self.activeThemeId = activeThemeId
         self.autoCollapseThinking = autoCollapseThinking
@@ -164,11 +179,16 @@ struct TavernWorkspaceData: Codable, Sendable {
         self.regexScripts = try c.decodeIfPresent([RegexScript].self, forKey: .regexScripts) ?? []
         self.personas = try c.decodeIfPresent([UserPersona].self, forKey: .personas) ?? []
         self.apiConnections = try c.decodeIfPresent([APIConnection].self, forKey: .apiConnections) ?? []
+        self.apiRoutes = try c.decodeIfPresent([APIRoute].self, forKey: .apiRoutes) ?? []
         self.themes = try c.decodeIfPresent([ChatTheme].self, forKey: .themes) ?? []
         self.quickPhrases = try c.decodeIfPresent([QuickPhrase].self, forKey: .quickPhrases) ?? []
+        self.deletedSessions = try c.decodeIfPresent([ChatSession].self, forKey: .deletedSessions) ?? []
+        self.deletedCharacters = try c.decodeIfPresent([CharacterCard].self, forKey: .deletedCharacters) ?? []
         self.globalVariables = try c.decodeIfPresent([String: String].self, forKey: .globalVariables) ?? [:]
+        self.activeSessionId = try c.decodeIfPresent(UUID.self, forKey: .activeSessionId)
         self.activePresetId = try c.decodeIfPresent(UUID.self, forKey: .activePresetId)
         self.activeConnectionId = try c.decodeIfPresent(UUID.self, forKey: .activeConnectionId)
+        self.activeRouteId = try c.decodeIfPresent(UUID.self, forKey: .activeRouteId)
         self.activePersonaId = try c.decodeIfPresent(UUID.self, forKey: .activePersonaId)
         self.activeThemeId = try c.decodeIfPresent(UUID.self, forKey: .activeThemeId)
         self.autoCollapseThinking = try c.decodeIfPresent(Bool.self, forKey: .autoCollapseThinking) ?? true
@@ -186,7 +206,7 @@ struct TavernBackupBundle: Codable, Sendable {
 
     init(
         format: String = "privatedomain_backup_v1",
-        appVersion: String = "1.0.0",
+        appVersion: String = "1.1.0",
         exportedAt: Date = Date(),
         includesAPIKeys: Bool = true,
         workspace: TavernWorkspaceData,
@@ -203,7 +223,7 @@ struct TavernBackupBundle: Codable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.format = try c.decodeIfPresent(String.self, forKey: .format) ?? "privatedomain_backup_v1"
-        self.appVersion = try c.decodeIfPresent(String.self, forKey: .appVersion) ?? "1.0.0"
+        self.appVersion = try c.decodeIfPresent(String.self, forKey: .appVersion) ?? "1.1.0"
         self.exportedAt = try c.decodeIfPresent(Date.self, forKey: .exportedAt) ?? Date()
         self.includesAPIKeys = try c.decodeIfPresent(Bool.self, forKey: .includesAPIKeys) ?? false
         self.workspace = try c.decode(TavernWorkspaceData.self, forKey: .workspace)

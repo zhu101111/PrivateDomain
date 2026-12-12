@@ -34,7 +34,10 @@ final class TavernStore: ObservableObject {
             let loaded = svc.loadWorkspace()
             let stats = svc.computeStats()
             await MainActor.run { [loaded, stats] in
-                if let loaded = loaded {
+                if var loaded = loaded {
+                    if loaded.activeSessionId == nil {
+                        loaded.activeSessionId = loaded.sessions.first?.id
+                    }
                     self.workspace = loaded
                 } else {
                     self.scheduleSave()
@@ -60,18 +63,6 @@ final class TavernStore: ObservableObject {
         }
     }
 
-    func saveImmediately() {
-        let snapshot = self.workspace
-        let svc = self.storage
-        Task.detached(priority: .utility) {
-            try? svc.saveWorkspace(snapshot)
-            let stats = svc.computeStats()
-            await MainActor.run { [stats] in
-                self.storageStats = stats
-            }
-        }
-    }
-
     func showToast(_ message: String, isError: Bool = false) {
         if isError { Haptics.error() } else { Haptics.success() }
         withAnimation(.easeOut(duration: 0.2)) {
@@ -87,7 +78,20 @@ final class TavernStore: ObservableObject {
         }
     }
 
-    // MARK: - Resolution Helpers
+    // MARK: - Active Session & Resolution Helpers
+
+    var currentActiveSessionId: UUID? {
+        if let id = workspace.activeSessionId, workspace.sessions.contains(where: { $0.id == id }) {
+            return id
+        }
+        return workspace.sessions.first?.id
+    }
+
+    func selectSession(_ id: UUID) {
+        workspace.activeSessionId = id
+        scheduleSave()
+        Haptics.selection()
+    }
 
     func character(for id: UUID?) -> CharacterCard? {
         guard let id = id else { return nil }
@@ -105,7 +109,7 @@ final class TavernStore: ObservableObject {
         if let aid = workspace.activePersonaId, let found = workspace.personas.first(where: { $0.id == aid }) {
             return found
         }
-        return workspace.personas.first ?? UserPersona(name: "旅人")
+        return workspace.personas.first ?? UserPersona(name: "用户")
     }
 
     func resolvedPreset(for session: ChatSession? = nil) -> ChatPreset {
@@ -120,17 +124,45 @@ final class TavernStore: ObservableObject {
         if let aid = workspace.activePresetId, let found = workspace.presets.first(where: { $0.id == aid }) {
             return found
         }
-        return workspace.presets.first ?? ChatPreset(name: "默认预设")
+        return workspace.presets.first ?? ChatPreset(name: "默认")
+    }
+
+    func resolvedRoute(for session: ChatSession? = nil) -> APIRoute? {
+        if let rid = session?.apiRouteId, let found = workspace.apiRoutes.first(where: { $0.id == rid }) {
+            return found
+        }
+        if session?.apiConnectionId != nil {
+            return nil
+        }
+        if let rid = workspace.activeRouteId, let found = workspace.apiRoutes.first(where: { $0.id == rid }) {
+            return found
+        }
+        return nil
     }
 
     func resolvedConnection(for session: ChatSession? = nil) -> APIConnection? {
         if let cid = session?.apiConnectionId, let found = workspace.apiConnections.first(where: { $0.id == cid }) {
             return found
         }
+        if let route = resolvedRoute(for: session),
+           let firstId = route.orderedCandidateIds(available: workspace.apiConnections).first,
+           let found = workspace.apiConnections.first(where: { $0.id == firstId }) {
+            return found
+        }
         if let aid = workspace.activeConnectionId, let found = workspace.apiConnections.first(where: { $0.id == aid }) {
             return found
         }
         return workspace.apiConnections.first
+    }
+
+    func resolvedAPIDisplayLabel(for session: ChatSession? = nil) -> String {
+        if let route = resolvedRoute(for: session) {
+            return "路由 · \(route.name)"
+        }
+        if let conn = resolvedConnection(for: session) {
+            return conn.name
+        }
+        return "未配置"
     }
 
     func resolvedTheme(for session: ChatSession? = nil) -> ChatTheme {
@@ -173,7 +205,15 @@ final class TavernStore: ObservableObject {
         return result
     }
 
-    // MARK: - Unified Import Handlers (File / Photos PNG / URL)
+    func activeRegexScripts(for session: ChatSession) -> [RegexScript] {
+        if let selectedIds = session.attachedRegexIds {
+            let idSet = Set(selectedIds)
+            return workspace.regexScripts.filter { idSet.contains($0.id) && !$0.disabled }
+        }
+        return workspace.regexScripts.filter { !$0.disabled }
+    }
+
+    // MARK: - Unified Import Handlers
 
     func handleIncomingFileURL(_ url: URL) async {
         let accessed = url.startAccessingSecurityScopedResource()
@@ -224,7 +264,7 @@ final class TavernStore: ObservableObject {
             if let embedded = parsed.embeddedLorebook {
                 workspace.lorebooks.insert(embedded, at: 0)
                 parsed.character.embeddedLorebookId = embedded.id
-                loreNote = "（含 \(embedded.entries.count) 条内嵌世界书）"
+                loreNote = "（含 \(embedded.entries.count) 条世界书）"
             }
 
             workspace.characters.insert(parsed.character, at: 0)
@@ -265,10 +305,12 @@ final class TavernStore: ObservableObject {
                     messages: history.messages,
                     presetId: workspace.activePresetId,
                     apiConnectionId: workspace.activeConnectionId,
+                    apiRouteId: workspace.activeRouteId,
                     personaId: workspace.activePersonaId,
                     themeId: workspace.activeThemeId
                 )
                 workspace.sessions.insert(session, at: 0)
+                workspace.activeSessionId = session.id
                 scheduleSave()
                 showToast("已导入 \(history.messages.count) 条聊天记录为新会话")
             }
@@ -282,12 +324,15 @@ final class TavernStore: ObservableObject {
         case .backup(let bundle):
             storage.restoreMedia(from: bundle)
             workspace = bundle.workspace
+            if workspace.activeSessionId == nil {
+                workspace.activeSessionId = workspace.sessions.first?.id
+            }
             scheduleSave()
             showToast("已从备份恢复数据（\(workspace.characters.count) 个角色，\(workspace.sessions.count) 个会话）")
         }
     }
 
-    // MARK: - Session Management (Single & Group Chat)
+    // MARK: - Session Management (Single / Group / Restart / Branch / Trash)
 
     @discardableResult
     func createSession(for character: CharacterCard, greetingIndex: Int = 0) -> ChatSession {
@@ -324,11 +369,13 @@ final class TavernStore: ObservableObject {
             messages: initialMessages,
             presetId: character.defaultPresetId ?? workspace.activePresetId,
             apiConnectionId: workspace.activeConnectionId,
+            apiRouteId: workspace.activeRouteId,
             personaId: workspace.activePersonaId,
             themeId: character.defaultThemeId ?? workspace.activeThemeId,
             attachedLorebookIds: character.embeddedLorebookId.map { [$0] } ?? []
         )
         workspace.sessions.insert(session, at: 0)
+        workspace.activeSessionId = session.id
         scheduleSave()
         Haptics.light()
         return session
@@ -360,14 +407,46 @@ final class TavernStore: ObservableObject {
             messages: initialMessages,
             presetId: workspace.activePresetId,
             apiConnectionId: workspace.activeConnectionId,
+            apiRouteId: workspace.activeRouteId,
             personaId: workspace.activePersonaId,
             themeId: workspace.activeThemeId,
             attachedLorebookIds: loreIds
         )
         workspace.sessions.insert(session, at: 0)
+        workspace.activeSessionId = session.id
         scheduleSave()
         Haptics.light()
         return session
+    }
+
+    @discardableResult
+    func restartSession(_ sessionId: UUID) -> ChatSession? {
+        guard let old = workspace.sessions.first(where: { $0.id == sessionId }) else { return nil }
+        let chars = characters(for: old)
+        if old.isGroupChat && chars.count > 1 {
+            let created = createGroupSession(title: old.title, characters: chars)
+            showToast("已重新开启群聊「\(created.title)」")
+            return created
+        } else if let primary = chars.first {
+            let created = createSession(for: primary)
+            showToast("已重新开启与「\(primary.displayName)」的对话")
+            return created
+        }
+        return nil
+    }
+
+    func addCharacterToSession(sessionId: UUID, character: CharacterCard) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        if !workspace.sessions[idx].characterIds.contains(character.id) {
+            workspace.sessions[idx].characterIds.append(character.id)
+            workspace.sessions[idx].isGroupChat = workspace.sessions[idx].characterIds.count > 1
+            if let loreId = character.embeddedLorebookId,
+               !workspace.sessions[idx].attachedLorebookIds.contains(loreId) {
+                workspace.sessions[idx].attachedLorebookIds.append(loreId)
+            }
+            scheduleSave()
+            showToast("已邀请「\(character.displayName)」加入当前群聊")
+        }
     }
 
     func branchSession(from sessionId: UUID, upToMessageId: UUID) -> ChatSession? {
@@ -382,6 +461,7 @@ final class TavernStore: ObservableObject {
         copy.createdAt = Date()
         copy.updatedAt = Date()
         workspace.sessions.insert(copy, at: 0)
+        workspace.activeSessionId = copy.id
         scheduleSave()
         showToast("已从该楼层创建对话分支")
         return copy
@@ -389,8 +469,26 @@ final class TavernStore: ObservableObject {
 
     func deleteSession(id: UUID) {
         stopGeneration(for: id)
-        workspace.sessions.removeAll(where: { $0.id == id })
+        if let idx = workspace.sessions.firstIndex(where: { $0.id == id }) {
+            let removed = workspace.sessions.remove(at: idx)
+            workspace.deletedSessions.insert(removed, at: 0)
+            if workspace.deletedSessions.count > 30 {
+                workspace.deletedSessions = Array(workspace.deletedSessions.prefix(30))
+            }
+        }
+        if workspace.activeSessionId == id {
+            workspace.activeSessionId = workspace.sessions.first?.id
+        }
         scheduleSave()
+    }
+
+    func restoreDeletedSession(id: UUID) {
+        guard let idx = workspace.deletedSessions.firstIndex(where: { $0.id == id }) else { return }
+        let restored = workspace.deletedSessions.remove(at: idx)
+        workspace.sessions.insert(restored, at: 0)
+        workspace.activeSessionId = restored.id
+        scheduleSave()
+        showToast("已还原会话「\(restored.title)」")
     }
 
     func togglePinSession(id: UUID) {
@@ -400,7 +498,7 @@ final class TavernStore: ObservableObject {
         Haptics.selection()
     }
 
-    // MARK: - Chat Messaging, Streaming, Swipe, Continue, Group Speaker
+    // MARK: - Chat Messaging, Streaming, Smart Route Failover, Swipe, Continue
 
     func sendUserMessage(
         in sessionId: UUID,
@@ -427,8 +525,9 @@ final class TavernStore: ObservableObject {
             chatVariables: workspace.sessions[idx].chatVariables,
             globalVariables: workspace.globalVariables
         )
+        let activeRegex = activeRegexScripts(for: workspace.sessions[idx])
         let processedUserText = RegexEngine.apply(
-            workspace.regexScripts,
+            activeRegex,
             to: MacroEngine.render(trimmed, context: &macroCtx),
             placement: .userInput,
             forPrompt: false,
@@ -513,14 +612,14 @@ final class TavernStore: ObservableObject {
     func generateMemorySummary(for sessionId: UUID) async {
         guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
         guard let connection = resolvedConnection(for: workspace.sessions[sIdx]) else {
-            showToast("请先配置 API 连接再生成长记忆总结", isError: true)
+            showToast("请先配置聊天 API 再生成长记忆总结", isError: true)
             return
         }
         let session = workspace.sessions[sIdx]
         let transcript = session.messages.suffix(24).map { "\($0.senderName): \($0.content)" }.joined(separator: "\n")
         let prompt = [
-            AssembledPromptMessage(role: .system, content: "你是专业的剧情档案员。请将以下角色扮演对话提炼为简明、客观的中文长记忆摘要（200-350字），记录关键事件、关系变化、人物状态与未解伏笔。"),
-            AssembledPromptMessage(role: .user, content: "已有记忆：\n\(session.memorySummary)\n\n近期对话：\n\(transcript)")
+            AssembledPromptMessage(role: .system, content: "你是专业的剧情档案员。请将以下角色扮演对话提炼为简明、客观的中文长记忆摘要，每行一条核心记忆，记录关键事件、关系进展、人物状态与伏笔。"),
+            AssembledPromptMessage(role: .user, content: "已有长记忆：\n\(session.memorySummary)\n\n近期对话：\n\(transcript)")
         ]
         let summaryPreset = ChatPreset(name: "Summary", temperature: 0.4, maxResponseTokens: 600, maxContextTokens: 8192, streamResponse: false)
         do {
@@ -529,7 +628,7 @@ final class TavernStore: ObservableObject {
             if let freshIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }), !cleaned.isEmpty {
                 workspace.sessions[freshIdx].memorySummary = cleaned
                 scheduleSave()
-                showToast("长记忆摘要已更新")
+                showToast("长记忆已自动总结并保存")
             }
         } catch {
             showToast("生成总结失败：\(error.localizedDescription)", isError: true)
@@ -555,12 +654,30 @@ final class TavernStore: ObservableObject {
         return chars.first
     }
 
+    private func buildCandidateConnections(for session: ChatSession) -> [APIConnection] {
+        if let route = resolvedRoute(for: session) {
+            let orderedIds = route.orderedCandidateIds(available: workspace.apiConnections)
+            if let rIdx = workspace.apiRoutes.firstIndex(where: { $0.id == route.id }) {
+                workspace.apiRoutes[rIdx].roundRobinCursor += 1
+            }
+            let maxAttempts = max(1, min(route.retryCount, orderedIds.count))
+            return orderedIds.prefix(maxAttempts).compactMap { cid in
+                workspace.apiConnections.first(where: { $0.id == cid })
+            }
+        }
+        if let conn = resolvedConnection(for: session) {
+            return [conn]
+        }
+        return []
+    }
+
     private func generateAssistantReply(in sessionId: UUID, mode: GenerationMode, designatedSpeakerId: UUID?) {
         stopGeneration(for: sessionId)
 
         guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
-        guard let connection = resolvedConnection(for: workspace.sessions[sIdx]) else {
-            showToast("请先前往「设置 → API 连接」配置模型接口", isError: true)
+        let candidateConnections = buildCandidateConnections(for: workspace.sessions[sIdx])
+        guard !candidateConnections.isEmpty else {
+            showToast("请先前往「聊天 API」配置至少一个模型连接", isError: true)
             return
         }
 
@@ -570,8 +687,8 @@ final class TavernStore: ObservableObject {
         let persona = resolvedPersona(for: workspace.sessions[sIdx])
         let preset = resolvedPreset(for: workspace.sessions[sIdx])
         let lorebooks = activeLorebooks(for: workspace.sessions[sIdx])
+        let activeRegex = activeRegexScripts(for: workspace.sessions[sIdx])
 
-        // Build prompt snapshot (for swipe regeneration, exclude the target assistant message being replaced)
         var promptSession = workspace.sessions[sIdx]
         var targetMessageId: UUID
         var existingPrefix = ""
@@ -610,7 +727,7 @@ final class TavernStore: ObservableObject {
             persona: persona,
             preset: preset,
             lorebooks: lorebooks,
-            regexScripts: workspace.regexScripts,
+            regexScripts: activeRegex,
             globalVariables: workspace.globalVariables,
             isContinueMode: {
                 if case .continueMessage = mode { return true }
@@ -625,37 +742,50 @@ final class TavernStore: ObservableObject {
         isGeneratingSessionIds.insert(sessionId)
 
         let svc = self.storage
-        let regexScriptsSnapshot = workspace.regexScripts
 
         let task = Task { [weak self] in
             guard let self = self else { return }
             var rawContent = existingPrefix
             var rawReasoning = ""
+            var lastError: Error?
+            var succeeded = false
 
-            let stream = LLMClient.streamCompletion(
-                connection: connection,
-                preset: preset,
-                messages: assembled.messages,
-                imageBase64Lookup: { fileName in
-                    svc.loadCompressedJPEGBase64(fileName: fileName)
-                }
-            )
+            for conn in candidateConnections {
+                if Task.isCancelled { break }
+                rawContent = existingPrefix
+                rawReasoning = ""
 
-            do {
-                for try await delta in stream {
-                    if Task.isCancelled { break }
-                    rawContent += delta.contentDelta
-                    rawReasoning += delta.reasoningDelta
-
-                    let extracted = RegexEngine.extractThinking(from: rawContent, externalReasoning: rawReasoning)
-                    if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
-                       let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
-                        self.workspace.sessions[liveSIdx].messages[liveMIdx].content = extracted.visibleContent
-                        self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = extracted.thinking
+                let stream = LLMClient.streamCompletion(
+                    connection: conn,
+                    preset: preset,
+                    messages: assembled.messages,
+                    imageBase64Lookup: { fileName in
+                        svc.loadCompressedJPEGBase64(fileName: fileName)
                     }
-                }
+                )
 
-                // Final pass: apply AI output regex & macro rendering
+                do {
+                    for try await delta in stream {
+                        if Task.isCancelled { break }
+                        rawContent += delta.contentDelta
+                        rawReasoning += delta.reasoningDelta
+
+                        let extracted = RegexEngine.extractThinking(from: rawContent, externalReasoning: rawReasoning)
+                        if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                           let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
+                            self.workspace.sessions[liveSIdx].messages[liveMIdx].content = extracted.visibleContent
+                            self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = extracted.thinking
+                        }
+                    }
+                    succeeded = true
+                    break
+                } catch {
+                    lastError = error
+                    if Task.isCancelled { break }
+                }
+            }
+
+            if succeeded {
                 if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
                    let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
                     let extracted = RegexEngine.extractThinking(from: rawContent, externalReasoning: rawReasoning)
@@ -666,7 +796,7 @@ final class TavernStore: ObservableObject {
                         globalVariables: self.workspace.globalVariables
                     )
                     let finalVisible = RegexEngine.apply(
-                        regexScriptsSnapshot,
+                        activeRegex,
                         to: extracted.visibleContent,
                         placement: .aiOutput,
                         forPrompt: false,
@@ -678,20 +808,24 @@ final class TavernStore: ObservableObject {
                     self.workspace.globalVariables = macroCtx.globalVariables
                     self.workspace.sessions[liveSIdx].updatedAt = Date()
                     self.scheduleSave()
+
+                    // Trigger auto long-memory summary if interval reached
+                    let liveSession = self.workspace.sessions[liveSIdx]
+                    let userTurnCount = liveSession.messages.filter { $0.role == .user }.count
+                    if liveSession.longMemoryEnabled && liveSession.autoSummaryInterval > 0 && userTurnCount > 0 && (userTurnCount % liveSession.autoSummaryInterval == 0) {
+                        Task { await self.generateMemorySummary(for: sessionId) }
+                    }
                 }
-            } catch {
-                if !Task.isCancelled {
-                    self.showToast(error.localizedDescription, isError: true)
-                    // Remove empty placeholder if nothing streamed
-                    if rawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                       let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
-                       let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
-                        if self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count > 1 {
-                            self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.removeLast()
-                            self.workspace.sessions[liveSIdx].messages[liveMIdx].currentSwipeIndex = max(0, self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count - 1)
-                        } else {
-                            self.workspace.sessions[liveSIdx].messages.remove(at: liveMIdx)
-                        }
+            } else if let error = lastError, !Task.isCancelled {
+                self.showToast(error.localizedDescription, isError: true)
+                if rawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                   let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
+                    if self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count > 1 {
+                        self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.removeLast()
+                        self.workspace.sessions[liveSIdx].messages[liveMIdx].currentSwipeIndex = max(0, self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count - 1)
+                    } else {
+                        self.workspace.sessions[liveSIdx].messages.remove(at: liveMIdx)
                     }
                 }
             }
@@ -703,7 +837,7 @@ final class TavernStore: ObservableObject {
         generationTasks[sessionId] = task
     }
 
-    // MARK: - Character, Lorebook, Preset, Regex, Persona, Theme, API CRUD
+    // MARK: - Character, Lorebook, Preset, Regex, Persona, Theme, API, Route CRUD
 
     func upsertCharacter(_ card: CharacterCard, avatarData: Data? = nil) {
         var updated = card
@@ -721,8 +855,29 @@ final class TavernStore: ObservableObject {
     }
 
     func deleteCharacter(id: UUID) {
-        workspace.characters.removeAll(where: { $0.id == id })
+        if let idx = workspace.characters.firstIndex(where: { $0.id == id }) {
+            let removed = workspace.characters.remove(at: idx)
+            workspace.deletedCharacters.insert(removed, at: 0)
+            if workspace.deletedCharacters.count > 30 {
+                workspace.deletedCharacters = Array(workspace.deletedCharacters.prefix(30))
+            }
+        }
         scheduleSave()
+    }
+
+    func restoreDeletedCharacter(id: UUID) {
+        guard let idx = workspace.deletedCharacters.firstIndex(where: { $0.id == id }) else { return }
+        let restored = workspace.deletedCharacters.remove(at: idx)
+        workspace.characters.insert(restored, at: 0)
+        scheduleSave()
+        showToast("已还原角色「\(restored.displayName)」")
+    }
+
+    func emptyTrash() {
+        workspace.deletedSessions.removeAll()
+        workspace.deletedCharacters.removeAll()
+        scheduleSave()
+        showToast("已清空最近删除")
     }
 
     func upsertLorebook(_ book: Lorebook) {
@@ -812,6 +967,7 @@ final class TavernStore: ObservableObject {
         }
         if updated.isDefault || workspace.activeConnectionId == nil {
             workspace.activeConnectionId = updated.id
+            workspace.activeRouteId = nil
         }
         scheduleSave()
     }
@@ -820,6 +976,25 @@ final class TavernStore: ObservableObject {
         workspace.apiConnections.removeAll(where: { $0.id == id })
         if workspace.activeConnectionId == id {
             workspace.activeConnectionId = workspace.apiConnections.first?.id
+        }
+        scheduleSave()
+    }
+
+    func upsertRoute(_ route: APIRoute) {
+        var updated = route
+        updated.updatedAt = Date()
+        if let idx = workspace.apiRoutes.firstIndex(where: { $0.id == updated.id }) {
+            workspace.apiRoutes[idx] = updated
+        } else {
+            workspace.apiRoutes.insert(updated, at: 0)
+        }
+        scheduleSave()
+    }
+
+    func deleteRoute(id: UUID) {
+        workspace.apiRoutes.removeAll(where: { $0.id == id })
+        if workspace.activeRouteId == id {
+            workspace.activeRouteId = nil
         }
         scheduleSave()
     }

@@ -2,11 +2,22 @@ import SwiftUI
 
 struct APIConnectionListView: View {
     @EnvironmentObject private var store: TavernStore
+    @State private var searchText: String = ""
+    @State private var showingCreateMenu: Bool = false
     @State private var editingConnection: APIConnection?
+    @State private var editingRoute: APIRoute?
+
+    private var filteredConnections: [APIConnection] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return store.workspace.apiConnections }
+        return store.workspace.apiConnections.filter {
+            $0.name.localizedCaseInsensitiveContains(q) || $0.modelName.localizedCaseInsensitiveContains(q)
+        }
+    }
 
     var body: some View {
         List {
-            Section("快捷添加常见平台") {
+            Section("快捷模板") {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         quickTemplateButton(name: "OpenRouter", provider: .openAICompatible, url: "https://openrouter.ai/api/v1", model: "anthropic/claude-3.7-sonnet")
@@ -19,35 +30,91 @@ struct APIConnectionListView: View {
                 }
             }
 
-            Section("已保存的连接（\(store.workspace.apiConnections.count)）") {
-                ForEach(store.workspace.apiConnections) { conn in
-                    let isActive = store.workspace.activeConnectionId == conn.id
+            if !store.workspace.apiRoutes.isEmpty {
+                Section("智能路由（\(store.workspace.apiRoutes.count)）") {
+                    ForEach(store.workspace.apiRoutes) { route in
+                        let isActive = store.workspace.activeRouteId == route.id
+                        Button {
+                            editingRoute = route
+                        } label: {
+                            HStack(spacing: 12) {
+                                GradientIconBadge(systemName: "arrow.triangle.branch", colors: [Color(hex: "#7C3AED"), Color(hex: "#F59E0B")], size: 36)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(route.name)
+                                            .font(.headline)
+                                            .foregroundColor(.primary)
+                                        if isActive {
+                                            Text("默认")
+                                                .font(.caption2.bold())
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Color.white.opacity(0.14))
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                    Text("\(route.strategy.displayTitle) · \(route.connectionIds.count) 个 API · 重试 \(route.retryCount) 次")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        .swipeActions(edge: .leading) {
+                            Button {
+                                store.workspace.activeRouteId = route.id
+                                store.scheduleSave()
+                                store.showToast("已设为默认智能路由")
+                            } label: {
+                                Label("设为默认", systemImage: "checkmark.circle")
+                            }
+                            .tint(Color(hex: "#7C3AED"))
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                store.deleteRoute(id: route.id)
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section("聊天 API（\(filteredConnections.count)）") {
+                ForEach(filteredConnections) { conn in
+                    let isActive = store.workspace.activeRouteId == nil && store.workspace.activeConnectionId == conn.id
                     Button {
                         editingConnection = conn
                     } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 12) {
+                            GradientIconBadge(systemName: "link", colors: [Color(hex: "#6366F1"), Color(hex: "#8B5CF6")], size: 36)
+                            VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(conn.name)
                                         .font(.headline)
                                         .foregroundColor(.primary)
                                     if isActive {
-                                        Text("当前默认")
+                                        Text("默认")
                                             .font(.caption2.weight(.bold))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
-                                            .background(Color.accentColor.opacity(0.18))
-                                            .foregroundColor(.accentColor)
+                                            .background(Color.white.opacity(0.14))
                                             .clipShape(Capsule())
                                     }
                                 }
-                                Text("\(conn.provider.shortLabel) · \(conn.modelName)")
+                                Text("\(conn.provider.shortLabel): \(conn.modelName)")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
-                                Text(conn.apiKey.isEmpty ? "尚未填写 API Key" : "已配置密钥 · \(conn.baseURL)")
-                                    .font(.caption2)
-                                    .foregroundColor(conn.apiKey.isEmpty ? .orange : .secondary)
                                     .lineLimit(1)
+                                if conn.apiKey.isEmpty {
+                                    Text("尚未填写 API Key")
+                                        .font(.caption2)
+                                        .foregroundColor(.orange)
+                                }
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
@@ -58,12 +125,13 @@ struct APIConnectionListView: View {
                     .swipeActions(edge: .leading) {
                         Button {
                             store.workspace.activeConnectionId = conn.id
+                            store.workspace.activeRouteId = nil
                             store.scheduleSave()
                             Haptics.selection()
                         } label: {
                             Label("设为默认", systemImage: "checkmark.circle")
                         }
-                        .tint(.accentColor)
+                        .tint(Color(hex: "#7C3AED"))
                     }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
@@ -75,18 +143,44 @@ struct APIConnectionListView: View {
                 }
             }
         }
-        .navigationTitle("API 连接")
+        .searchable(text: $searchText, prompt: "搜索聊天 API")
+        .navigationTitle("聊天 API")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
-                    editingConnection = APIConnection(name: "自定义接口")
+                    showingCreateMenu = true
+                    Haptics.light()
                 } label: {
-                    Image(systemName: "plus.circle.fill")
+                    Text("+ 新建")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(TavoPalette.primaryGradient)
+                        .clipShape(Capsule())
                 }
+                .buttonStyle(ScalePressButtonStyle())
             }
+        }
+        .sheet(isPresented: $showingCreateMenu) {
+            CreateAPIChoiceSheet(
+                onNewAPI: {
+                    showingCreateMenu = false
+                    editingConnection = APIConnection(name: "API \(store.workspace.apiConnections.count + 1)")
+                },
+                onNewRoute: {
+                    showingCreateMenu = false
+                    editingRoute = APIRoute(name: "路由 \(store.workspace.apiRoutes.count + 1)")
+                }
+            )
+            .presentationDetents([.height(250)])
         }
         .sheet(item: $editingConnection) { conn in
             APIConnectionEditorSheet(connection: conn)
+        }
+        .sheet(item: $editingRoute) { route in
+            APIRouteEditorSheet(route: route)
         }
     }
 
@@ -106,11 +200,154 @@ struct APIConnectionListView: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(Color.accentColor.opacity(0.15))
-                .foregroundColor(.accentColor)
+                .background(Color(hex: "#7C3AED").opacity(0.22))
+                .foregroundColor(Color(hex: "#C084FC"))
                 .clipShape(Capsule())
         }
         .buttonStyle(ScalePressButtonStyle())
+    }
+}
+
+private struct CreateAPIChoiceSheet: View {
+    let onNewAPI: () -> Void
+    let onNewRoute: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("创建聊天 API")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 10)
+
+            Button(action: onNewAPI) {
+                HStack(spacing: 12) {
+                    GradientIconBadge(systemName: "plus.circle.fill", colors: [Color(hex: "#6366F1"), Color(hex: "#8B5CF6")], size: 38)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("新建聊天 API")
+                            .font(.headline)
+                            .foregroundColor(.primary)
+                        Text("创建一个直连模型的聊天 API")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .background(TavoPalette.cardDark)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(ScalePressButtonStyle())
+
+            Button(action: onNewRoute) {
+                HStack(spacing: 12) {
+                    GradientIconBadge(systemName: "arrow.triangle.branch", colors: [Color(hex: "#EC4899"), Color(hex: "#F59E0B")], size: 38)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("新建路由")
+                            .font(.headline)
+                            .foregroundColor(.primary)
+                        Text("以轮询、故障转移等方式访问多个聊天 API")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .background(TavoPalette.cardDark)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(ScalePressButtonStyle())
+
+            Spacer()
+        }
+        .padding(.horizontal, 18)
+        .background(TavoPalette.drawerDark.ignoresSafeArea())
+    }
+}
+
+private struct APIRouteEditorSheet: View {
+    @EnvironmentObject private var store: TavernStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State var route: APIRoute
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Form {
+                    Section("名称") {
+                        TextField("例如：主力高可用路由", text: $route.name)
+                    }
+
+                    Section("分发策略") {
+                        Picker("分发策略", selection: $route.strategy) {
+                            ForEach(APIRouteStrategy.allCases, id: \.self) { s in
+                                Text(s.displayTitle).tag(s)
+                            }
+                        }
+                    }
+
+                    Section("选项") {
+                        Stepper("重试次数：\(route.retryCount)", value: $route.retryCount, in: 1...10)
+                        Stepper("日志长度：\(route.logLength)", value: $route.logLength, in: 20...500, step: 20)
+                    }
+
+                    Section("勾选路由包含的聊天 API（按序生效）") {
+                        if store.workspace.apiConnections.isEmpty {
+                            Text("请先至少创建一个聊天 API。")
+                                .foregroundColor(.secondary)
+                        } else {
+                            ForEach(store.workspace.apiConnections) { conn in
+                                let included = route.connectionIds.contains(conn.id)
+                                Toggle(isOn: Binding(
+                                    get: { included },
+                                    set: { on in
+                                        if on {
+                                            if !route.connectionIds.contains(conn.id) {
+                                                route.connectionIds.append(conn.id)
+                                            }
+                                        } else {
+                                            route.connectionIds.removeAll { $0 == conn.id }
+                                        }
+                                    }
+                                )) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(conn.name)
+                                        Text("\(conn.provider.shortLabel): \(conn.modelName)")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Button {
+                    store.upsertRoute(route)
+                    store.showToast("已保存智能路由「\(route.name)」")
+                    dismiss()
+                } label: {
+                    Text("保存")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(TavoPalette.primaryGradient)
+                        .clipShape(Capsule())
+                }
+                .disabled(route.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || route.connectionIds.isEmpty)
+                .buttonStyle(ScalePressButtonStyle())
+                .padding(.horizontal, 24)
+                .padding(.vertical, 10)
+            }
+            .navigationTitle("编辑路由")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
     }
 }
 
@@ -125,115 +362,127 @@ private struct APIConnectionEditorSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("基本连接信息") {
-                    TextField("连接名称（例如：主力中转 / DeepSeek）", text: $connection.name)
-                    Picker("接口协议", selection: $connection.provider) {
-                        ForEach(APIProviderType.allCases, id: \.self) { p in
-                            Text(p.displayTitle).tag(p)
+            VStack(spacing: 0) {
+                Form {
+                    Section("基本连接信息") {
+                        TextField("连接名称（例如：DeepSeek / 反代）", text: $connection.name)
+                        Picker("服务提供方 / 协议", selection: $connection.provider) {
+                            ForEach(APIProviderType.allCases, id: \.self) { p in
+                                Text(p.displayTitle).tag(p)
+                            }
                         }
-                    }
-                    .onChange(of: connection.provider) { newProv in
-                        if connection.baseURL.isEmpty {
-                            connection.baseURL = newProv.defaultBaseURL
+                        .onChange(of: connection.provider) { newProv in
+                            if connection.baseURL.isEmpty {
+                                connection.baseURL = newProv.defaultBaseURL
+                            }
                         }
+
+                        TextField("接口地址 (Base URL)", text: $connection.baseURL)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+
+                        SecureField("API 密钥（本地模型可留空）", text: $connection.apiKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                     }
 
-                    TextField("接口地址 (Base URL)", text: $connection.baseURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    Section("模型") {
+                        TextField("模型名称 (Model ID)", text: $connection.modelName)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
 
-                    SecureField("API Key（本地加密环境保存，本地模型可留空）", text: $connection.apiKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-
-                Section("模型选择") {
-                    TextField("模型名称 (Model ID)", text: $connection.modelName)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    Button {
-                        isFetchingModels = true
-                        statusText = ""
-                        Task {
-                            do {
-                                let models = try await LLMClient.fetchModels(connection: connection)
-                                connection.availableModels = models
-                                if let first = models.first, connection.modelName.isEmpty {
-                                    connection.modelName = first
+                        Button {
+                            isFetchingModels = true
+                            statusText = ""
+                            Task {
+                                do {
+                                    let models = try await LLMClient.fetchModels(connection: connection)
+                                    connection.availableModels = models
+                                    if let first = models.first, connection.modelName.isEmpty {
+                                        connection.modelName = first
+                                    }
+                                    statusText = "成功拉取 \(models.count) 个可用模型"
+                                    Haptics.success()
+                                } catch {
+                                    statusText = "拉取失败：\(error.localizedDescription)"
+                                    Haptics.error()
                                 }
-                                statusText = "成功拉取 \(models.count) 个可用模型"
-                                Haptics.success()
-                            } catch {
-                                statusText = "拉取失败：\(error.localizedDescription)"
-                                Haptics.error()
+                                isFetchingModels = false
                             }
-                            isFetchingModels = false
+                        } label: {
+                            HStack {
+                                if isFetchingModels { ProgressView().padding(.trailing, 6) }
+                                Text(isFetchingModels ? "正在加载模型列表…" : "从服务器自动拉取可用模型")
+                            }
                         }
-                    } label: {
-                        HStack {
-                            if isFetchingModels { ProgressView().padding(.trailing, 6) }
-                            Text(isFetchingModels ? "正在拉取模型列表…" : "从服务器自动拉取可用模型")
+                        .disabled(isFetchingModels)
+
+                        if !connection.availableModels.isEmpty {
+                            Picker("快速选择模型", selection: $connection.modelName) {
+                                ForEach(connection.availableModels, id: \.self) { model in
+                                    Text(model).tag(model)
+                                }
+                            }
                         }
                     }
-                    .disabled(isFetchingModels)
 
-                    if !connection.availableModels.isEmpty {
-                        Picker("快速选择已拉取模型", selection: $connection.modelName) {
-                            ForEach(connection.availableModels, id: \.self) { model in
-                                Text(model).tag(model)
+                    Section("能力与测活") {
+                        Toggle("支持多模态图片识别 (Vision)", isOn: $connection.supportsVision)
+                        Toggle("设为全局默认 API", isOn: $connection.isDefault)
+
+                        Button {
+                            isTesting = true
+                            statusText = ""
+                            Task {
+                                do {
+                                    statusText = try await LLMClient.testConnection(connection)
+                                    Haptics.success()
+                                } catch {
+                                    statusText = "测试失败：\(error.localizedDescription)"
+                                    Haptics.error()
+                                }
+                                isTesting = false
                             }
+                        } label: {
+                            HStack {
+                                if isTesting { ProgressView().padding(.trailing, 6) }
+                                Text(isTesting ? "正在测试连通性…" : "发送测试请求验证连接")
+                            }
+                        }
+                        .disabled(isTesting)
+
+                        if !statusText.isEmpty {
+                            Text(statusText)
+                                .font(.caption)
+                                .foregroundColor(statusText.contains("失败") ? .red : .green)
                         }
                     }
                 }
 
-                Section("能力与测活") {
-                    Toggle("支持多模态图片识别 (Vision)", isOn: $connection.supportsVision)
-                    Toggle("保存后设为全局默认连接", isOn: $connection.isDefault)
-
-                    Button {
-                        isTesting = true
-                        statusText = ""
-                        Task {
-                            do {
-                                statusText = try await LLMClient.testConnection(connection)
-                                Haptics.success()
-                            } catch {
-                                statusText = "测试失败：\(error.localizedDescription)"
-                                Haptics.error()
-                            }
-                            isTesting = false
-                        }
-                    } label: {
-                        HStack {
-                            if isTesting { ProgressView().padding(.trailing, 6) }
-                            Text(isTesting ? "正在测试连通性…" : "发送测试请求验证连接")
-                        }
-                    }
-                    .disabled(isTesting)
-
-                    if !statusText.isEmpty {
-                        Text(statusText)
-                            .font(.caption)
-                            .foregroundColor(statusText.contains("失败") ? .red : .green)
-                    }
+                Button {
+                    store.upsertConnection(connection)
+                    store.showToast("已保存聊天 API「\(connection.name)」")
+                    dismiss()
+                } label: {
+                    Text("保存")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(TavoPalette.primaryGradient)
+                        .clipShape(Capsule())
                 }
+                .disabled(connection.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || connection.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(ScalePressButtonStyle())
+                .padding(.horizontal, 24)
+                .padding(.vertical, 10)
             }
-            .navigationTitle("配置 API 连接")
+            .navigationTitle("新建 / 编辑聊天 API")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("保存") {
-                        store.upsertConnection(connection)
-                        store.showToast("已保存连接「\(connection.name)」")
-                        dismiss()
-                    }
-                    .disabled(connection.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || connection.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }

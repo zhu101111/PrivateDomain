@@ -28,6 +28,23 @@ extension Color {
     }
 }
 
+enum TavoPalette {
+    static let surfaceDark = Color(hex: "#121215")
+    static let drawerDark = Color(hex: "#17171B")
+    static let cardDark = Color(hex: "#212127")
+    static let dividerDark = Color.white.opacity(0.08)
+    static let primaryGradient = LinearGradient(
+        colors: [Color(hex: "#7C3AED"), Color(hex: "#A855F7"), Color(hex: "#F59E0B")],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+    static let brandTextGradient = LinearGradient(
+        colors: [Color(hex: "#818CF8"), Color(hex: "#C084FC"), Color(hex: "#F59E0B")],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+}
+
 struct ScalePressButtonStyle: ButtonStyle {
     var scale: CGFloat = 0.965
 
@@ -67,7 +84,7 @@ struct EmptyStateCard: View {
         VStack(spacing: 14) {
             GradientIconBadge(
                 systemName: icon,
-                colors: [Color(hex: "#6C5CE7"), Color(hex: "#E8B968")],
+                colors: [Color(hex: "#7C3AED"), Color(hex: "#F59E0B")],
                 size: 54
             )
             Text(title)
@@ -81,9 +98,9 @@ struct EmptyStateCard: View {
                 Button(action: action) {
                     Text(actionTitle)
                         .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 18)
+                        .padding(.horizontal, 20)
                         .padding(.vertical, 10)
-                        .background(Color.accentColor)
+                        .background(TavoPalette.primaryGradient)
                         .foregroundColor(.white)
                         .clipShape(Capsule())
                 }

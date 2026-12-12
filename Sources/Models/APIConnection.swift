@@ -15,9 +15,9 @@ enum APIProviderType: String, Codable, CaseIterable, Sendable {
 
     var shortLabel: String {
         switch self {
-        case .openAICompatible: return "OpenAI 兼容"
-        case .anthropicClaude: return "Claude"
-        case .googleGemini: return "Gemini"
+        case .openAICompatible: return "openai_protocol"
+        case .anthropicClaude: return "anthropic"
+        case .googleGemini: return "gemini"
         }
     }
 
@@ -91,5 +91,79 @@ struct APIConnection: Identifiable, Codable, Hashable, Sendable {
         self.customHeaders = try c.decodeIfPresent([String: String].self, forKey: .customHeaders) ?? [:]
         self.isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
         self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+}
+
+enum APIRouteStrategy: String, Codable, CaseIterable, Sendable {
+    case smartRoundRobin = "smart_round_robin"
+    case sequentialFailover = "sequential_failover"
+    case randomSelection = "random_selection"
+
+    var displayTitle: String {
+        switch self {
+        case .smartRoundRobin: return "智能轮询"
+        case .sequentialFailover: return "顺序故障转移"
+        case .randomSelection: return "随机分发"
+        }
+    }
+}
+
+struct APIRoute: Identifiable, Codable, Hashable, Sendable {
+    var id: UUID
+    var name: String
+    var strategy: APIRouteStrategy
+    var retryCount: Int
+    var logLength: Int
+    var connectionIds: [UUID]
+    var roundRobinCursor: Int
+    var updatedAt: Date
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        strategy: APIRouteStrategy = .smartRoundRobin,
+        retryCount: Int = 3,
+        logLength: Int = 100,
+        connectionIds: [UUID] = [],
+        roundRobinCursor: Int = 0,
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.strategy = strategy
+        self.retryCount = retryCount
+        self.logLength = logLength
+        self.connectionIds = connectionIds
+        self.roundRobinCursor = roundRobinCursor
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? "自定义路由"
+        self.strategy = try c.decodeIfPresent(APIRouteStrategy.self, forKey: .strategy) ?? .smartRoundRobin
+        self.retryCount = try c.decodeIfPresent(Int.self, forKey: .retryCount) ?? 3
+        self.logLength = try c.decodeIfPresent(Int.self, forKey: .logLength) ?? 100
+        self.connectionIds = try c.decodeIfPresent([UUID].self, forKey: .connectionIds) ?? []
+        self.roundRobinCursor = try c.decodeIfPresent(Int.self, forKey: .roundRobinCursor) ?? 0
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+
+    /// Computes the ordered failover list of connections for one request attempt sequence.
+    func orderedCandidateIds(available: [APIConnection]) -> [UUID] {
+        let validSet = Set(available.map(\.id))
+        let validIds = connectionIds.filter { validSet.contains($0) }
+        guard !validIds.isEmpty else { return [] }
+
+        switch strategy {
+        case .sequentialFailover:
+            return validIds
+        case .smartRoundRobin:
+            let start = abs(roundRobinCursor) % validIds.count
+            return Array(validIds[start...]) + Array(validIds[..<start])
+        case .randomSelection:
+            return validIds.shuffled()
+        }
     }
 }

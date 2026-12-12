@@ -142,4 +142,54 @@ final class TavernEngineTests: XCTestCase {
         XCTAssertEqual(extracted[0].path, "card.json")
         XCTAssertEqual(extracted[1].data, e2.data)
     }
+
+    func testAPIRouteRoundRobinAndSequentialFailover() {
+        let c1 = APIConnection(name: "A")
+        let c2 = APIConnection(name: "B")
+        let c3 = APIConnection(name: "C")
+        let available = [c1, c2, c3]
+
+        let rr = APIRoute(name: "轮询", strategy: .smartRoundRobin, connectionIds: [c1.id, c2.id, c3.id], roundRobinCursor: 1)
+        XCTAssertEqual(rr.orderedCandidateIds(available: available), [c2.id, c3.id, c1.id])
+
+        let seq = APIRoute(name: "故障转移", strategy: .sequentialFailover, connectionIds: [c1.id, c2.id, c3.id], roundRobinCursor: 2)
+        XCTAssertEqual(seq.orderedCandidateIds(available: available), [c1.id, c2.id, c3.id])
+    }
+
+    func testCharacterGreetingsStartTagSplitting() {
+        let raw = "第一条开场白\n<START>\n第二条开场白\n<START>\n\n第三条开场白"
+        let result = CharacterEditorView.splitGreetings(raw)
+        XCTAssertEqual(result.first, "第一条开场白")
+        XCTAssertEqual(result.alternates, ["第二条开场白", "第三条开场白"])
+    }
+
+    func testChatSessionStatsCalculation() {
+        let threeDaysAgo = Calendar.current.date(byAdding: .day, value: -3, to: Date()) ?? Date()
+        let m1 = ChatMessage(role: .assistant, senderName: "A", content: "你好世界")
+        let m2 = ChatMessage(role: .user, senderName: "B", content: "123456")
+        let session = ChatSession(title: "测试", characterIds: [], messages: [m1, m2], createdAt: threeDaysAgo)
+        let stats = session.computeStats()
+        XCTAssertEqual(stats.companionDays, 3)
+        XCTAssertEqual(stats.messageCount, 2)
+        XCTAssertEqual(stats.totalCharacters, 10)
+    }
+
+    func testLongMemoryDisabledSkipsSummaryInjection() {
+        let ws = SampleDataFactory.makeInitialWorkspace()
+        var session = ws.sessions[0]
+        session.memorySummary = "应当被跳过的隐藏记忆"
+        session.longMemoryEnabled = false
+
+        let result = PromptAssembler.assemble(
+            session: session,
+            activeCharacter: ws.characters[0],
+            groupCharacters: [ws.characters[0]],
+            persona: ws.personas[0],
+            preset: ws.presets[0],
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+        XCTAssertFalse(result.messages.contains(where: { $0.content.contains("应当被跳过的隐藏记忆") }))
+    }
 }

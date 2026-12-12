@@ -214,7 +214,8 @@ enum PromptAssembler {
             guard !character.messageExample.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
             return "[对话示例]\n" + MacroEngine.render(character.messageExample, context: &macroCtx)
         case .memorySummary:
-            guard !session.memorySummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+            guard session.longMemoryEnabled,
+                  !session.memorySummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
             return "[长记忆与剧情总结]\n" + MacroEngine.render(session.memorySummary, context: &macroCtx)
         case .postHistoryInstructions:
             let cardPHI = character.postHistoryInstructions.trimmingCharacters(in: .whitespacesAndNewlines)

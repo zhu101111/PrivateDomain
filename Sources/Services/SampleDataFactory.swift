@@ -252,6 +252,7 @@ enum SampleDataFactory {
             themes: [midnightTheme, parchmentTheme, mistBlueTheme, velvetRoseTheme],
             quickPhrases: quickPhrases,
             globalVariables: [:],
+            activeSessionId: welcomeSession.id,
             activePresetId: novelPreset.id,
             activeConnectionId: defaultConnection.id,
             activePersonaId: defaultPersona.id,

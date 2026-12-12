@@ -5,9 +5,12 @@ struct MessageBubbleView: View {
     let message: ChatMessage
     let avatarFileName: String?
     let theme: ChatTheme
+    var fontScale: CGFloat = 1.0
+    var useListStyle: Bool = false
     let isLastAssistant: Bool
     let isGenerating: Bool
     let autoCollapseThinking: Bool
+    var isHighlighted: Bool = false
 
     let onSwipe: (Int) -> Void
     let onRegenerate: () -> Void
@@ -20,6 +23,7 @@ struct MessageBubbleView: View {
     @State private var showThinking: Bool = false
 
     private var isUser: Bool { message.role == .user }
+    private var resolvedFontSize: CGFloat { CGFloat(theme.fontSize) * fontScale }
     private var bubbleColor: Color {
         Color(hex: isUser ? theme.userBubbleHex : theme.assistantBubbleHex)
             .opacity(theme.bubbleOpacity)
@@ -33,9 +37,9 @@ struct MessageBubbleView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            if isUser {
+            if isUser && !useListStyle {
                 Spacer(minLength: 36)
-            } else if theme.avatarShape != .hidden {
+            } else if (!isUser || useListStyle) && theme.avatarShape != .hidden {
                 AvatarView(
                     fileName: avatarFileName,
                     fallbackTitle: message.senderName,
@@ -49,12 +53,12 @@ struct MessageBubbleView: View {
                 }
             }
 
-            VStack(alignment: isUser ? .trailing : .leading, spacing: 5) {
+            VStack(alignment: (isUser && !useListStyle) ? .trailing : .leading, spacing: 5) {
                 HStack(spacing: 6) {
-                    if !isUser {
+                    if !isUser || useListStyle {
                         Text(message.senderName)
                             .font(.caption.weight(.semibold))
-                            .foregroundColor(accentColor.opacity(0.95))
+                            .foregroundColor(isUser ? Color(hex: "#A855F7") : accentColor.opacity(0.95))
                     }
                     if message.swipes.count > 1 {
                         Text("\(message.currentSwipeIndex + 1)/\(message.swipes.count)")
@@ -87,11 +91,15 @@ struct MessageBubbleView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
+                .frame(maxWidth: useListStyle ? .infinity : nil, alignment: .leading)
                 .background(bubbleColor)
                 .clipShape(RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous)
-                        .stroke(Color.white.opacity(isUser ? 0.12 : 0.08), lineWidth: 0.7)
+                        .stroke(
+                            isHighlighted ? Color(hex: "#F59E0B") : Color.white.opacity(isUser ? 0.14 : 0.08),
+                            lineWidth: isHighlighted ? 2.0 : 0.7
+                        )
                 )
                 .contextMenu {
                     Button {
@@ -100,44 +108,35 @@ struct MessageBubbleView: View {
                     } label: {
                         Label("复制文本", systemImage: "doc.on.doc")
                     }
-                    Button {
-                        onEdit()
-                    } label: {
+                    Button(action: onEdit) {
                         Label("编辑此消息", systemImage: "pencil")
                     }
-                    Button {
-                        onBranch()
-                    } label: {
+                    Button(action: onBranch) {
                         Label("从此处创建分支", systemImage: "arrow.triangle.branch")
                     }
                     if !isUser && isLastAssistant && !isGenerating {
                         Divider()
-                        Button {
-                            onRegenerate()
-                        } label: {
+                        Button(action: onRegenerate) {
                             Label("重新生成候选 (Swipe)", systemImage: "arrow.clockwise")
                         }
-                        Button {
-                            onContinue()
-                        } label: {
+                        Button(action: onContinue) {
                             Label("继续续写", systemImage: "text.append")
                         }
                     }
                     Divider()
-                    Button(role: .destructive) {
-                        onDelete()
-                    } label: {
+                    Button(role: .destructive, action: onDelete) {
                         Label("删除消息", systemImage: "trash")
                     }
                 }
 
+                // Tavo-style clean mini round action icons below assistant message
                 if !isUser && (message.swipes.count > 1 || (isLastAssistant && !isGenerating)) {
                     actionBar
                 }
             }
 
-            if !isUser {
-                Spacer(minLength: 22)
+            if !isUser && !useListStyle {
+                Spacer(minLength: 20)
             }
         }
         .onAppear {
@@ -172,7 +171,7 @@ struct MessageBubbleView: View {
 
             if showThinking {
                 Text(message.reasoning)
-                    .font(.system(size: max(12.5, theme.fontSize - 2)))
+                    .font(.system(size: max(12.0, resolvedFontSize - 2)))
                     .foregroundColor(textColor.opacity(0.75))
                     .lineSpacing(3)
                     .padding(10)
@@ -197,51 +196,45 @@ struct MessageBubbleView: View {
     }
 
     private var actionBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             if message.swipes.count > 1 {
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     Button { onSwipe(-1) } label: {
                         Image(systemName: "chevron.left")
-                            .font(.caption.weight(.semibold))
+                            .font(.caption2.weight(.bold))
                             .padding(6)
                     }
                     Text("\(message.currentSwipeIndex + 1)/\(message.swipes.count)")
                         .font(.caption2.monospacedDigit())
                     Button { onSwipe(1) } label: {
                         Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
+                            .font(.caption2.weight(.bold))
                             .padding(6)
                     }
                 }
-                .foregroundColor(.secondary)
-                .background(Color.white.opacity(0.08))
+                .foregroundColor(.white.opacity(0.85))
+                .background(Color.white.opacity(0.1))
                 .clipShape(Capsule())
             }
 
             if isLastAssistant && !isGenerating {
-                Button(action: onRegenerate) {
-                    Label("重生成", systemImage: "arrow.clockwise")
-                        .font(.caption2.weight(.medium))
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(ScalePressButtonStyle())
-
-                Button(action: onContinue) {
-                    Label("续写", systemImage: "text.append")
-                        .font(.caption2.weight(.medium))
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(ScalePressButtonStyle())
+                circleActionButton(icon: "arrow.clockwise", action: onRegenerate)
+                circleActionButton(icon: "text.append", action: onContinue)
+                circleActionButton(icon: "square.and.pencil", action: onEdit)
             }
         }
+    }
+
+    private func circleActionButton(icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.white.opacity(0.85))
+                .frame(width: 28, height: 28)
+                .background(Color.white.opacity(0.12))
+                .clipShape(Circle())
+        }
+        .buttonStyle(ScalePressButtonStyle())
     }
 
     @ViewBuilder
@@ -251,13 +244,13 @@ struct MessageBubbleView: View {
             options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) {
             Text(attributed)
-                .font(.system(size: theme.fontSize))
+                .font(.system(size: resolvedFontSize))
                 .foregroundColor(textColor)
                 .lineSpacing(theme.lineSpacing)
                 .textSelection(.enabled)
         } else {
             Text(raw)
-                .font(.system(size: theme.fontSize))
+                .font(.system(size: resolvedFontSize))
                 .foregroundColor(textColor)
                 .lineSpacing(theme.lineSpacing)
                 .textSelection(.enabled)
