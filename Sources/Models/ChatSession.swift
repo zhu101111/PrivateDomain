@@ -207,6 +207,20 @@ struct ChatSessionStats: Sendable {
     let totalCharacters: Int
 }
 
+enum MemorySummaryModelSource: String, Codable, CaseIterable, Sendable {
+    case storyModel = "story_model"
+    case htmlRendererModel = "html_renderer_model"
+    case customConnection = "custom_connection"
+
+    var displayTitle: String {
+        switch self {
+        case .storyModel: return "剧情生成模型"
+        case .htmlRendererModel: return "HTML 渲染模型"
+        case .customConnection: return "单独指定模型"
+        }
+    }
+}
+
 struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var title: String
@@ -222,6 +236,8 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var attachedRegexIds: [UUID]?
     var longMemoryEnabled: Bool
     var autoSummaryInterval: Int
+    var memorySummaryModelSource: MemorySummaryModelSource
+    var memorySummaryConnectionId: UUID?
     var memorySummary: String
     var authorNote: String
     var authorNoteDepth: Int
@@ -256,6 +272,8 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         attachedRegexIds: [UUID]? = nil,
         longMemoryEnabled: Bool = true,
         autoSummaryInterval: Int = 10,
+        memorySummaryModelSource: MemorySummaryModelSource = .storyModel,
+        memorySummaryConnectionId: UUID? = nil,
         memorySummary: String = "",
         authorNote: String = "",
         authorNoteDepth: Int = 3,
@@ -289,6 +307,8 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.attachedRegexIds = attachedRegexIds
         self.longMemoryEnabled = longMemoryEnabled
         self.autoSummaryInterval = autoSummaryInterval
+        self.memorySummaryModelSource = memorySummaryModelSource
+        self.memorySummaryConnectionId = memorySummaryConnectionId
         self.memorySummary = memorySummary
         self.authorNote = authorNote
         self.authorNoteDepth = authorNoteDepth
@@ -325,6 +345,8 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.attachedRegexIds = try c.decodeIfPresent([UUID].self, forKey: .attachedRegexIds)
         self.longMemoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .longMemoryEnabled) ?? true
         self.autoSummaryInterval = try c.decodeIfPresent(Int.self, forKey: .autoSummaryInterval) ?? 10
+        self.memorySummaryModelSource = try c.decodeIfPresent(MemorySummaryModelSource.self, forKey: .memorySummaryModelSource) ?? .storyModel
+        self.memorySummaryConnectionId = try c.decodeIfPresent(UUID.self, forKey: .memorySummaryConnectionId)
         self.memorySummary = try c.decodeIfPresent(String.self, forKey: .memorySummary) ?? ""
         self.authorNote = try c.decodeIfPresent(String.self, forKey: .authorNote) ?? ""
         self.authorNoteDepth = try c.decodeIfPresent(Int.self, forKey: .authorNoteDepth) ?? 3

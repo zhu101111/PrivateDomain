@@ -168,6 +168,25 @@ final class TavernStore: ObservableObject {
         return "未配置"
     }
 
+    func resolvedMemorySummaryConnection(for session: ChatSession) -> APIConnection? {
+        switch session.memorySummaryModelSource {
+        case .storyModel:
+            return resolvedConnection(for: session)
+        case .htmlRendererModel:
+            if let htmlId = session.htmlRendererConnectionId,
+               let found = workspace.apiConnections.first(where: { $0.id == htmlId }) {
+                return found
+            }
+            return resolvedConnection(for: session)
+        case .customConnection:
+            if let customId = session.memorySummaryConnectionId,
+               let found = workspace.apiConnections.first(where: { $0.id == customId }) {
+                return found
+            }
+            return resolvedConnection(for: session)
+        }
+    }
+
     func resolvedTheme(for session: ChatSession? = nil) -> ChatTheme {
         if let tid = session?.themeId, let found = workspace.themes.first(where: { $0.id == tid }) {
             return found
@@ -680,7 +699,7 @@ final class TavernStore: ObservableObject {
 
     func generateMemorySummary(for sessionId: UUID) async {
         guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
-        guard let connection = resolvedConnection(for: workspace.sessions[sIdx]) else {
+        guard let connection = resolvedMemorySummaryConnection(for: workspace.sessions[sIdx]) else {
             showToast("请先配置聊天 API 再生成长记忆总结", isError: true)
             return
         }

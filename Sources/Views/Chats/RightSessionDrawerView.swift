@@ -751,6 +751,40 @@ private struct SessionLongMemorySheet: View {
                         }
 
                         Section {
+                            Picker("总结模型来源", selection: $store.workspace.sessions[idx].memorySummaryModelSource) {
+                                ForEach(MemorySummaryModelSource.allCases, id: \.self) { src in
+                                    Text(src.displayTitle).tag(src)
+                                }
+                            }
+
+                            if store.workspace.sessions[idx].memorySummaryModelSource == .customConnection {
+                                Picker("指定总结 API", selection: $store.workspace.sessions[idx].memorySummaryConnectionId) {
+                                    Text("跟随剧情生成模型").tag(UUID?.none)
+                                    ForEach(store.workspace.apiConnections) { conn in
+                                        Text("\(conn.name) (\(conn.modelName))").tag(Optional(conn.id))
+                                    }
+                                }
+                            }
+
+                            if let activeSummaryConn = store.resolvedMemorySummaryConnection(for: store.workspace.sessions[idx]) {
+                                HStack {
+                                    Text("当前生效模型")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Text("\(activeSummaryConn.name) · \(activeSummaryConn.modelName)")
+                                        .font(.caption)
+                                        .foregroundColor(TavoPalette.champagne)
+                                        .lineLimit(1)
+                                }
+                            }
+                        } header: {
+                            Text("长记忆总结模型")
+                        } footer: {
+                            Text("可自由选择复用剧情生成模型、复用 HTML 渲染模型，或单独指定一个高速便宜的长上下文模型专门做记忆提炼。")
+                        }
+
+                        Section {
                             Stepper("自动总结间隔：每 \(interval) 轮", value: $store.workspace.sessions[idx].autoSummaryInterval, in: 3...50)
                             Button {
                                 isSummarizing = true

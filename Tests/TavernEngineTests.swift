@@ -368,5 +368,40 @@ final class TavernEngineTests: XCTestCase {
         let session = ChatSession(title: "普通对话", characterIds: [])
         XCTAssertNil(session.htmlRendererConnectionId)
         XCTAssertTrue(session.htmlAutoPreFilterEnabled)
+        XCTAssertEqual(session.memorySummaryModelSource, .storyModel)
+        XCTAssertNil(session.memorySummaryConnectionId)
+    }
+
+    @MainActor
+    func testMemorySummaryModelSourceRouting() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = TavernStore(storage: StorageService(customRoot: tempDir))
+
+        let storyConn = APIConnection(name: "剧情主力", modelName: "claude-3-7-sonnet")
+        let htmlConn = APIConnection(name: "HTML 专用", modelName: "deepseek-chat")
+        let memoryConn = APIConnection(name: "记忆专用", modelName: "gemini-2.5-flash")
+        store.workspace.apiConnections = [storyConn, htmlConn, memoryConn]
+
+        var session = ChatSession(
+            title: "路由测试",
+            characterIds: [],
+            apiConnectionId: storyConn.id,
+            htmlRendererConnectionId: htmlConn.id,
+            memorySummaryModelSource: .storyModel,
+            memorySummaryConnectionId: memoryConn.id
+        )
+        XCTAssertEqual(store.resolvedMemorySummaryConnection(for: session)?.id, storyConn.id)
+
+        session.memorySummaryModelSource = .htmlRendererModel
+        XCTAssertEqual(store.resolvedMemorySummaryConnection(for: session)?.id, htmlConn.id)
+
+        session.memorySummaryModelSource = .customConnection
+        XCTAssertEqual(store.resolvedMemorySummaryConnection(for: session)?.id, memoryConn.id)
+
+        // Fallback to story model if HTML model is unset
+        session.htmlRendererConnectionId = nil
+        session.memorySummaryModelSource = .htmlRendererModel
+        XCTAssertEqual(store.resolvedMemorySummaryConnection(for: session)?.id, storyConn.id)
     }
 }
