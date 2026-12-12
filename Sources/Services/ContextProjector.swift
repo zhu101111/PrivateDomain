@@ -122,7 +122,7 @@ enum ContextProjector {
 
         // Private monologue formatting convention for multi-character sessions
         if isGroup {
-            staticSystemSections.append("[群聊模式 · 内心独白规范] 你正在扮演「\(targetCharacter.displayName)」。如需表达仅自己知道的潜台词或心理活动，请包裹在 `<thought>...</thought>` 标签内（其他角色物理不可见），随后写出对外可见的言行正文。严禁替其他角色或 \(persona.name) 发言。")
+            staticSystemSections.append("[群聊模式] 你正在扮演「\(targetCharacter.displayName)」。如需表达仅自己知道的潜台词或心理活动，请包裹在 `<thought>...</thought>` 标签内（其他角色物理不可见），随后写出对外可见的言行正文。严禁替其他角色或 \(persona.name) 发言。")
         }
 
         var prefixMessages: [AssembledPromptMessage] = []
