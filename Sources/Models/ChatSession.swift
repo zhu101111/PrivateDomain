@@ -583,9 +583,10 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.speakingMode = speakingMode
         self.maxAutoTurns = max(1, min(10, maxAutoTurns))
         self.directorConnectionId = directorConnectionId
-        self.userCurrentScene = userCurrentScene.isEmpty ? "default" : userCurrentScene
-        self.knownScenes = knownScenes.isEmpty ? ["default"] : knownScenes
-        self.sessionCharacters = sessionCharacters ?? characterIds.map { SessionCharacterState(characterId: $0, status: .alive, currentScene: self.userCurrentScene, isActive: true) }
+        let resolvedScene = userCurrentScene.isEmpty ? "default" : userCurrentScene
+        self.userCurrentScene = resolvedScene
+        self.knownScenes = knownScenes.isEmpty ? [resolvedScene] : knownScenes
+        self.sessionCharacters = sessionCharacters ?? characterIds.map { SessionCharacterState(characterId: $0, status: .alive, currentScene: resolvedScene, isActive: true) }
         self.initialStateSnapshot = initialStateSnapshot
         self.messages = messages
         self.activeLeafMessageId = activeLeafMessageId ?? messages.last?.id
