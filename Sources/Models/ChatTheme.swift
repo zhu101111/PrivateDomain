@@ -17,6 +17,31 @@ enum AvatarShapeStyle: String, Codable, CaseIterable, Sendable {
 struct ChatTheme: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var name: String
+    /// Only adapt the displayed copy. Keep the imported palette intact for editing and export.
+    func readingPalette(soften: Bool) -> ChatTheme {
+        guard soften else { return self }
+        func brightness(_ hex: String) -> Int? {
+            let raw = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+            guard raw.count == 6 || raw.count == 8,
+                  let rgb = Int(raw.prefix(6), radix: 16) else { return nil }
+            let red = rgb >> 16
+            let green = (rgb >> 8) & 255
+            let blue = rgb & 255
+            return (red * 299 + green * 587 + blue * 114) / 1000
+        }
+        guard let base = brightness(backgroundHex), base < 110 else { return self }
+        var copy = self
+        if (brightness(assistantBubbleHex) ?? 0) >= 210 {
+            copy.assistantBubbleHex = "#293239"
+            copy.assistantTextHex = "#D8DFE2"
+        }
+        if (brightness(userBubbleHex) ?? 0) >= 210 {
+            copy.userBubbleHex = "#294541"
+            copy.userTextHex = "#D6E9E4"
+        }
+        return copy
+    }
+
     var backgroundHex: String
     var backgroundSecondaryHex: String
     var backgroundImageFileName: String?

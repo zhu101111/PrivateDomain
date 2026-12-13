@@ -4,12 +4,18 @@ import UIKit
 
 struct ThemeListView: View {
     @EnvironmentObject private var store: TavernStore
+    @AppStorage("softenBrightChatSurfaces") private var softenBrightChatSurfaces = true
     @State private var showingImporter: Bool = false
     @State private var editingTheme: ChatTheme?
     @State private var exportURL: IdentifiableExportURL?
 
     var body: some View {
         List {
+            Section {
+                Toggle("深色背景下柔化亮色气泡", isOn: $softenBrightChatSurfaces)
+            } footer: {
+                Text("降低浅色消息和输入框的亮度，保留主题原色供编辑和导出。")
+            }
             ForEach(store.workspace.themes) { theme in
                 let isActive = store.workspace.activeThemeId == theme.id
                 HStack(spacing: 12) {

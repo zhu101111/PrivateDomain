@@ -20,6 +20,7 @@ struct ChatRoomView: View {
     @State private var editingDraft: String = ""
     @State private var pendingRewind: PendingRewindRequest?
     @State private var previewGallery: (files: [String], index: Int)?
+    @AppStorage("softenBrightChatSurfaces") private var softenBrightChatSurfaces = true
     @State private var showDetails = false
     @State private var bgImage: UIImage?
     /// Windowed VStack avoids LazyVStack's notorious iOS upward-scroll jump-to-top bug while keeping long chats lightweight.
@@ -32,7 +33,7 @@ struct ChatRoomView: View {
     var body: some View {
         Group {
             if let session = session {
-                let theme = store.resolvedTheme(for: session)
+                let theme = store.resolvedTheme(for: session).readingPalette(soften: softenBrightChatSurfaces)
                 let isGenerating = store.isGeneratingSessionIds.contains(sessionId)
                 let groupChars = store.characters(for: session)
                 let isGroup = session.chatMode == .group || session.isGroupChat || groupChars.count > 1

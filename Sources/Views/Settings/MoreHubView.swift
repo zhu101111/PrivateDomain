@@ -228,7 +228,8 @@ struct DedicatedFolderCard: View {
                     ChampagnePillButton(
                         title: store.pendingFolderImportCount > 0 ? "导入 \(store.pendingFolderImportCount) 个新文件" : "扫描专属文件夹",
                         icon: "arrow.triangle.2.circlepath",
-                        fullWidth: true
+                        fullWidth: true,
+                        subdued: true
                     ) {
                         _ = store.scanDedicatedFolders()
                     }

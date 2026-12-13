@@ -119,6 +119,7 @@ struct ChampagnePillButton: View {
     var icon: String? = nil
     var fullWidth: Bool = true
     var isDisabled: Bool = false
+    var subdued: Bool = false
     let action: () -> Void
 
     var body: some View {
@@ -131,7 +132,7 @@ struct ChampagnePillButton: View {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
             }
-            .foregroundColor(isDisabled ? TavoPalette.textTertiary : TavoPalette.champagneInk)
+            .foregroundColor(isDisabled ? TavoPalette.textTertiary : (subdued ? Color(hex: "#A0CFC4") : TavoPalette.champagneInk))
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .padding(.horizontal, fullWidth ? 16 : 16)
             .padding(.vertical, fullWidth ? 13 : 8)
@@ -139,6 +140,8 @@ struct ChampagnePillButton: View {
                 Group {
                     if isDisabled {
                         TavoPalette.cardElevated
+                    } else if subdued {
+                        Color(hex: "#203C3D")
                     } else {
                         TavoPalette.primaryGradient
                     }

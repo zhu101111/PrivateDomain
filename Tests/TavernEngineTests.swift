@@ -3,6 +3,19 @@ import XCTest
 
 final class TavernEngineTests: XCTestCase {
 
+    func testSoftReadingOnlyAdaptsBrightBubblesOnDarkBackgrounds() {
+        var theme = ChatTheme(name: "Imported", backgroundHex: "#222222", userBubbleHex: "#95EC69",
+                              assistantBubbleHex: "#FFFEFD", assistantTextHex: "#000000")
+        let soft = theme.readingPalette(soften: true)
+        XCTAssertEqual(soft.assistantBubbleHex, "#293239")
+        XCTAssertEqual(soft.assistantTextHex, "#D8DFE2")
+        XCTAssertEqual(soft.userBubbleHex, theme.userBubbleHex)
+        XCTAssertEqual(theme.readingPalette(soften: false), theme)
+        XCTAssertEqual(soft.readingPalette(soften: true), soft)
+        theme.backgroundHex = "#F4EFE6"
+        XCTAssertEqual(theme.readingPalette(soften: true), theme)
+    }
+
     func testDefaultWindowAndExplicitPresetFollowing() throws {
         XCTAssertEqual(ChatPreset(name: "New").maxContextTokens, 524288)
         var config = try JSONDecoder().decode(SessionDefaultsConfig.self, from: Data("{}".utf8))
