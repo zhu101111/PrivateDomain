@@ -1409,7 +1409,9 @@ private struct SessionContextInspectorSheet: View {
         ("32K", 32768),
         ("64K", 65536),
         ("128K", 131072),
-        ("200K", 200000)
+        ("200K", 200000),
+        ("256K", 262144),
+        ("512K", ChatPreset.defaultContextTokens)
     ]
 
     var body: some View {

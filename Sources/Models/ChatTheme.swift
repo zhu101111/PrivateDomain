@@ -116,7 +116,10 @@ struct SessionDefaultsConfig: Codable, Hashable, Sendable {
     var stripHTMLFromStoryContext: Bool
     var targetMinWordCountOverride: Int?
     var maxAutoContinueRoundsOverride: Int?
-    var maxContextTokensOverride: Int?
+    private var followsPreset: Bool = false
+    var maxContextTokensOverride: Int? {
+        didSet { followsPreset = maxContextTokensOverride == nil }
+    }
 
     init(
         directorConnectionId: UUID? = nil,
@@ -136,7 +139,7 @@ struct SessionDefaultsConfig: Codable, Hashable, Sendable {
         stripHTMLFromStoryContext: Bool = true,
         targetMinWordCountOverride: Int? = nil,
         maxAutoContinueRoundsOverride: Int? = nil,
-        maxContextTokensOverride: Int? = nil
+        maxContextTokensOverride: Int? = ChatPreset.defaultContextTokens
     ) {
         self.directorConnectionId = directorConnectionId
         self.speakingMode = speakingMode
@@ -156,6 +159,7 @@ struct SessionDefaultsConfig: Codable, Hashable, Sendable {
         self.targetMinWordCountOverride = targetMinWordCountOverride
         self.maxAutoContinueRoundsOverride = maxAutoContinueRoundsOverride
         self.maxContextTokensOverride = maxContextTokensOverride
+        self.followsPreset = maxContextTokensOverride == nil
     }
 
     init(from decoder: Decoder) throws {
@@ -177,7 +181,10 @@ struct SessionDefaultsConfig: Codable, Hashable, Sendable {
         self.stripHTMLFromStoryContext = try c.decodeIfPresent(Bool.self, forKey: .stripHTMLFromStoryContext) ?? true
         self.targetMinWordCountOverride = try c.decodeIfPresent(Int.self, forKey: .targetMinWordCountOverride)
         self.maxAutoContinueRoundsOverride = try c.decodeIfPresent(Int.self, forKey: .maxAutoContinueRoundsOverride)
-        self.maxContextTokensOverride = try c.decodeIfPresent(Int.self, forKey: .maxContextTokensOverride)
+        let limit = try c.decodeIfPresent(Int.self, forKey: .maxContextTokensOverride)
+        let follow = try c.decodeIfPresent(Bool.self, forKey: .followsPreset) ?? false
+        self.maxContextTokensOverride = limit ?? (follow ? nil : ChatPreset.defaultContextTokens)
+        self.followsPreset = follow && limit == nil
     }
 }
 

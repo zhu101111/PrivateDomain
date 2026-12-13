@@ -29,48 +29,49 @@ extension Color {
 }
 
 enum TavoPalette {
-    // 5-tone Obsidian Silk & Warm Champagne Gold system
-    static let surfaceDark = Color(hex: "#0B0B0F")
-    static let drawerDark = Color(hex: "#121218")
-    static let cardDark = Color(hex: "#1A1A22")
-    static let cardElevated = Color(hex: "#23232E")
+    // Midnight ocean surfaces and sea-glass accents
+    static let surfaceDark = Color(hex: "#081217")
+    static let drawerDark = Color(hex: "#0D1C23")
+    static let cardDark = Color(hex: "#14262E")
+    static let cardElevated = Color(hex: "#203841")
     static let dividerDark = Color.white.opacity(0.07)
     static let hairline = Color.white.opacity(0.09)
 
-    static let champagne = Color(hex: "#D9B073")
-    static let champagneSoft = Color(hex: "#EBD0A0")
-    static let champagneInk = Color(hex: "#17141C")
-    static let plumMuted = Color(hex: "#8E82AD")
+    static let champagne = Color(hex: "#81E4CB")
+    static let champagneSoft = Color(hex: "#B9F7E3")
+    static let champagneInk = Color(hex: "#062522")
+    static let plumMuted = Color(hex: "#91A9CD")
 
-    static let textPrimary = Color(hex: "#F4F2EC")
-    static let textSecondary = Color(hex: "#9B98A6")
-    static let textTertiary = Color(hex: "#6B6878")
+    static let textPrimary = Color(hex: "#EDF7F6")
+    static let textSecondary = Color(hex: "#A3BAC0")
+    static let textTertiary = Color(hex: "#839EA7")
 
     static let primaryGradient = LinearGradient(
-        colors: [Color(hex: "#E6C78E"), Color(hex: "#CFA15E")],
+        colors: [Color(hex: "#A5F5D9"), Color(hex: "#61CAD1")],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
 
     static let brandTextGradient = LinearGradient(
-        colors: [Color(hex: "#F5E4C3"), Color(hex: "#D9B073")],
+        colors: [Color(hex: "#D4FFF1"), Color(hex: "#81E4CB")],
         startPoint: .leading,
         endPoint: .trailing
     )
 
     static let ambientCanvasGradient = LinearGradient(
-        colors: [Color(hex: "#0B0B0F"), Color(hex: "#12111A"), Color(hex: "#0D0C12")],
+        colors: [Color(hex: "#081217"), Color(hex: "#122B34"), Color(hex: "#09151F")],
         startPoint: .top,
         endPoint: .bottom
     )
 }
 
 struct ScalePressButtonStyle: ButtonStyle {
-    var scale: CGFloat = 0.968
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var scale: CGFloat = 0.965
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? scale : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1.0)
             .opacity(configuration.isPressed ? 0.92 : 1.0)
             .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
     }

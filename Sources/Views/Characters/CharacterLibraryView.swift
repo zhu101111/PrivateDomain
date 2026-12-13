@@ -17,14 +17,14 @@ struct CharacterLibraryView: View {
         for c in store.workspace.characters {
             for t in c.tags where !t.isEmpty { set.insert(t) }
         }
-        return ["全部", "收藏"] + set.sorted()
+        return ["全部", "收藏"] + set.subtracting(["全部", "收藏"]).sorted()
     }
 
     private var filteredCharacters: [CharacterCard] {
-        store.workspace.characters.filter { card in
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.workspace.characters.filter { card in
             if selectedTag == "收藏" && !card.isFavorite { return false }
             if selectedTag != "全部" && selectedTag != "收藏" && !card.tags.contains(selectedTag) { return false }
-            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty else { return true }
             return card.name.localizedCaseInsensitiveContains(q)
                 || card.nickname.localizedCaseInsensitiveContains(q)
@@ -33,17 +33,48 @@ struct CharacterLibraryView: View {
         }
     }
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10)
-    ]
+    @AppStorage("library.compactPortraits") private var compact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: compact ? 98 : 148), spacing: 12)]
+    }
+
+    private func latestSoloChats() -> [UUID: ChatSession] {
+        var latest: [UUID: ChatSession] = [:]
+        for chat in store.workspace.sessions where !chat.isGroupChat && chat.characterIds.count == 1 {
+            guard let id = chat.characterIds.first else { continue }
+            if let previous = latest[id], previous.updatedAt >= chat.updatedAt { continue }
+            latest[id] = chat
+        }
+        return latest
+    }
 
     var body: some View {
+        let results = filteredCharacters
+        let filtering = selectedTag != "全部" || !searchText.isEmpty
+        let recent = latestSoloChats()
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
-                    // Tag filter pills
+                    HStack {
+                        Text("\(results.count) 位角色")
+                            .font(.subheadline.weight(.medium)).monospacedDigit()
+                            .foregroundColor(TavoPalette.textSecondary)
+                        Spacer()
+                        Button {
+                            Haptics.selection()
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)) {
+                                compact.toggle()
+                            }
+                        } label: {
+                            Label(compact ? "大图" : "紧凑", systemImage: compact ? "square.grid.2x2" : "square.grid.3x3")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(TavoPalette.champagne)
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(ScalePressButtonStyle())
+                    }
+                    .padding(.horizontal, 16)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(allTags, id: \.self) { tag in
@@ -102,23 +133,31 @@ struct CharacterLibraryView: View {
                     .buttonStyle(ScalePressButtonStyle())
                     .padding(.horizontal, 14)
 
-                    if filteredCharacters.isEmpty {
+                    if results.isEmpty {
                         EmptyStateCard(
                             icon: "person.crop.rectangle.stack",
                             title: "还没有匹配的角色",
-                            subtitle: "点击右上角「新建」自建角色，或导入 JSON / PNG / CHARX 角色卡。",
-                            actionTitle: "新建或导入角色"
+                            subtitle: filtering ? "试试其他关键词，或清除搜索和标签。" : "点击右上角「新建」自建角色，或导入 JSON / PNG / CHARX 角色卡。",
+                            actionTitle: filtering ? "清除筛选" : "新建或导入角色"
                         ) {
-                            showingCreateHub = true
+                            if filtering {
+                                selectedTag = "全部"
+                                searchText = ""
+                            } else { showingCreateHub = true }
                         }
                     } else {
                         LazyVGrid(columns: columns, spacing: 11) {
-                            ForEach(filteredCharacters) { card in
+                            ForEach(results) { card in
                                 NavigationLink {
                                     CharacterDetailView(characterId: card.id, onStartSession: onStartSession)
                                 } label: {
                                     TavoPortraitCharacterCard(
                                         card: card,
+                                        previous: recent[card.id],
+                                        resume: { chat in
+                                            store.selectSession(chat.id)
+                                            onStartSession(chat)
+                                        },
                                         onStartChat: {
                                             let s = store.createSession(for: card)
                                             onStartSession(s)
@@ -146,7 +185,7 @@ struct CharacterLibraryView: View {
                 .padding(.vertical, 10)
             }
             .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
-            .searchable(text: $searchText, prompt: "搜索角色")
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索名字、标签或设定")
             .navigationTitle("角色")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -188,7 +227,10 @@ struct CharacterLibraryView: View {
 }
 
 private struct TavoPortraitCharacterCard: View {
+    @AppStorage("library.compactPortraits") private var compact = false
     let card: CharacterCard
+    let previous: ChatSession?
+    let resume: (ChatSession) -> Void
     let onStartChat: () -> Void
     let onEdit: () -> Void
     let onToggleFavorite: () -> Void
@@ -199,12 +241,12 @@ private struct TavoPortraitCharacterCard: View {
             AvatarView(
                 fileName: card.avatarFileName,
                 fallbackTitle: card.displayName,
-                size: 132,
+                size: compact ? 158 : 228,
                 shape: .rounded,
                 fillContainer: true
             )
             .frame(maxWidth: .infinity)
-            .frame(height: 158)
+            .frame(height: compact ? 158 : 228)
 
             LinearGradient(
                 colors: [.clear, Color.black.opacity(0.22), Color.black.opacity(0.84)],
@@ -224,8 +266,13 @@ private struct TavoPortraitCharacterCard: View {
                     }
                     Spacer()
                     Menu {
+                        if let chat = previous {
+                            Button { resume(chat) } label: {
+                                Label("继续上次对话", systemImage: "arrow.uturn.right")
+                            }
+                        }
                         Button(action: onStartChat) {
-                            Label("立即开始对话", systemImage: "bubble.left.and.bubble.right")
+                            Label("新建对话", systemImage: "bubble.left.and.bubble.right")
                         }
                         Button(action: onEdit) {
                             Label("编辑角色卡", systemImage: "pencil")
@@ -250,11 +297,11 @@ private struct TavoPortraitCharacterCard: View {
 
                 Spacer()
 
-                VStack(spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(card.displayName)
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(TavoPalette.textPrimary)
-                        .lineLimit(1)
+                        .font(compact ? .caption.weight(.semibold) : .headline)
+                        .foregroundColor(.white)
+                        .lineLimit(2)
                     if let firstTag = card.tags.first {
                         Text(firstTag)
                             .font(.system(size: 9.5))
@@ -262,11 +309,11 @@ private struct TavoPortraitCharacterCard: View {
                             .lineLimit(1)
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(compact ? 9 : 14)
             }
         }
-        .frame(height: 158)
+        .frame(height: compact ? 158 : 228)
         .background(TavoPalette.cardDark)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(

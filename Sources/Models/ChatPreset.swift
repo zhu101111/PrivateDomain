@@ -100,6 +100,7 @@ struct PromptBlock: Identifiable, Codable, Hashable, Sendable {
 }
 
 struct ChatPreset: Identifiable, Codable, Hashable, Sendable {
+    static let defaultContextTokens = 512 * 1024
     var id: UUID
     var name: String
     var note: String
@@ -128,7 +129,7 @@ struct ChatPreset: Identifiable, Codable, Hashable, Sendable {
         frequencyPenalty: Double = 0.0,
         presencePenalty: Double = 0.0,
         maxResponseTokens: Int = 1200,
-        maxContextTokens: Int = 65536,
+        maxContextTokens: Int = ChatPreset.defaultContextTokens,
         streamResponse: Bool = true,
         autoContinueEnabled: Bool = false,
         targetMinWordCount: Int = 2000,
@@ -167,7 +168,7 @@ struct ChatPreset: Identifiable, Codable, Hashable, Sendable {
         self.frequencyPenalty = try c.decodeIfPresent(Double.self, forKey: .frequencyPenalty) ?? 0.0
         self.presencePenalty = try c.decodeIfPresent(Double.self, forKey: .presencePenalty) ?? 0.0
         self.maxResponseTokens = try c.decodeIfPresent(Int.self, forKey: .maxResponseTokens) ?? 1200
-        self.maxContextTokens = try c.decodeIfPresent(Int.self, forKey: .maxContextTokens) ?? 65536
+        self.maxContextTokens = try c.decodeIfPresent(Int.self, forKey: .maxContextTokens) ?? ChatPreset.defaultContextTokens
         self.streamResponse = try c.decodeIfPresent(Bool.self, forKey: .streamResponse) ?? true
         self.autoContinueEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoContinueEnabled) ?? false
         self.targetMinWordCount = try c.decodeIfPresent(Int.self, forKey: .targetMinWordCount) ?? 2000

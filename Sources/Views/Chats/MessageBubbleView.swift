@@ -285,6 +285,11 @@ struct MessageBubbleView: View, Equatable {
                 .padding(.vertical, 12)
                 .frame(maxWidth: (useListStyle || !isUser) ? .infinity : nil, alignment: .leading)
                 .background(bubbleColor)
+                .overlay {
+                    LinearGradient(colors: [accentColor.opacity(isUser ? 0.09 : 0.035), .clear],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                        .allowsHitTesting(false)
+                }
                 .clipShape(RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous)

@@ -4,14 +4,14 @@ enum SampleDataFactory {
     static func makeInitialWorkspace() -> TavernWorkspaceData {
         let midnightTheme = ChatTheme(
             name: "丝绒午夜",
-            backgroundHex: "#0B0B0F",
-            backgroundSecondaryHex: "#14131D",
+            backgroundHex: "#091319",
+            backgroundSecondaryHex: "#10232B",
             backgroundDimOpacity: 0.52,
-            userBubbleHex: "#2B263D",
+            userBubbleHex: "#215357",
             userTextHex: "#F5F3EE",
-            assistantBubbleHex: "#181820",
+            assistantBubbleHex: "#142832",
             assistantTextHex: "#ECEAE4",
-            accentHex: "#D9B073",
+            accentHex: "#81E4CB",
             bubbleOpacity: 0.96,
             bubbleCornerRadius: 18,
             fontSize: 15.5,
@@ -83,7 +83,7 @@ enum SampleDataFactory {
             frequencyPenalty: 0.1,
             presencePenalty: 0.1,
             maxResponseTokens: 1400,
-            maxContextTokens: 65536,
+            maxContextTokens: ChatPreset.defaultContextTokens,
             streamResponse: true,
             promptBlocks: ChatPreset.defaultBlocks(),
             isBuiltIn: true

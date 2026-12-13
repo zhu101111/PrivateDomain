@@ -151,7 +151,7 @@ struct PresetDetailView: View {
                             Slider(value: $store.workspace.presets[idx].presencePenalty, in: -2.0...2.0, step: 0.05)
                         }
                         Stepper("最大回复 Token：\(preset.maxResponseTokens)", value: $store.workspace.presets[idx].maxResponseTokens, in: 256...32768, step: 256)
-                        Stepper("最大上下文窗口：\(preset.maxContextTokens)", value: $store.workspace.presets[idx].maxContextTokens, in: 2048...128000, step: 1024)
+                        Stepper("最大上下文窗口：\(preset.maxContextTokens)", value: $store.workspace.presets[idx].maxContextTokens, in: 2048...max(ChatPreset.defaultContextTokens, preset.maxContextTokens), step: 1024)
                     }
 
                     Section {

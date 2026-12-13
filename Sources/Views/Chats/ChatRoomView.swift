@@ -20,6 +20,7 @@ struct ChatRoomView: View {
     @State private var editingDraft: String = ""
     @State private var pendingRewind: PendingRewindRequest?
     @State private var previewGallery: (files: [String], index: Int)?
+    @State private var showDetails = false
     @State private var bgImage: UIImage?
     /// Windowed VStack avoids LazyVStack's notorious iOS upward-scroll jump-to-top bug while keeping long chats lightweight.
     @State private var visibleMessageLimit: Int = 30
@@ -312,28 +313,43 @@ struct ChatRoomView: View {
 
         return HStack(spacing: 10) {
             Button(action: onOpenLeftDrawer) {
-                Image(systemName: "line.3.horizontal")
+                Image(systemName: "sidebar.left")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundColor(Color(hex: theme.assistantTextHex))
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.07))
+                    .frame(width: 44, height: 44)
+                    .background(Color(hex: theme.assistantTextHex).opacity(0.075))
                     .clipShape(Circle())
             }
             .buttonStyle(ScalePressButtonStyle())
 
             Spacer()
 
-            VStack(spacing: 2) {
-                Text(session.title)
+            Button { showDetails = true } label: {
+                VStack(spacing: 4) {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.down").font(.caption2).foregroundColor(Color(hex: theme.accentHex))
+                    Text(session.title)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(Color(hex: theme.assistantTextHex))
                     .lineLimit(1)
+                }
                 if !subtitleText.isEmpty {
                     Text(subtitleText)
-                        .font(.system(size: 10.5))
-                        .foregroundColor(Color(hex: theme.assistantTextHex).opacity(0.56))
+                        .font(.system(size: 12))
+                        .foregroundColor(Color(hex: theme.assistantTextHex).opacity(0.75))
                         .lineLimit(1)
                 }
+            }
+
+            }
+            .buttonStyle(ScalePressButtonStyle())
+            .accessibilityHint("查看会话和上下文详情")
+            .alert(session.title, isPresented: $showDetails) {
+                Button("会话设置") { onOpenRightDrawer() }
+                Button("关闭", role: .cancel) {}
+            } message: {
+                let cap = session.maxContextTokensOverride ?? store.resolvedPreset(for: session).maxContextTokens
+                Text("\(subtitleText)\n上下文上限 \(cap) tokens\n\(session.maxContextTokensOverride == nil ? "跟随预设" : "会话单独设置")")
             }
 
             Spacer()
@@ -342,8 +358,8 @@ struct ChatRoomView: View {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundColor(Color(hex: theme.assistantTextHex))
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.07))
+                    .frame(width: 44, height: 44)
+                    .background(Color(hex: theme.assistantTextHex).opacity(0.075))
                     .clipShape(Circle())
             }
             .buttonStyle(ScalePressButtonStyle())
@@ -527,21 +543,50 @@ private struct ChatFloatingComposerView: View {
     @State private var nextPerspective: Bool?
     private var observing: Bool { nextPerspective ?? (groupSession?.observing == true) }
 
+    @Namespace private var modeIndicator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func perspectiveButton(_ mode: Bool) -> some View {
+        let selected = observing == mode
+        return Button {
+            guard !selected else { return }
+            Haptics.selection()
+            isComposerFocused = false
+            if isGenerating {
+                nextPerspective = mode
+            } else {
+                nextPerspective = nil
+                store.setGroupPerspective(mode, in: sessionId)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: mode ? "moon.stars.fill" : "person.fill")
+                Text(mode ? "上帝模式" : "角色代入").lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundColor(selected ? TavoPalette.champagneInk : Color(hex: theme.assistantTextHex))
+            .frame(maxWidth: .infinity, minHeight: 38)
+            .background {
+                if selected {
+                    Capsule().fill(TavoPalette.primaryGradient)
+                        .matchedGeometryEffect(id: "mode", in: modeIndicator)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func perspectiveControls(_ session: ChatSession) -> some View {
         HStack {
-            Picker("群聊视角", selection: Binding(get: { observing }, set: {
-                isComposerFocused = false
-                if isGenerating {
-                    nextPerspective = $0
-                } else {
-                    nextPerspective = nil
-                    store.setGroupPerspective($0, in: sessionId)
-                }
-            })) {
-                Text("角色代入").tag(false)
-                Text("上帝模式").tag(true)
+            HStack(spacing: 0) {
+                perspectiveButton(false)
+                perspectiveButton(true)
             }
-            .pickerStyle(.segmented)
+            .padding(3)
+            .background(Color(hex: theme.assistantTextHex).opacity(0.08), in: Capsule())
+            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.83), value: observing)
             .onChange(of: isGenerating) { busy in
                 if !busy, let mode = nextPerspective {
                     store.setGroupPerspective(mode, in: sessionId)
@@ -562,7 +607,7 @@ private struct ChatFloatingComposerView: View {
                     }
                 } label: {
                     let selected = store.workspace.apiConnections.first { $0.id == session.directorConnectionId }
-                    Label(selected?.name ?? "选择导演", systemImage: "film")
+                    Label(selected?.name ?? "选择导演", systemImage: "film").frame(maxWidth: 104)
                         .font(.caption).lineLimit(1)
                 }
                 .disabled(isGenerating)
@@ -585,7 +630,7 @@ private struct ChatFloatingComposerView: View {
             if let session = groupSession {
                 perspectiveControls(session)
                 if isGenerating && observing != session.observing {
-                    Text("当前生成继续，下次发送使用新模式").font(.caption2).foregroundColor(.secondary)
+                    Text(observing ? "本轮结束后切换至上帝模式，指令仅发给导演" : "本轮结束后切换至角色代入，角色可感知你的发言").font(.caption2).foregroundColor(.secondary)
                 }
             }
             if !observing && showingQuickPhrases && !store.workspace.quickPhrases.isEmpty {
@@ -746,8 +791,10 @@ private struct ChatFloatingComposerView: View {
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .stroke(Color.white.opacity(0.11), lineWidth: 0.7)
+                    .stroke(isComposerFocused ? TavoPalette.champagne.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 1)
             )
+            .shadow(color: TavoPalette.champagne.opacity(isComposerFocused ? 0.13 : 0), radius: 10)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isComposerFocused)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
             .padding(.top, 4)

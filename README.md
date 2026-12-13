@@ -25,3 +25,7 @@
 
 ## 侧载安装
 通过 GitHub Actions (`macos-15`) 编译生成 `build/PrivateDomain-unsigned.ipa`，使用 Sideloadly / AltStore / SideStore / TrollStore 侧载到 iPhone 即可使用。
+
+## 2.6.0 (30)
+
+海蓝配色、群聊视角滑动切换、点击会话标题查看上下文。角色库可切换大图和紧凑布局，卡片菜单可继续最近单聊。新会话默认 512K，旧会话保留设置。旧版未指定默认上限的配置升级为 512K，可在默认设置改回跟随预设。模型实际容量由服务商决定。

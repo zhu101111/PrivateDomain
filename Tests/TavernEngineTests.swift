@@ -3,6 +3,17 @@ import XCTest
 
 final class TavernEngineTests: XCTestCase {
 
+    func testDefaultWindowAndExplicitPresetFollowing() throws {
+        XCTAssertEqual(ChatPreset(name: "New").maxContextTokens, 524288)
+        var config = try JSONDecoder().decode(SessionDefaultsConfig.self, from: Data("{}".utf8))
+        XCTAssertEqual(config.maxContextTokensOverride, 524288)
+        for limit: Int? in [131072, nil, 524288] {
+            config.maxContextTokensOverride = limit
+            let restored = try JSONDecoder().decode(SessionDefaultsConfig.self, from: JSONEncoder().encode(config))
+            XCTAssertEqual(restored.maxContextTokensOverride, limit)
+        }
+    }
+
     func testStoryAndReasoningStaySeparate() {
         let raw = "<output>正文</output><update><update_analysis>Time</update_analysis><json_patch>[]</json_patch></update>"
         XCTAssertEqual(RegexEngine.storyDisplay(raw), "正文")

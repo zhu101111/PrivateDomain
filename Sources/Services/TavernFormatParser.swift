@@ -726,7 +726,7 @@ enum TavernFormatParser {
         let freqPen = doubleValue(dict["frequency_penalty"]) ?? 0.0
         let presPen = doubleValue(dict["presence_penalty"]) ?? 0.0
         let maxResp = intValue(dict["openai_max_tokens"] ?? dict["max_tokens"] ?? dict["maxResponseTokens"]) ?? 1200
-        let maxCtx = intValue(dict["openai_max_context"] ?? dict["max_context"] ?? dict["maxContextTokens"]) ?? 16384
+        let maxCtx = intValue(dict["openai_max_context"] ?? dict["max_context"] ?? dict["maxContextTokens"]) ?? ChatPreset.defaultContextTokens
         let stream = boolValue(dict["stream_openai"] ?? dict["streamResponse"]) ?? true
 
         var blocks: [PromptBlock] = []
