@@ -70,6 +70,8 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
     var embeddedRegexIds: [UUID]
     var depthPrompt: String
     var depthPromptDepth: Int
+    /// Optional initial MVU/TavernHelper variables JSON extracted from `extensions.tavern_helper.variables` / `extensions.variables`.
+    var initialVariablesJSON: String
     var defaultPresetId: UUID?
     var defaultThemeId: UUID?
     var sourceSpec: CharacterCardSpecVersion
@@ -101,6 +103,7 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         embeddedRegexIds: [UUID] = [],
         depthPrompt: String = "",
         depthPromptDepth: Int = 4,
+        initialVariablesJSON: String = "",
         defaultPresetId: UUID? = nil,
         defaultThemeId: UUID? = nil,
         sourceSpec: CharacterCardSpecVersion = .v2,
@@ -131,6 +134,7 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         self.embeddedRegexIds = embeddedRegexIds
         self.depthPrompt = depthPrompt
         self.depthPromptDepth = depthPromptDepth
+        self.initialVariablesJSON = initialVariablesJSON
         self.defaultPresetId = defaultPresetId
         self.defaultThemeId = defaultThemeId
         self.sourceSpec = sourceSpec
@@ -164,6 +168,7 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         self.embeddedRegexIds = try c.decodeIfPresent([UUID].self, forKey: .embeddedRegexIds) ?? []
         self.depthPrompt = try c.decodeIfPresent(String.self, forKey: .depthPrompt) ?? ""
         self.depthPromptDepth = try c.decodeIfPresent(Int.self, forKey: .depthPromptDepth) ?? 4
+        self.initialVariablesJSON = try c.decodeIfPresent(String.self, forKey: .initialVariablesJSON) ?? ""
         self.defaultPresetId = try c.decodeIfPresent(UUID.self, forKey: .defaultPresetId)
         self.defaultThemeId = try c.decodeIfPresent(UUID.self, forKey: .defaultThemeId)
         self.sourceSpec = try c.decodeIfPresent(CharacterCardSpecVersion.self, forKey: .sourceSpec) ?? .v2

@@ -1373,4 +1373,58 @@ final class GroupChatAndRewindTests: XCTestCase {
         store.deleteConnection(id: directorConn.id)
         XCTAssertNil(store.workspace.defaultSessionConfig.directorConnectionId)
     }
+
+    func testMVUFormatMessageVariableYAMLAndIframeSandboxBridge() {
+        // 1. {{format_message_variable::stat_data}} outputs clean YAML and strips $-prefixed $meta keys
+        let statDict: [String: Any] = [
+            "$meta": ["extensible": true],
+            "日期": ["9月15日", "当前日期"],
+            "姜来": [
+                "$internal": "hidden",
+                "好感度": 35,
+                "念念说": "今天很开心"
+            ]
+        ]
+        guard let statJSON = MVUEngine.serializeStatData(statDict) else {
+            return XCTFail("Failed to serialize stat_data")
+        }
+        var ctx = MacroContext(
+            charName: "姜来",
+            userName: "旅人",
+            chatVariables: ["stat_data": statJSON],
+            lastMessageIndex: 4
+        )
+        let yamlOut = MacroEngine.render("{{format_message_variable::stat_data}}", context: &ctx)
+        XCTAssertTrue(yamlOut.contains("日期: [9月15日, 当前日期]"))
+        XCTAssertTrue(yamlOut.contains("好感度: 35"))
+        XCTAssertFalse(yamlOut.contains("$meta"))
+        XCTAssertFalse(yamlOut.contains("$internal"))
+
+        let jsonOut = MacroEngine.render("{{get_message_variable::stat_data}}", context: &ctx)
+        XCTAssertTrue(jsonOut.contains("好感度"))
+        XCTAssertFalse(jsonOut.contains("$meta"))
+        XCTAssertEqual(MacroEngine.render("{{lastMessageId}}", context: &ctx), "4")
+
+        // 2. Full HTML status-bar document builds with isolated iframe sandbox + complete JS-Slash-Runner bridge
+        let doc = RichMessageWebView.buildHTMLDocument(
+            rawContent: "正文段落\n<!DOCTYPE html><html><head><style>.box{color:red}</style></head><body><div id='a'><div id='b'>ok</div></div><script>Mvu.getMvuData();</script></body></html>",
+            textHex: "#FFFFFF",
+            accentHex: "#D4AF37",
+            fontSize: 15,
+            lineSpacing: 5,
+            customCSS: "",
+            chatVariables: ["stat_data": statJSON],
+            messageFloorIndex: 2,
+            lastMessageFloorIndex: 4,
+            messageSenderName: "姜来"
+        )
+        XCTAssertTrue(doc.contains("iframe.pd-sandbox-frame"))
+        XCTAssertTrue(doc.contains("window.iframe_events"))
+        XCTAssertTrue(doc.contains("window.tavern_events"))
+        XCTAssertTrue(doc.contains("swipes_data"))
+        XCTAssertTrue(doc.contains("pd-iframe-height"))
+        XCTAssertTrue(doc.contains("pd-variable-write"))
+        XCTAssertTrue(doc.contains("const pdFloorId = 2;"))
+        XCTAssertTrue(doc.contains("const pdLastFloorId = 4;"))
+    }
 }

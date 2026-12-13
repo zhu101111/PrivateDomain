@@ -64,7 +64,8 @@ enum ContextProjector {
             lastUserMessage: lastUserMsg,
             lastCharMessage: lastCharMsg,
             chatVariables: session.chatVariables,
-            globalVariables: globalVariables
+            globalVariables: globalVariables,
+            lastMessageIndex: max(0, branchHistory.count - 1)
         )
 
         // Match lorebooks using ONLY what this character can physically perceive (prevents cross-room lore leaks!)

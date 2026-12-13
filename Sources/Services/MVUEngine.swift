@@ -109,16 +109,136 @@ enum MVUEngine {
         return obj
     }
 
-    /// Resolves dotted/bracket paths such as `stat_data.日期`, `日期[0]`, or `姜来.好感度` into a display string.
-    static func resolvePath(_ rawPath: String, in statData: [String: Any]) -> String? {
+    /// Resolves dotted/bracket paths such as `stat_data`, `stat_data.日期`, `日期[0]`, or `姜来.好感度` to the raw value.
+    static func resolveRawValue(_ rawPath: String, in statData: [String: Any]) -> Any? {
         var path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if path == "stat_data" || path.isEmpty {
+            return statData
+        }
         if path.hasPrefix("stat_data.") {
             path = String(path.dropFirst("stat_data.".count))
         }
         let tokens = tokenizePath(path)
-        guard !tokens.isEmpty else { return nil }
-        guard let value = getValue(at: tokens, in: statData) else { return nil }
+        guard !tokens.isEmpty else { return statData }
+        return getValue(at: tokens, in: statData)
+    }
+
+    /// Resolves dotted/bracket paths such as `stat_data.日期`, `日期[0]`, or `姜来.好感度` into a display string.
+    static func resolvePath(_ rawPath: String, in statData: [String: Any]) -> String? {
+        guard let value = resolveRawValue(rawPath, in: statData) else { return nil }
         return stringifyValue(value)
+    }
+
+    /// Recursively strips MVU internal metadata keys starting with `$` (such as `$meta`) per MagVarUpdate spec.
+    static func stripDollarKeys(_ value: Any) -> Any {
+        if let dict = value as? [String: Any] {
+            var cleaned: [String: Any] = [:]
+            for (k, v) in dict where !k.hasPrefix("$") {
+                cleaned[k] = stripDollarKeys(v)
+            }
+            return cleaned
+        }
+        if let arr = value as? [Any] {
+            return arr.map { stripDollarKeys($0) }
+        }
+        return value
+    }
+
+    /// Formats a variable value as compact JSON (with `$`-prefixed metadata keys stripped) for `{{get_message_variable::...}}`.
+    static func formatAsCompactJSON(_ value: Any) -> String {
+        let cleaned = stripDollarKeys(value)
+        if let s = cleaned as? String { return s }
+        if let b = cleaned as? Bool { return b ? "true" : "false" }
+        if let n = cleaned as? NSNumber { return n.stringValue }
+        if JSONSerialization.isValidJSONObject(cleaned),
+           let data = try? JSONSerialization.data(withJSONObject: cleaned, options: [.sortedKeys]),
+           let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        return "\(cleaned)"
+    }
+
+    /// Formats a variable value as clean indented YAML (with `$`-prefixed metadata keys stripped) for `{{format_message_variable::...}}`.
+    static func formatAsYAML(_ value: Any, indent: Int = 0) -> String {
+        let cleaned = stripDollarKeys(value)
+        return renderYAMLNode(cleaned, indent: indent).trimmingCharacters(in: .newlines)
+    }
+
+    private static func renderYAMLNode(_ value: Any, indent: Int) -> String {
+        let pad = String(repeating: " ", count: indent)
+        if let dict = value as? [String: Any] {
+            if dict.isEmpty { return "\(pad){}" }
+            var lines: [String] = []
+            for key in dict.keys.sorted() {
+                guard let v = dict[key] else { continue }
+                if let childDict = v as? [String: Any], !childDict.isEmpty {
+                    lines.append("\(pad)\(key):")
+                    lines.append(renderYAMLNode(childDict, indent: indent + 2))
+                } else if let childArr = v as? [Any], !childArr.isEmpty {
+                    // Render MVU [value, description] 2-element scalar tuples inline for readability
+                    if childArr.count == 2, childArr[1] is String, !(childArr[0] is [String: Any]), !(childArr[0] is [Any]) {
+                        lines.append("\(pad)\(key): [\(yamlScalar(childArr[0])), \(yamlScalar(childArr[1]))]")
+                    } else {
+                        lines.append("\(pad)\(key):")
+                        lines.append(renderYAMLNode(childArr, indent: indent + 2))
+                    }
+                } else {
+                    lines.append("\(pad)\(key): \(yamlScalar(v))")
+                }
+            }
+            return lines.joined(separator: "\n")
+        }
+        if let arr = value as? [Any] {
+            if arr.isEmpty { return "\(pad)[]" }
+            var lines: [String] = []
+            for item in arr {
+                if let subDict = item as? [String: Any], !subDict.isEmpty {
+                    lines.append("\(pad)-")
+                    lines.append(renderYAMLNode(subDict, indent: indent + 2))
+                } else {
+                    lines.append("\(pad)- \(yamlScalar(item))")
+                }
+            }
+            return lines.joined(separator: "\n")
+        }
+        return "\(pad)\(yamlScalar(value))"
+    }
+
+    private static func yamlScalar(_ value: Any) -> String {
+        if value is NSNull { return "null" }
+        if let b = value as? Bool { return b ? "true" : "false" }
+        if let n = value as? NSNumber { return n.stringValue }
+        if let d = value as? [String: Any], d.isEmpty { return "{}" }
+        if let a = value as? [Any], a.isEmpty { return "[]" }
+        let s = "\(value)"
+        if s.isEmpty || s.contains(":") || s.contains("#") || s.contains("\n") || s.hasPrefix(" ") || s.hasSuffix(" ") {
+            let escaped = s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n")
+            return "\"\(escaped)\""
+        }
+        return s
+    }
+
+    /// Produces a concise diagnostic line for the Right Drawer showing `[InitVar]` hits, `<UpdateVariable>` count, and live `stat_data` keys.
+    static func diagnose(
+        lorebooks: [Lorebook],
+        characterInitialJSON: String = "",
+        messages: [ChatMessage],
+        currentStatDataJSON: String?
+    ) -> String {
+        var initEntryCount = 0
+        for book in lorebooks {
+            initEntryCount += book.entries.filter { isInitVarEntry($0) }.count
+        }
+        let hasExtInit = !characterInitialJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var updateBlockCount = 0
+        for msg in messages {
+            updateBlockCount += extractUpdateBlocks(from: msg.content).count
+        }
+        let stat = deserializeStatData(currentStatDataJSON)
+        let topKeys = stat.keys.filter { !$0.hasPrefix("$") }.sorted()
+        let keyPreview = topKeys.isEmpty ? "无" : topKeys.prefix(6).joined(separator: "、") + (topKeys.count > 6 ? "…" : "")
+        let extTag = hasExtInit ? "+扩展变量" : ""
+        return "InitVar条目: \(initEntryCount)\(extTag) · 更新块: \(updateBlockCount) · stat_data字段(\(topKeys.count)): \(keyPreview)"
     }
 
     // MARK: - <UpdateVariable> Execution

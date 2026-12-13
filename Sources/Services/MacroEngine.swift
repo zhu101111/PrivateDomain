@@ -12,6 +12,7 @@ struct MacroContext: Sendable {
     var lastCharMessage: String
     var chatVariables: [String: String]
     var globalVariables: [String: String]
+    var lastMessageIndex: Int
     var referenceDate: Date
 
     init(
@@ -26,6 +27,7 @@ struct MacroContext: Sendable {
         lastCharMessage: String = "",
         chatVariables: [String: String] = [:],
         globalVariables: [String: String] = [:],
+        lastMessageIndex: Int = 0,
         referenceDate: Date = Date()
     ) {
         self.charName = charName
@@ -39,6 +41,7 @@ struct MacroContext: Sendable {
         self.lastCharMessage = lastCharMessage
         self.chatVariables = chatVariables
         self.globalVariables = globalVariables
+        self.lastMessageIndex = lastMessageIndex
         self.referenceDate = referenceDate
     }
 }
@@ -104,7 +107,7 @@ enum MacroEngine {
                     context.chatVariables[key] = value
                 }
                 return ""
-            case "getvar", "get_message_variable":
+            case "getvar", "get_chat_variable":
                 if parts.count >= 2 {
                     let key = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
                     if let direct = context.chatVariables[key] {
@@ -115,6 +118,34 @@ enum MacroEngine {
                         if let resolved = MVUEngine.resolvePath(key, in: stat) {
                             return resolved
                         }
+                    }
+                }
+                return ""
+            case "get_message_variable":
+                if parts.count >= 2 {
+                    let key = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let statJSON = context.chatVariables["stat_data"] {
+                        let stat = MVUEngine.deserializeStatData(statJSON)
+                        if let rawVal = MVUEngine.resolveRawValue(key, in: stat) {
+                            return MVUEngine.formatAsCompactJSON(rawVal)
+                        }
+                    }
+                    if let direct = context.chatVariables[key] {
+                        return direct
+                    }
+                }
+                return ""
+            case "format_message_variable":
+                if parts.count >= 2 {
+                    let key = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let statJSON = context.chatVariables["stat_data"] {
+                        let stat = MVUEngine.deserializeStatData(statJSON)
+                        if let rawVal = MVUEngine.resolveRawValue(key, in: stat) {
+                            return MVUEngine.formatAsYAML(rawVal)
+                        }
+                    }
+                    if let direct = context.chatVariables[key] {
+                        return direct
                     }
                 }
                 return ""
@@ -142,7 +173,7 @@ enum MacroEngine {
                     context.globalVariables[key] = value
                 }
                 return ""
-            case "getglobalvar":
+            case "getglobalvar", "get_global_variable":
                 if parts.count >= 2 {
                     let key = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
                     return context.globalVariables[key] ?? ""
@@ -177,6 +208,8 @@ enum MacroEngine {
             return context.scenario
         case "lastmessage":
             return context.lastMessage
+        case "lastmessageid":
+            return String(context.lastMessageIndex)
         case "lastusermessage":
             return context.lastUserMessage
         case "lastcharmessage":

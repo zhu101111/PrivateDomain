@@ -153,6 +153,16 @@ final class TavernStore: ObservableObject {
             }
         }
         var statData = MVUEngine.extractInitialStatData(from: allBooks) ?? [:]
+        // Also merge any character card `extensions.tavern_helper.variables` / `extensions.mvu` initial variables
+        for cid in session.characterIds {
+            if let card = character(for: cid),
+               !card.initialVariablesJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let cardStat = MVUEngine.deserializeStatData(card.initialVariablesJSON)
+                for (k, v) in cardStat where statData[k] == nil {
+                    statData[k] = v
+                }
+            }
+        }
         var changed = !statData.isEmpty
 
         // Replay any <UpdateVariable> blocks already present in the active branch and backfill per-message snapshots
@@ -189,6 +199,45 @@ final class TavernStore: ObservableObject {
             displayRenderCache.removeAll(keepingCapacity: true)
             scheduleSave()
         }
+    }
+
+    /// Persists interactive variable edits sent back from status-bar sandbox iframes (`replaceVariables` / `Mvu.replaceMvuData`).
+    func applyInteractiveStatDataWrite(in sessionId: UUID, messageId: UUID, statDataJSON: String) {
+        let trimmed = statDataJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        if workspace.sessions[sIdx].chatVariables["stat_data"] != trimmed {
+            workspace.sessions[sIdx].chatVariables["stat_data"] = trimmed
+        }
+        if let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == messageId }) {
+            if workspace.sessions[sIdx].messages[mIdx].stateSnapshot == nil {
+                workspace.sessions[sIdx].messages[mIdx].stateSnapshot = workspace.sessions[sIdx].captureCurrentStateSnapshot()
+            }
+            workspace.sessions[sIdx].messages[mIdx].stateSnapshot?.chatVariables["stat_data"] = trimmed
+        }
+        displayCacheEpoch &+= 1
+        displayRenderCache.removeAll(keepingCapacity: true)
+        scheduleSave()
+    }
+
+    func mvuDiagnosticsSummary(for sessionId: UUID) -> String {
+        guard let session = workspace.sessions.first(where: { $0.id == sessionId }) else { return "" }
+        var seenBookIds = Set<UUID>()
+        var allBooks: [Lorebook] = []
+        let speakerCandidates: [UUID?] = session.characterIds.isEmpty ? [nil] : session.characterIds.map { Optional($0) }
+        for cid in speakerCandidates {
+            for book in activeLorebooks(for: session, speakerCharacterId: cid) where !seenBookIds.contains(book.id) {
+                seenBookIds.insert(book.id)
+                allBooks.append(book)
+            }
+        }
+        let primaryInitJSON = character(for: session.primaryCharacterId)?.initialVariablesJSON ?? ""
+        return MVUEngine.diagnose(
+            lorebooks: allBooks,
+            characterInitialJSON: primaryInitJSON,
+            messages: session.activeBranchMessages(),
+            currentStatDataJSON: session.chatVariables["stat_data"]
+        )
     }
 
     func character(for id: UUID?) -> CharacterCard? {

@@ -10,6 +10,8 @@ struct MessageBubbleView: View {
     var useListStyle: Bool = false
     var enableRichHTMLRendering: Bool = true
     var chatVariables: [String: String] = [:]
+    var messageFloorIndex: Int = 0
+    var lastMessageFloorIndex: Int = 0
     var autoContinueProgress: AutoContinueProgress? = nil
     var isGroupChat: Bool = false
     var totalGroupParticipants: Int = 1
@@ -29,6 +31,7 @@ struct MessageBubbleView: View {
     var onRewindKeepThis: (() -> Void)? = nil
     let onDelete: () -> Void
     let onPreviewImages: ([String], Int) -> Void
+    var onStatDataWrite: ((String) -> Void)? = nil
 
     @State private var showThinking: Bool = false
     @State private var showPrivateThought: Bool = false
@@ -152,7 +155,11 @@ struct MessageBubbleView: View {
                             lineSpacing: CGFloat(theme.lineSpacing),
                             customCSS: theme.customCSS,
                             chatVariables: chatVariables,
+                            messageFloorIndex: messageFloorIndex,
+                            lastMessageFloorIndex: lastMessageFloorIndex,
+                            messageSenderName: message.senderName,
                             heightCacheKey: mainWebHeightCacheKey,
+                            onStatDataWrite: onStatDataWrite,
                             measuredHeight: Binding(
                                 get: { effectiveMainWebHeight },
                                 set: { webViewHeight = $0 }
@@ -231,7 +238,11 @@ struct MessageBubbleView: View {
                                 lineSpacing: CGFloat(theme.lineSpacing),
                                 customCSS: theme.customCSS,
                                 chatVariables: chatVariables,
+                                messageFloorIndex: messageFloorIndex,
+                                lastMessageFloorIndex: lastMessageFloorIndex,
+                                messageSenderName: message.senderName,
                                 heightCacheKey: dedicatedWebHeightCacheKey,
+                                onStatDataWrite: onStatDataWrite,
                                 measuredHeight: Binding(
                                     get: { effectiveDedicatedWebHeight },
                                     set: { dedicatedHTMLHeight = $0 }

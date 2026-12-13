@@ -363,6 +363,33 @@ enum TavernFormatParser {
             depthPromptDepth = intValue(dp["depth"]) ?? 4
         }
 
+        // 4. Embedded Initial MVU / TavernHelper Variables (`extensions.tavern_helper.variables` / `extensions.variables` / `extensions.mvu`)
+        var initialVariablesJSON = ""
+        let varCandidates: [Any?] = [
+            (payloadExt["tavern_helper"] as? [String: Any])?["variables"],
+            (rootExt["tavern_helper"] as? [String: Any])?["variables"],
+            payloadExt["variables"],
+            rootExt["variables"],
+            payloadExt["mvu"],
+            rootExt["mvu"]
+        ]
+        for cand in varCandidates {
+            if let dict = cand as? [String: Any], !dict.isEmpty {
+                let unwrapped = (dict["stat_data"] as? [String: Any]) ?? dict
+                if let serialized = MVUEngine.serializeStatData(unwrapped) {
+                    initialVariablesJSON = serialized
+                    break
+                }
+            } else if let str = cand as? String,
+                      let parsed = MVUEngine.parseObjectFromLooseJSONOrYAML(str), !parsed.isEmpty {
+                let unwrapped = (parsed["stat_data"] as? [String: Any]) ?? parsed
+                if let serialized = MVUEngine.serializeStatData(unwrapped) {
+                    initialVariablesJSON = serialized
+                    break
+                }
+            }
+        }
+
         let card = CharacterCard(
             id: cardId,
             name: name,
@@ -383,6 +410,7 @@ enum TavernFormatParser {
             embeddedRegexIds: embeddedRegexScripts.map(\.id),
             depthPrompt: depthPrompt,
             depthPromptDepth: depthPromptDepth,
+            initialVariablesJSON: initialVariablesJSON,
             sourceSpec: specVersion,
             sourceFormat: sourceFormat
         )

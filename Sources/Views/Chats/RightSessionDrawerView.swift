@@ -1697,12 +1697,34 @@ private struct SessionGroupDirectorSheet: View {
 
                     Section {
                         Button {
+                            WebViewScriptDiagStore.shared.clear()
                             store.ensureMVUInitialized(forSessionId: sessionId, forceRecompute: true)
                             store.showToast("已重新解析 [InitVar] 并回放全楼层变量更新")
                         } label: {
                             Label("重新解析 [InitVar] 与状态栏变量", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.caption.weight(.semibold))
                                 .foregroundColor(TavoPalette.champagne)
+                        }
+
+                        let diagSummary = store.mvuDiagnosticsSummary(for: sessionId)
+                        if !diagSummary.isEmpty {
+                            Text(diagSummary)
+                                .font(.caption2.monospaced())
+                                .foregroundColor(TavoPalette.textSecondary)
+                        }
+
+                        let jsLogs = WebViewScriptDiagStore.shared.recentLogs()
+                        if !jsLogs.isEmpty {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("最近前端状态栏脚本诊断：")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(.orange)
+                                ForEach(jsLogs.suffix(3), id: \.self) { line in
+                                    Text("• \(line)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundColor(.orange.opacity(0.9))
+                                }
+                            }
                         }
 
                         if session.chatVariables.isEmpty {

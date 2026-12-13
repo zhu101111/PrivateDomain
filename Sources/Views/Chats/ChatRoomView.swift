@@ -92,6 +92,8 @@ struct ChatRoomView: View {
                                             useListStyle: session.useListStyle,
                                             enableRichHTMLRendering: session.enableRichHTMLRendering,
                                             chatVariables: msg.stateSnapshot?.chatVariables ?? session.chatVariables,
+                                            messageFloorIndex: globalIdx,
+                                            lastMessageFloorIndex: max(0, totalBranchCount - 1),
                                             autoContinueProgress: store.autoContinueProgressBySession[sessionId],
                                             isGroupChat: isGroup,
                                             totalGroupParticipants: groupChars.count,
@@ -138,6 +140,9 @@ struct ChatRoomView: View {
                                             },
                                             onPreviewImages: { files, idx in
                                                 previewGallery = (files, idx)
+                                            },
+                                            onStatDataWrite: { statJSON in
+                                                store.applyInteractiveStatDataWrite(in: sessionId, messageId: msg.id, statDataJSON: statJSON)
                                             }
                                         )
                                         .id(msg.id)
