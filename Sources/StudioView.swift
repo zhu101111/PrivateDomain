@@ -35,6 +35,7 @@ struct StudioView: View {
     @State private var writing = false
     @State private var continueSearch = false
     @State private var approve = false
+    @State private var approveForce = false
     @State private var runID = UUID()
     @State private var notice = ""
     @State private var requesting = false
@@ -60,7 +61,7 @@ struct StudioView: View {
                     investigation
                     if busy || !book.status.isEmpty || book.rounds > 0 { researchPanel }
                     sources
-                    if book.accepted || (book.status.isEmpty && !busy) || !draft.name.isEmpty { result }
+                    result
                 }
                 if !notice.isEmpty { Section { Text(notice).font(.callout).textSelection(.enabled) } }
             }
@@ -348,13 +349,26 @@ struct StudioView: View {
                     .disabled(config == nil || model.isEmpty || (busy && advice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 if !busy && book.ready && book.query == query {
                     Button("确认这份摘要，生成角色卡") { approve = true }
-                        .disabled(config == nil || model.isEmpty || !advice.isEmpty)
+                        .disabled(config == nil || model.isEmpty || !advice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .alert("确认人物和作品无误？", isPresented: $approve) {
                             Button("返回核对", role: .cancel) {}
                             Button("生成草稿") { investigate(resume: true, compose: true) }
                         } message: { Text("将向 \(URL(string: config?.baseURL ?? "")?.host ?? "") 提交摘要和建议，调用一次模型。生成成功后替换下方草稿。") }
-                } else if !busy && book.query != query {
-                    Text("线索已变化，请按新线索重新调查，或将修正写入建议栏。").font(.caption)
+                    if !advice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("建议栏有未提交内容，请先点击「继续查证 / 提交建议」或清空建议栏。").font(.caption).foregroundColor(.secondary)
+                    }
+                } else {
+                    if !busy && book.query != query {
+                        Text("线索已变化，请按新线索重新调查，或将修正写入建议栏。").font(.caption)
+                    }
+                    if !busy && (book.summary != nil || !book.sources.isEmpty || !book.notes.isEmpty || book.rounds > 0) {
+                        Button("按当前资料直接生成草稿") { approveForce = true }
+                            .disabled(config == nil || model.isEmpty)
+                            .alert("按当前资料直接生成草稿？", isPresented: $approveForce) {
+                                Button("继续核对", role: .cancel) {}
+                                Button("直接生成") { investigate(resume: true, compose: true, force: true) }
+                            } message: { Text("当前资料尚未完全通过交叉核对，将基于已收集的来源与摘要直接起草角色卡，未证实部分会保留在说明中。") }
+                    }
                 }
             }
         } header: { Text("调查进度与资料摘要") }
@@ -372,7 +386,7 @@ struct StudioView: View {
         if busy { pause() }
         continueSearch = true; requesting = true
     }
-    private func investigate(resume: Bool, compose: Bool = false) {
+    private func investigate(resume: Bool, compose: Bool = false, force: Bool = false) {
         guard let config, !busy else { return }
         let token = UUID()
         runID = token
@@ -385,7 +399,7 @@ struct StudioView: View {
             book.advice.append("线索更正为：" + query)
             book.query = query
         }
-        if !compose {
+        if !compose || force {
             let hint = advice.trimmingCharacters(in: .whitespacesAndNewlines)
             if !hint.isEmpty {
                 if let question = book.summary?.question, !question.isEmpty { book.advice.append("\(question) → \(hint)") }
@@ -416,7 +430,7 @@ struct StudioView: View {
             }
             do {
                 if compose {
-                    let result = try await StudioInvestigator.compose(initial, config: config, model: chosenModel, send: send)
+                    let result = try await StudioInvestigator.compose(initial, config: config, model: chosenModel, force: force, send: send)
                     guard token == runID else { return }
                     draft = result; book.accepted = true; book.status = "已生成草稿，请在下方编辑保存"
                 } else {

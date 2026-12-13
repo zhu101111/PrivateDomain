@@ -66,7 +66,11 @@ struct StudioResearch: Codable {
                     (dict["web_search_requests"] as? Int ?? 0) > 0 { draft.searched = true }
                 if let raw = dict["url"] as? String, let u = StudioItem.web(raw) {
                     if !draft.pages.contains(u), draft.pages.count < 32 { draft.pages.append(u) }
-                    let preview = ["title", "snippet", "cited_text"].compactMap { dict[$0] as? String }.joined(separator: " ")
+                    let preview = ["title", "snippet", "cited_text", "summary", "description", "content"]
+                        .compactMap { dict[$0] as? String }
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " ")
                     if preview.count > (excerpts[u]?.count ?? 0), !preview.isEmpty {
                         excerpts[u] = String(preview.prefix(600))
                     }

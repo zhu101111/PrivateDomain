@@ -84,4 +84,33 @@ final class StudioResearchTests: XCTestCase {
         XCTAssertTrue(decoded.1.searched)
         XCTAssertEqual(decoded.2.count,1)
     }
+
+    func testSingleRoundMultiDomainReadyAfterSecondRound() throws {
+        var b = StudioNotebook(query: "hero", requireImage: true)
+        let msg: [String:Any] = [
+            "content": "found",
+            "server_tool_calls": [["calls": [["kind": "search", "status": "completed", "sources": [
+                ["url": "https://a.example/1"],
+                ["url": "https://b.example/2", "summary": "bio"]
+            ]]]]]
+        ]
+        let first = try JSONSerialization.data(withJSONObject: ["choices": [["message": msg]]])
+        XCTAssertEqual(try b.add(first), 2)
+        XCTAssertEqual(try b.add(answer("dup", host: "a.example")), 0)
+        b.summary = .init(name: "hero", work: "book", facts: "facts [1][2]", doubts: "", confirmed: true, references: [1, 2], question: "", options: [], next: "")
+        XCTAssertTrue(b.ready)
+    }
+
+    func testForceComposeAndStreamLengthFinishReason() async throws {
+        var stream = StudioStream()
+        _ = try stream.accept(["choices": [["delta": ["content": #"{"name":"hero","description":"story"}"#], "finish_reason": "length"]]])
+        let data = try stream.finish()
+        var b = StudioNotebook(query: "hero")
+        _ = try b.add(answer("partial", host: "a.example"))
+        b.summary = .init(name: "hero", work: "book", facts: "partial [1]", doubts: "need more", confirmed: false, references: [1], question: "Confirm?", options: ["Yes", "No"], next: "more")
+        XCTAssertFalse(b.ready)
+        let card = try await StudioInvestigator.compose(b, config: connection, model: "test", force: true, send: { _ in data })
+        XCTAssertEqual(card.name, "hero")
+        XCTAssertEqual(card.description, "story")
+    }
 }

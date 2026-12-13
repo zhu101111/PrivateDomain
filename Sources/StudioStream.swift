@@ -18,7 +18,7 @@ struct StudioStream {
             if let list = d[key] as? [Object], !list.isEmpty { meta[key] = list }
         }
         if let reason = choice["finish_reason"] as? String {
-            guard reason == "stop" else { throw StudioResearch.Failure.format }
+            guard reason == "stop" || reason == "length" else { throw StudioResearch.Failure.format }
             complete = true
         }
         let piece = d["content"] as? String ?? ""
