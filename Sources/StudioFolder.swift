@@ -121,6 +121,7 @@ struct StudioSnapshot: Codable {
     let avatar: Data?
     let connection: UUID?
     let media: [String]
+    var notebook: StudioNotebook? = nil
     var savedAt = Date()
     private static var url: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("card-studio-v1.json")

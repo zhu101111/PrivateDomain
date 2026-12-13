@@ -1,0 +1,79 @@
+import Foundation
+
+struct StudioStream {
+    typealias Object = [String:Any]
+    var content = ""
+    var meta: Object = [:]
+    var usage: Object = [:]
+    var calls: [Object] = []
+    var complete = false
+    var lastUpdate = Date.distantPast
+    var lastPhase = ""
+    mutating func accept(_ chunk: Object) throws -> String? {
+        if chunk["error"] != nil { throw StudioResearch.Failure.format }
+        if let u = chunk["usage"] as? Object { usage = u }
+        guard let choice = (chunk["choices"] as? [Object])?.first else { return nil }
+        let d = choice["delta"] as? Object ?? [:]
+        for key in ["server_tool_calls","annotations","citations","search_results"] {
+            if let list = d[key] as? [Object], !list.isEmpty { meta[key] = list }
+        }
+        if let reason = choice["finish_reason"] as? String {
+            guard reason == "stop" else { throw StudioResearch.Failure.format }
+            complete = true
+        }
+        let piece = d["content"] as? String ?? ""
+        content += piece
+        if let e = choice["server_tool_event"] as? Object, let call = e["call"] as? Object {
+            let action = call["action"] as? Object ?? [:]
+            let terms = (action["queries"] as? [String])?.joined(separator: "、") ?? ""
+            if e["type"] as? String == "call_started" {
+                if !terms.isEmpty { return "正在搜「\(terms.prefix(140))」" }
+                if let raw = action["url"] as? String, let host = URL(string: raw)?.host { return "正在查阅 \(host)" }
+                return (call["kind"] as? String ?? "").contains("image") ? "正在以图搜图" : "已发起联网查询"
+            }
+            if e["type"] as? String == "call_completed" {
+                if call["status"] as? String == "failed" { return "此次查询失败，等待模型反馈" }
+                calls.append(call)
+                if let pages = call["sources"] as? [Object] {
+                    let hosts = pages.prefix(3).compactMap { ($0["url"] as? String).flatMap { URL(string: $0)?.host } }
+                    return "返回 \(pages.count) 条结果 · " + hosts.joined(separator: "、")
+                }
+                return "网页查阅完成"
+            }
+        }
+        let phase = !piece.isEmpty ? "正在整理回复" : ((d["reasoning_content"] as? String)?.isEmpty == false ? "模型正在分析" : "")
+        guard !phase.isEmpty, phase != lastPhase || Date().timeIntervalSince(lastUpdate) >= 2 else { return nil }
+        lastPhase = phase; lastUpdate = Date()
+        return piece.isEmpty ? phase : "\(phase) · 已收到 \(content.count) 字"
+    }
+    func finish() throws -> Data {
+        guard complete else { throw StudioResearch.Failure.format }
+        var message = meta
+        message["content"] = content
+        if message["server_tool_calls"] == nil && !calls.isEmpty { message["server_tool_calls"] = [["calls":calls]] }
+        return try JSONSerialization.data(withJSONObject: ["choices":[["message":message]], "usage":usage])
+    }
+    static func read(_ request: URLRequest, event: @escaping @MainActor (String) -> Void) async throws -> Data {
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(code) else { throw StudioResearch.Failure.http(code) }
+        var stream = StudioStream()
+        var json = ""
+        var sse = false
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            guard line.hasPrefix("data:") else {
+                if !sse && !line.hasPrefix(":") { json += line }
+                continue
+            }
+            sse = true
+            let raw = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw == "[DONE]" { break }
+            guard !raw.isEmpty else { continue }
+            if let chunk = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? Object,
+               let update = try stream.accept(chunk) { await event(update) }
+        }
+        if !sse && !json.isEmpty { return Data(json.utf8) }
+        return try stream.finish()
+    }
+}
