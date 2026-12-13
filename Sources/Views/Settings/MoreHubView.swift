@@ -21,6 +21,10 @@ struct MoreHubView: View {
                                 APIConnectionListView()
                             }
                             hairline
+                            navRow(icon: "wand.and.stars", title: "新对话默认模型与规则", detail: store.workspace.defaultSessionConfig.narrativePOV == .firstPerson ? "已自动记住" : "自定义") {
+                                GlobalSessionDefaultsView()
+                            }
+                            hairline
                             navRow(icon: "person.2", title: "角色库", detail: "\(store.workspace.characters.count) 位") {
                                 CharacterLibraryView(onStartSession: onStartSession)
                             }
@@ -436,6 +440,153 @@ private struct TrashBinView: View {
             Button("永久清空", role: .destructive) {
                 store.emptyTrash()
             }
+        }
+    }
+}
+
+struct GlobalSessionDefaultsView: View {
+    @EnvironmentObject private var store: TavernStore
+
+    private let contextChoices: [(label: String, tokens: Int?)] = [
+        ("跟随预设", nil),
+        ("16K", 16384),
+        ("32K", 32768),
+        ("64K", 65536),
+        ("128K", 131072),
+        ("200K", 200000)
+    ]
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("剧情生成默认 API", selection: Binding(
+                    get: { store.workspace.activeConnectionId },
+                    set: {
+                        store.workspace.activeConnectionId = $0
+                        store.workspace.activeRouteId = nil
+                        store.scheduleSave()
+                    }
+                )) {
+                    Text("自动选择首个可用").tag(UUID?.none)
+                    ForEach(store.workspace.apiConnections) { conn in
+                        Text("\(conn.name) (\(conn.modelName))").tag(Optional(conn.id))
+                    }
+                }
+
+                Picker("默认聊天预设", selection: Binding(
+                    get: { store.workspace.activePresetId },
+                    set: {
+                        store.workspace.activePresetId = $0
+                        store.scheduleSave()
+                    }
+                )) {
+                    Text("默认预设").tag(UUID?.none)
+                    ForEach(store.workspace.presets) { preset in
+                        Text(preset.name).tag(Optional(preset.id))
+                    }
+                }
+
+                Picker("默认叙事人称", selection: $store.workspace.defaultSessionConfig.narrativePOV) {
+                    ForEach(NarrativePOV.allCases, id: \.self) { pov in
+                        Text(pov.displayTitle).tag(pov)
+                    }
+                }
+            } header: {
+                Text("剧情生成与人称默认配置")
+            } footer: {
+                Text("新开任意单聊或群聊都会自动套用下方全套配置；在聊天右侧抽屉中调整模型、导演、HTML 或长记忆时也会自动同步记住。")
+            }
+
+            Section {
+                Picker("导演仲裁默认模型", selection: $store.workspace.defaultSessionConfig.directorConnectionId) {
+                    Text("跟随剧情主模型").tag(UUID?.none)
+                    ForEach(store.workspace.apiConnections) { conn in
+                        Text("\(conn.name) (\(conn.modelName))").tag(Optional(conn.id))
+                    }
+                }
+
+                Picker("群聊默认发言模式", selection: $store.workspace.defaultSessionConfig.speakingMode) {
+                    ForEach(GroupSpeakingMode.allCases, id: \.self) { mode in
+                        Text(mode.displayTitle).tag(mode)
+                    }
+                }
+
+                Stepper(
+                    "单轮最大 AI 连续接话：\(store.workspace.defaultSessionConfig.maxAutoTurns) 轮",
+                    value: $store.workspace.defaultSessionConfig.maxAutoTurns,
+                    in: 1...8
+                )
+            } header: {
+                Text("群聊导演默认配置")
+            }
+
+            Section {
+                Picker("HTML 渲染默认模型", selection: $store.workspace.defaultSessionConfig.htmlRendererConnectionId) {
+                    Text("不启用独立模型").tag(UUID?.none)
+                    ForEach(store.workspace.apiConnections) { conn in
+                        Text("\(conn.name) (\(conn.modelName))").tag(Optional(conn.id))
+                    }
+                }
+
+                if store.workspace.defaultSessionConfig.htmlRendererConnectionId != nil {
+                    Toggle("仅检测到客观场景线索时才请求", isOn: $store.workspace.defaultSessionConfig.htmlAutoPreFilterEnabled)
+                    Toggle("HTML 输出完毕后激发剧情模型继续写", isOn: $store.workspace.defaultSessionConfig.htmlTriggersStoryContinue)
+                }
+
+                Toggle("高级前端渲染（HTML / 状态栏）", isOn: $store.workspace.defaultSessionConfig.enableRichHTMLRendering)
+                Toggle("剥离历史 HTML 保护主模型上下文", isOn: $store.workspace.defaultSessionConfig.stripHTMLFromStoryContext)
+            } header: {
+                Text("HTML 渲染默认配置")
+            }
+
+            Section {
+                Toggle("默认启用长记忆", isOn: $store.workspace.defaultSessionConfig.longMemoryEnabled)
+                Picker("长记忆总结模型来源", selection: $store.workspace.defaultSessionConfig.memorySummaryModelSource) {
+                    ForEach(MemorySummaryModelSource.allCases, id: \.self) { src in
+                        Text(src.displayTitle).tag(src)
+                    }
+                }
+                if store.workspace.defaultSessionConfig.memorySummaryModelSource == .customConnection {
+                    Picker("指定长记忆 API", selection: $store.workspace.defaultSessionConfig.memorySummaryConnectionId) {
+                        Text("跟随剧情生成模型").tag(UUID?.none)
+                        ForEach(store.workspace.apiConnections) { conn in
+                            Text("\(conn.name) (\(conn.modelName))").tag(Optional(conn.id))
+                        }
+                    }
+                }
+                Stepper(
+                    "自动总结间隔：每 \(store.workspace.defaultSessionConfig.autoSummaryInterval) 轮",
+                    value: $store.workspace.defaultSessionConfig.autoSummaryInterval,
+                    in: 3...50
+                )
+            } header: {
+                Text("长记忆默认配置")
+            }
+
+            Section {
+                Picker("默认上下文窗口上限", selection: $store.workspace.defaultSessionConfig.maxContextTokensOverride) {
+                    ForEach(contextChoices, id: \.label) { item in
+                        Text(item.label).tag(item.tokens)
+                    }
+                }
+
+                Stepper(
+                    "默认长文目标字数：\((store.workspace.defaultSessionConfig.targetMinWordCountOverride ?? 0) == 0 ? "跟随预设/不限" : "\(store.workspace.defaultSessionConfig.targetMinWordCountOverride ?? 0) 字")",
+                    value: Binding(
+                        get: { store.workspace.defaultSessionConfig.targetMinWordCountOverride ?? 0 },
+                        set: { store.workspace.defaultSessionConfig.targetMinWordCountOverride = ($0 == 0 ? nil : $0) }
+                    ),
+                    in: 0...15000,
+                    step: 500
+                )
+            } header: {
+                Text("上下文与长文默认配置")
+            }
+        }
+        .navigationTitle("新对话默认配置")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            store.scheduleSave()
         }
     }
 }

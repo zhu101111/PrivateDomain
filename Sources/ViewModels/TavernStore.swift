@@ -905,18 +905,37 @@ final class TavernStore: ObservableObject {
             ))
         }
 
+        let d = workspace.defaultSessionConfig
         var session = ChatSession(
             title: character.displayName,
             characterIds: [character.id],
             isGroupChat: false,
             chatMode: .single,
+            speakingMode: d.speakingMode,
+            narrativePOV: d.narrativePOV,
+            maxAutoTurns: d.maxAutoTurns,
+            directorConnectionId: d.directorConnectionId,
             messages: initialMessages,
             presetId: character.defaultPresetId ?? workspace.activePresetId,
             apiConnectionId: workspace.activeConnectionId,
             apiRouteId: workspace.activeRouteId,
             personaId: workspace.activePersonaId,
             themeId: character.defaultThemeId ?? workspace.activeThemeId,
-            attachedLorebookIds: character.allBoundLorebookIds
+            attachedLorebookIds: character.allBoundLorebookIds,
+            longMemoryEnabled: d.longMemoryEnabled,
+            autoSummaryInterval: d.autoSummaryInterval,
+            memorySummaryModelSource: d.memorySummaryModelSource,
+            memorySummaryConnectionId: d.memorySummaryConnectionId,
+            memorySummaryPrompt: d.memorySummaryPrompt,
+            enableRichHTMLRendering: d.enableRichHTMLRendering,
+            htmlRendererConnectionId: d.htmlRendererConnectionId,
+            htmlRendererPrompt: d.htmlRendererPrompt,
+            htmlTriggersStoryContinue: d.htmlTriggersStoryContinue,
+            htmlAutoPreFilterEnabled: d.htmlAutoPreFilterEnabled,
+            stripHTMLFromStoryContext: d.stripHTMLFromStoryContext,
+            targetMinWordCountOverride: d.targetMinWordCountOverride,
+            maxAutoContinueRoundsOverride: d.maxAutoContinueRoundsOverride,
+            maxContextTokensOverride: d.maxContextTokensOverride
         )
         if !session.messages.isEmpty, let initSnap = session.initialStateSnapshot {
             session.messages[0].stateSnapshot = initSnap
@@ -968,13 +987,16 @@ final class TavernStore: ObservableObject {
 
         // Note: Do NOT dump individual characters' embeddedLorebookId into session.attachedLorebookIds;
         // each character's own embedded lorebook is isolated dynamically per speaker in `activeLorebooks(for:speakerCharacterId:)`.
+        let d = workspace.defaultSessionConfig
         var session = ChatSession(
             title: resolvedTitle,
             characterIds: characters.map { $0.id },
             isGroupChat: true,
             chatMode: .group,
-            speakingMode: .directorAuto,
-            maxAutoTurns: 3,
+            speakingMode: d.speakingMode,
+            narrativePOV: d.narrativePOV,
+            maxAutoTurns: d.maxAutoTurns,
+            directorConnectionId: d.directorConnectionId,
             sessionCharacters: initialStates,
             messages: initialMessages,
             presetId: workspace.activePresetId,
@@ -982,7 +1004,21 @@ final class TavernStore: ObservableObject {
             apiRouteId: workspace.activeRouteId,
             personaId: workspace.activePersonaId,
             themeId: workspace.activeThemeId,
-            attachedLorebookIds: []
+            attachedLorebookIds: [],
+            longMemoryEnabled: d.longMemoryEnabled,
+            autoSummaryInterval: d.autoSummaryInterval,
+            memorySummaryModelSource: d.memorySummaryModelSource,
+            memorySummaryConnectionId: d.memorySummaryConnectionId,
+            memorySummaryPrompt: d.memorySummaryPrompt,
+            enableRichHTMLRendering: d.enableRichHTMLRendering,
+            htmlRendererConnectionId: d.htmlRendererConnectionId,
+            htmlRendererPrompt: d.htmlRendererPrompt,
+            htmlTriggersStoryContinue: d.htmlTriggersStoryContinue,
+            htmlAutoPreFilterEnabled: d.htmlAutoPreFilterEnabled,
+            stripHTMLFromStoryContext: d.stripHTMLFromStoryContext,
+            targetMinWordCountOverride: d.targetMinWordCountOverride,
+            maxAutoContinueRoundsOverride: d.maxAutoContinueRoundsOverride,
+            maxContextTokensOverride: d.maxContextTokensOverride
         )
         if !session.messages.isEmpty, let initSnap = session.initialStateSnapshot {
             session.messages[0].stateSnapshot = initSnap
@@ -2574,10 +2610,64 @@ final class TavernStore: ObservableObject {
         scheduleSave()
     }
 
+    /// Persists a session's model, director, HTML, memory, POV, context & long-output settings as global defaults
+    /// so every newly created single or group chat inherits them automatically with zero repeated setup.
+    func syncGlobalDefaults(from sessionId: UUID, showFeedback: Bool = false) {
+        guard let session = workspace.sessions.first(where: { $0.id == sessionId }) else { return }
+        if let routeId = session.apiRouteId {
+            workspace.activeRouteId = routeId
+        } else if let connId = session.apiConnectionId {
+            workspace.activeConnectionId = connId
+            workspace.activeRouteId = nil
+        }
+        if let presetId = session.presetId {
+            workspace.activePresetId = presetId
+        }
+        if let personaId = session.personaId {
+            workspace.activePersonaId = personaId
+        }
+        if let themeId = session.themeId {
+            workspace.activeThemeId = themeId
+        }
+        workspace.defaultSessionConfig = SessionDefaultsConfig(
+            directorConnectionId: session.directorConnectionId,
+            speakingMode: session.speakingMode,
+            narrativePOV: session.narrativePOV,
+            maxAutoTurns: session.maxAutoTurns,
+            longMemoryEnabled: session.longMemoryEnabled,
+            autoSummaryInterval: session.autoSummaryInterval,
+            memorySummaryModelSource: session.memorySummaryModelSource,
+            memorySummaryConnectionId: session.memorySummaryConnectionId,
+            memorySummaryPrompt: session.memorySummaryPrompt,
+            enableRichHTMLRendering: session.enableRichHTMLRendering,
+            htmlRendererConnectionId: session.htmlRendererConnectionId,
+            htmlRendererPrompt: session.htmlRendererPrompt,
+            htmlTriggersStoryContinue: session.htmlTriggersStoryContinue,
+            htmlAutoPreFilterEnabled: session.htmlAutoPreFilterEnabled,
+            stripHTMLFromStoryContext: session.stripHTMLFromStoryContext,
+            targetMinWordCountOverride: session.targetMinWordCountOverride,
+            maxAutoContinueRoundsOverride: session.maxAutoContinueRoundsOverride,
+            maxContextTokensOverride: session.maxContextTokensOverride
+        )
+        scheduleSave()
+        if showFeedback {
+            showToast("已将当前剧情/导演/HTML/长记忆全套配置设为新对话默认")
+        }
+    }
+
     func deleteConnection(id: UUID) {
         workspace.apiConnections.removeAll(where: { $0.id == id })
         if workspace.activeConnectionId == id {
             workspace.activeConnectionId = workspace.apiConnections.first?.id
+        }
+        if workspace.defaultSessionConfig.directorConnectionId == id {
+            workspace.defaultSessionConfig.directorConnectionId = nil
+        }
+        if workspace.defaultSessionConfig.htmlRendererConnectionId == id {
+            workspace.defaultSessionConfig.htmlRendererConnectionId = nil
+        }
+        if workspace.defaultSessionConfig.memorySummaryConnectionId == id {
+            workspace.defaultSessionConfig.memorySummaryConnectionId = nil
         }
         scheduleSave()
     }

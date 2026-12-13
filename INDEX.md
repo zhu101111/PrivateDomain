@@ -3,7 +3,7 @@
 - **项目名称**：私人邻域（`PrivateDomain`）
 - **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
 - **最后更新**：2026-12-13
-- **当前版本**：`2.0.9` (Build `18`)
+- **当前版本**：`2.0.10` (Build `19`)
 - **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
 
 ## 目录与关键文件
@@ -17,6 +17,6 @@
 | `Sources/ViewModels/TavernStore.swift` | `@MainActor` 全局状态中心（异步冷启动、全格式导入、单聊/群聊流式与导演自动编排、事务安全完整回溯 Rewind） | 原件 |
 | `Sources/Views/` | 4 Tab 原生 SwiftUI 界面（对话 / 角色 / 工坊 / 设置） | 原件 |
 | `Sources/Resources/Assets.xcassets/` | 1024×1024 纯 RGB 无 Alpha 应用图标与主题色 | 原件 |
-| `Tests/` | 格式解析、酒馆引擎、多角色群聊物理隔离/场景精确人数与晚入场防泄漏/导演特征档案与硬拦截、第一人称强制锁定、前置导演 HTML 净化、实时状态栏正则与 MVU（`[InitVar]`/`<UpdateVariable>`/`<StatusPlaceHolderImpl/>`）桥接、WebView 高度防跳顶及完整回溯单元测试（63 个 XCTest 用例） | 原件 |
+| `Tests/` | 格式解析、酒馆引擎、多角色群聊物理隔离/场景精确人数与晚入场防泄漏/导演特征档案与硬拦截、第一人称强制锁定、前置导演 HTML 净化、实时状态栏正则与 MVU（`[InitVar]`/`<UpdateVariable>`/`<StatusPlaceHolderImpl/>`）桥接、WebView 高度防跳顶及完整回溯单元测试（64 个 XCTest 用例） | 原件 |
 | `.github/workflows/build-ipa.yml` | `macos-15` 全自动单测、Release 构建、`Info.plist` 门禁校验与无签名 `.ipa` 打包 | 原件 |
 | `build/PrivateDomain-unsigned.ipa` | 云编译产出的无签名侧载安装包 | 可重跑生成 |

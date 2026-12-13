@@ -97,6 +97,90 @@ struct ChatTheme: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+/// Persistent global defaults automatically inherited by every newly created single or group chat session.
+struct SessionDefaultsConfig: Codable, Hashable, Sendable {
+    var directorConnectionId: UUID?
+    var speakingMode: GroupSpeakingMode
+    var narrativePOV: NarrativePOV
+    var maxAutoTurns: Int
+    var longMemoryEnabled: Bool
+    var autoSummaryInterval: Int
+    var memorySummaryModelSource: MemorySummaryModelSource
+    var memorySummaryConnectionId: UUID?
+    var memorySummaryPrompt: String
+    var enableRichHTMLRendering: Bool
+    var htmlRendererConnectionId: UUID?
+    var htmlRendererPrompt: String
+    var htmlTriggersStoryContinue: Bool
+    var htmlAutoPreFilterEnabled: Bool
+    var stripHTMLFromStoryContext: Bool
+    var targetMinWordCountOverride: Int?
+    var maxAutoContinueRoundsOverride: Int?
+    var maxContextTokensOverride: Int?
+
+    init(
+        directorConnectionId: UUID? = nil,
+        speakingMode: GroupSpeakingMode = .directorAuto,
+        narrativePOV: NarrativePOV = .firstPerson,
+        maxAutoTurns: Int = 3,
+        longMemoryEnabled: Bool = true,
+        autoSummaryInterval: Int = 10,
+        memorySummaryModelSource: MemorySummaryModelSource = .storyModel,
+        memorySummaryConnectionId: UUID? = nil,
+        memorySummaryPrompt: String = ChatSession.defaultMemorySummaryPrompt,
+        enableRichHTMLRendering: Bool = true,
+        htmlRendererConnectionId: UUID? = nil,
+        htmlRendererPrompt: String = ChatSession.defaultHTMLRendererPrompt,
+        htmlTriggersStoryContinue: Bool = false,
+        htmlAutoPreFilterEnabled: Bool = true,
+        stripHTMLFromStoryContext: Bool = true,
+        targetMinWordCountOverride: Int? = nil,
+        maxAutoContinueRoundsOverride: Int? = nil,
+        maxContextTokensOverride: Int? = nil
+    ) {
+        self.directorConnectionId = directorConnectionId
+        self.speakingMode = speakingMode
+        self.narrativePOV = narrativePOV
+        self.maxAutoTurns = max(1, min(10, maxAutoTurns))
+        self.longMemoryEnabled = longMemoryEnabled
+        self.autoSummaryInterval = autoSummaryInterval
+        self.memorySummaryModelSource = memorySummaryModelSource
+        self.memorySummaryConnectionId = memorySummaryConnectionId
+        self.memorySummaryPrompt = memorySummaryPrompt
+        self.enableRichHTMLRendering = enableRichHTMLRendering
+        self.htmlRendererConnectionId = htmlRendererConnectionId
+        self.htmlRendererPrompt = htmlRendererPrompt
+        self.htmlTriggersStoryContinue = htmlTriggersStoryContinue
+        self.htmlAutoPreFilterEnabled = htmlAutoPreFilterEnabled
+        self.stripHTMLFromStoryContext = stripHTMLFromStoryContext
+        self.targetMinWordCountOverride = targetMinWordCountOverride
+        self.maxAutoContinueRoundsOverride = maxAutoContinueRoundsOverride
+        self.maxContextTokensOverride = maxContextTokensOverride
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.directorConnectionId = try c.decodeIfPresent(UUID.self, forKey: .directorConnectionId)
+        self.speakingMode = try c.decodeIfPresent(GroupSpeakingMode.self, forKey: .speakingMode) ?? .directorAuto
+        self.narrativePOV = try c.decodeIfPresent(NarrativePOV.self, forKey: .narrativePOV) ?? .firstPerson
+        self.maxAutoTurns = max(1, min(10, try c.decodeIfPresent(Int.self, forKey: .maxAutoTurns) ?? 3))
+        self.longMemoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .longMemoryEnabled) ?? true
+        self.autoSummaryInterval = try c.decodeIfPresent(Int.self, forKey: .autoSummaryInterval) ?? 10
+        self.memorySummaryModelSource = try c.decodeIfPresent(MemorySummaryModelSource.self, forKey: .memorySummaryModelSource) ?? .storyModel
+        self.memorySummaryConnectionId = try c.decodeIfPresent(UUID.self, forKey: .memorySummaryConnectionId)
+        self.memorySummaryPrompt = try c.decodeIfPresent(String.self, forKey: .memorySummaryPrompt) ?? ChatSession.defaultMemorySummaryPrompt
+        self.enableRichHTMLRendering = try c.decodeIfPresent(Bool.self, forKey: .enableRichHTMLRendering) ?? true
+        self.htmlRendererConnectionId = try c.decodeIfPresent(UUID.self, forKey: .htmlRendererConnectionId)
+        self.htmlRendererPrompt = try c.decodeIfPresent(String.self, forKey: .htmlRendererPrompt) ?? ChatSession.defaultHTMLRendererPrompt
+        self.htmlTriggersStoryContinue = try c.decodeIfPresent(Bool.self, forKey: .htmlTriggersStoryContinue) ?? false
+        self.htmlAutoPreFilterEnabled = try c.decodeIfPresent(Bool.self, forKey: .htmlAutoPreFilterEnabled) ?? true
+        self.stripHTMLFromStoryContext = try c.decodeIfPresent(Bool.self, forKey: .stripHTMLFromStoryContext) ?? true
+        self.targetMinWordCountOverride = try c.decodeIfPresent(Int.self, forKey: .targetMinWordCountOverride)
+        self.maxAutoContinueRoundsOverride = try c.decodeIfPresent(Int.self, forKey: .maxAutoContinueRoundsOverride)
+        self.maxContextTokensOverride = try c.decodeIfPresent(Int.self, forKey: .maxContextTokensOverride)
+    }
+}
+
 struct TavernWorkspaceData: Codable, Sendable {
     var schemaVersion: Int
     var characters: [CharacterCard]
@@ -121,6 +205,7 @@ struct TavernWorkspaceData: Codable, Sendable {
     var activeThemeId: UUID?
     var autoCollapseThinking: Bool
     var showTokenCounter: Bool
+    var defaultSessionConfig: SessionDefaultsConfig
 
     init(
         schemaVersion: Int = 2,
@@ -145,7 +230,8 @@ struct TavernWorkspaceData: Codable, Sendable {
         activePersonaId: UUID? = nil,
         activeThemeId: UUID? = nil,
         autoCollapseThinking: Bool = true,
-        showTokenCounter: Bool = true
+        showTokenCounter: Bool = true,
+        defaultSessionConfig: SessionDefaultsConfig = SessionDefaultsConfig()
     ) {
         self.schemaVersion = schemaVersion
         self.characters = characters
@@ -170,6 +256,7 @@ struct TavernWorkspaceData: Codable, Sendable {
         self.activeThemeId = activeThemeId
         self.autoCollapseThinking = autoCollapseThinking
         self.showTokenCounter = showTokenCounter
+        self.defaultSessionConfig = defaultSessionConfig
     }
 
     init(from decoder: Decoder) throws {
@@ -197,6 +284,7 @@ struct TavernWorkspaceData: Codable, Sendable {
         self.activeThemeId = try c.decodeIfPresent(UUID.self, forKey: .activeThemeId)
         self.autoCollapseThinking = try c.decodeIfPresent(Bool.self, forKey: .autoCollapseThinking) ?? true
         self.showTokenCounter = try c.decodeIfPresent(Bool.self, forKey: .showTokenCounter) ?? true
+        self.defaultSessionConfig = try c.decodeIfPresent(SessionDefaultsConfig.self, forKey: .defaultSessionConfig) ?? SessionDefaultsConfig()
     }
 }
 

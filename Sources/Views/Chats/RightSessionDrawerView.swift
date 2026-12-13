@@ -320,6 +320,7 @@ private struct SessionPersonaPickerSheet: View {
                     Button {
                         if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
                             store.workspace.sessions[idx].personaId = persona.id
+                            store.workspace.activePersonaId = persona.id
                             store.scheduleSave()
                         }
                         Haptics.selection()
@@ -393,6 +394,7 @@ private struct SessionAPIPickerSheet: View {
                                 if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
                                     store.workspace.sessions[idx].apiRouteId = route.id
                                     store.workspace.sessions[idx].apiConnectionId = nil
+                                    store.workspace.activeRouteId = route.id
                                     store.scheduleSave()
                                 }
                                 Haptics.selection()
@@ -428,6 +430,8 @@ private struct SessionAPIPickerSheet: View {
                             if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
                                 store.workspace.sessions[idx].apiConnectionId = conn.id
                                 store.workspace.sessions[idx].apiRouteId = nil
+                                store.workspace.activeConnectionId = conn.id
+                                store.workspace.activeRouteId = nil
                                 store.scheduleSave()
                             }
                             Haptics.selection()
@@ -502,6 +506,7 @@ private struct SessionPresetPickerSheet: View {
                     Button {
                         if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
                             store.workspace.sessions[idx].presetId = preset.id
+                            store.workspace.activePresetId = preset.id
                             store.scheduleSave()
                         }
                         Haptics.selection()
@@ -1016,9 +1021,10 @@ private struct SessionLongMemorySheet: View {
                         }
                     }
 
-                    ChampagnePillButton(title: "保存长记忆") {
+                    ChampagnePillButton(title: "保存长记忆（同步设为新对话默认）") {
                         store.saveManualMemorySummary(in: sessionId, content: store.workspace.sessions[idx].memorySummary)
-                        store.showToast("长记忆已保存并绑定当前楼层")
+                        store.syncGlobalDefaults(from: sessionId)
+                        store.showToast("长记忆已保存，模型与间隔已记住为新对话默认")
                         dismiss()
                     }
                     .padding(.horizontal, 24)
@@ -1028,7 +1034,10 @@ private struct SessionLongMemorySheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarLeading) {
-                        Button("关闭") { dismiss() }
+                        Button("关闭") {
+                            store.syncGlobalDefaults(from: sessionId)
+                            dismiss()
+                        }
                     }
                 }
             }
@@ -1341,9 +1350,9 @@ private struct SessionLongOutputRenderSheet: View {
                         }
                     }
 
-                    ChampagnePillButton(title: "保存并生效") {
-                        store.scheduleSave()
-                        store.showToast("已更新渲染与长文多次请求配置")
+                    ChampagnePillButton(title: "保存并同步为新对话默认") {
+                        store.syncGlobalDefaults(from: sessionId)
+                        store.showToast("已更新并记住为新对话默认渲染/长文配置")
                         dismiss()
                     }
                     .padding(.horizontal, 24)
@@ -1353,7 +1362,10 @@ private struct SessionLongOutputRenderSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarLeading) {
-                        Button("关闭") { dismiss() }
+                        Button("关闭") {
+                            store.syncGlobalDefaults(from: sessionId)
+                            dismiss()
+                        }
                     }
                 }
             }
@@ -1415,6 +1427,7 @@ private struct SessionContextInspectorSheet: View {
                                     let active = store.workspace.sessions[idx].maxContextTokensOverride == item.tokens
                                     Button {
                                         store.workspace.sessions[idx].maxContextTokensOverride = item.tokens
+                                        store.workspace.defaultSessionConfig.maxContextTokensOverride = item.tokens
                                         store.scheduleSave()
                                         Haptics.selection()
                                     } label: {
@@ -1718,10 +1731,13 @@ private struct SessionGroupDirectorSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button("完成") {
-                            store.scheduleSave()
+                            store.syncGlobalDefaults(from: sessionId)
                             dismiss()
                         }
                     }
+                }
+                .onDisappear {
+                    store.syncGlobalDefaults(from: sessionId)
                 }
             }
         }

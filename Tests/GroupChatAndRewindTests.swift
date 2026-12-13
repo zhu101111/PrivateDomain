@@ -1308,4 +1308,69 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(MVUEngine.resolvePath("姜来.好感度", in: applied.updated), "20")
         XCTAssertEqual(MVUEngine.resolvePath("姜来.念念说", in: applied.updated), "他真的说相信我！")
     }
+
+    @MainActor
+    func testGlobalSessionDefaultsPersistAndAutoApplyToNewSingleAndGroupChats() throws {
+        let store = TavernStore()
+        let storyConn = APIConnection(name: "主剧情模型", modelName: "deepseek-chat")
+        let directorConn = APIConnection(name: "快导演模型", modelName: "gemini-2.5-flash")
+        let htmlConn = APIConnection(name: "独立HTML模型", modelName: "deepseek-html")
+        let memoryConn = APIConnection(name: "长记忆模型", modelName: "qwen-long")
+        store.workspace.apiConnections = [storyConn, directorConn, htmlConn, memoryConn]
+
+        let alice = CharacterCard(name: "姜来")
+        let bob = CharacterCard(name: "星澜")
+        store.workspace.characters = [alice, bob]
+
+        // Configure inside an existing session and sync to global defaults
+        let first = store.createSession(for: alice)
+        if let idx = store.workspace.sessions.firstIndex(where: { $0.id == first.id }) {
+            store.workspace.sessions[idx].apiConnectionId = storyConn.id
+            store.workspace.sessions[idx].directorConnectionId = directorConn.id
+            store.workspace.sessions[idx].htmlRendererConnectionId = htmlConn.id
+            store.workspace.sessions[idx].htmlTriggersStoryContinue = true
+            store.workspace.sessions[idx].memorySummaryModelSource = .customConnection
+            store.workspace.sessions[idx].memorySummaryConnectionId = memoryConn.id
+            store.workspace.sessions[idx].autoSummaryInterval = 6
+            store.workspace.sessions[idx].speakingMode = .roundRobin
+            store.workspace.sessions[idx].maxAutoTurns = 5
+            store.workspace.sessions[idx].narrativePOV = .thirdPersonLimited
+            store.workspace.sessions[idx].maxContextTokensOverride = 131072
+            store.workspace.sessions[idx].targetMinWordCountOverride = 3000
+        }
+        store.syncGlobalDefaults(from: first.id)
+
+        // Newly created Single Chat automatically inherits ALL defaults
+        let newSingle = store.createSession(for: bob)
+        XCTAssertEqual(newSingle.apiConnectionId, storyConn.id)
+        XCTAssertEqual(newSingle.directorConnectionId, directorConn.id)
+        XCTAssertEqual(newSingle.htmlRendererConnectionId, htmlConn.id)
+        XCTAssertTrue(newSingle.htmlTriggersStoryContinue)
+        XCTAssertEqual(newSingle.memorySummaryModelSource, .customConnection)
+        XCTAssertEqual(newSingle.memorySummaryConnectionId, memoryConn.id)
+        XCTAssertEqual(newSingle.autoSummaryInterval, 6)
+        XCTAssertEqual(newSingle.narrativePOV, .thirdPersonLimited)
+        XCTAssertEqual(newSingle.maxContextTokensOverride, 131072)
+        XCTAssertEqual(newSingle.targetMinWordCountOverride, 3000)
+
+        // Newly created Group Chat also inherits ALL defaults
+        let newGroup = store.createGroupSession(title: "自动继承测试群", characters: [alice, bob])
+        XCTAssertEqual(newGroup.apiConnectionId, storyConn.id)
+        XCTAssertEqual(newGroup.directorConnectionId, directorConn.id)
+        XCTAssertEqual(newGroup.htmlRendererConnectionId, htmlConn.id)
+        XCTAssertEqual(newGroup.speakingMode, .roundRobin)
+        XCTAssertEqual(newGroup.maxAutoTurns, 5)
+        XCTAssertEqual(newGroup.memorySummaryConnectionId, memoryConn.id)
+
+        // Codable round-trip preserves defaultSessionConfig
+        let encoded = try JSONEncoder().encode(store.workspace)
+        let decoded = try JSONDecoder().decode(TavernWorkspaceData.self, from: encoded)
+        XCTAssertEqual(decoded.defaultSessionConfig.directorConnectionId, directorConn.id)
+        XCTAssertEqual(decoded.defaultSessionConfig.htmlRendererConnectionId, htmlConn.id)
+        XCTAssertEqual(decoded.defaultSessionConfig.memorySummaryConnectionId, memoryConn.id)
+
+        // Deleting a connection cleanly clears dangling default IDs
+        store.deleteConnection(id: directorConn.id)
+        XCTAssertNil(store.workspace.defaultSessionConfig.directorConnectionId)
+    }
 }
