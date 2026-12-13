@@ -91,7 +91,7 @@ struct MessageBubbleView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundColor(isUser ? TavoPalette.plumMuted : accentColor)
                         if isGroupChat {
-                            Text(message.sceneId == "default" ? "默认场景" : message.sceneId)
+                            Text(ChatSession.displayName(forScene: message.sceneId))
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(TavoPalette.textSecondary)
                                 .padding(.horizontal, 6)

@@ -26,11 +26,28 @@ enum ContextProjector {
         // 1. Walk parentId chain from active leaf to root
         let branchHistory = session.activeBranchMessages().filter { !$0.isHiddenFromPrompt }
 
-        // 2. Physical hard visibility filter (target character ONLY sees messages where it is in visibleTo)
+        // 2. Physical hard visibility filter (target character ONLY sees messages where it is in visibleTo).
+        // In group chat, messages with empty visibleTo are NEVER leaked to everyone; single chat retains legacy fallback.
         let physicallyVisibleHistory: [ChatMessage] = branchHistory.filter { msg in
-            if msg.visibleTo.isEmpty { return true } // Backward compat for legacy messages
+            if msg.visibleTo.isEmpty { return !isGroup }
             return msg.visibleTo.contains(targetCharId)
         }
+        let missedEarlierHistory = isGroup && (physicallyVisibleHistory.count < branchHistory.count)
+
+        // Isolate long-term memory summary so late-joining / previously absent characters NEVER learn unwitnessed earlier turns!
+        let safeMemorySummary: String = {
+            guard session.longMemoryEnabled else { return "" }
+            if !isGroup || !missedEarlierHistory {
+                return session.memorySummary
+            }
+            for rec in session.memoryRecords.reversed() {
+                if let srcId = rec.sourceMsgId,
+                   session.hasWitnessedEntireBranchPrefix(characterId: targetCharacter.id, upToMessageId: srcId) {
+                    return rec.content
+                }
+            }
+            return ""
+        }()
 
         let lastMsg = physicallyVisibleHistory.last?.content ?? ""
         let lastUserMsg = physicallyVisibleHistory.last(where: { $0.role == .user })?.content ?? ""
@@ -87,6 +104,7 @@ enum ContextProjector {
                 persona: persona,
                 session: session,
                 constantLoreText: constantLoreText,
+                safeMemorySummary: safeMemorySummary,
                 macroCtx: &macroCtx
             )
             let trimmed = resolvedText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -178,15 +196,15 @@ enum ContextProjector {
 
         if isGroup {
             let sceneName = targetState.currentScene
-            let sceneLabel = (sceneName == "default") ? "默认场景" : sceneName
-            // Subjective 2nd-person sensory perception: list ONLY OTHER people in front of targetCharacter (never list self like a GM table)
+            let sceneLabel = ChatSession.displayName(forScene: sceneName)
+            // Subjective 2nd-person sensory perception with explicit closed-world headcount lock
             let otherPresentCharacters = groupCharacters.filter { card in
                 guard card.id != targetCharacter.id else { return false }
                 let st = session.characterState(for: card.id)
-                return st.isActive && st.status == .alive && st.currentScene == sceneName
+                return st.isActive && st.status == .alive && st.currentScene == sceneName && sceneName != ChatSession.offStageSceneId
             }
             var othersInView = otherPresentCharacters.map(\.displayName)
-            if session.userCurrentScene == sceneName {
+            if session.userCurrentScene == sceneName && sceneName != ChatSession.offStageSceneId {
                 othersInView.insert(persona.name, at: 0)
             }
             let absentNote = groupCharacters.compactMap { card -> String? in
@@ -200,12 +218,24 @@ enum ContextProjector {
                 }
                 return nil
             }
+            let totalPresentHeadcount = 1 + othersInView.count
+            let allPresentNames = ([targetCharacter.displayName + "（你自己）"] + othersInView).joined(separator: "、")
             let othersText = othersInView.isEmpty ? "此刻房间里只有你自己" : othersInView.joined(separator: "、")
-            var sceneBrief = "[你的当前主观感知]\n你（\(targetCharacter.displayName)）当前所在位置：\(sceneLabel)\n此刻在你眼前同处一室的人：\(othersText)"
+            var sceneBrief = """
+            [你的当前主观感知 · 封闭场景人数锁定]
+            你（\(targetCharacter.displayName)）当前所在位置：\(sceneLabel)
+            当前场景「\(sceneLabel)」精确人数：共 \(totalPresentHeadcount) 人在场（\(allPresentNames)）。
+            此刻在你眼前同处一室的人：\(othersText)。
+            除此之外，当前场景没有任何其他人在场！严禁凭空假设不在场的人在旁边听见或插话。
+            """
             if !absentNote.isEmpty {
                 sceneBrief += "\n同场景失去行动能力的人：\(absentNote.joined(separator: "、"))"
             }
-            sceneBrief += "\n（你只能听见和看见眼前这些人的言行，对其他房间发生的事以及他人的内心想法一无所知。）"
+            if missedEarlierHistory {
+                sceneBrief += "\n【严格入场信息隔离】你之前并不在场，你只亲眼见证了下方提供给你的对话片段。严禁假装知道或提及你到场之前发生过的任何对话、事件或秘密！"
+            } else {
+                sceneBrief += "\n（你只能听见和看见眼前这些人的言行，对其他房间发生的事以及他人的内心想法一无所知。）"
+            }
             dynamicSections.append(sceneBrief)
         }
 
@@ -379,6 +409,7 @@ enum ContextProjector {
         persona: UserPersona,
         session: ChatSession,
         constantLoreText: String,
+        safeMemorySummary: String,
         macroCtx: inout MacroContext
     ) -> String {
         switch block.kind {
@@ -407,8 +438,8 @@ enum ContextProjector {
             return "[对话示例]\n" + MacroEngine.render(character.messageExample, context: &macroCtx)
         case .memorySummary:
             guard session.longMemoryEnabled,
-                  !session.memorySummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
-            return "[长记忆与剧情总结]\n" + MacroEngine.render(session.memorySummary, context: &macroCtx)
+                  !safeMemorySummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+            return "[长记忆与剧情总结]\n" + MacroEngine.render(safeMemorySummary, context: &macroCtx)
         case .postHistoryInstructions:
             let cardPHI = character.postHistoryInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
             let combined = [block.content, cardPHI].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n")

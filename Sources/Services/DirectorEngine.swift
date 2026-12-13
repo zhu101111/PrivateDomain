@@ -127,7 +127,10 @@ enum GroupTurnGuard {
             break
         }
         if let requiredScene = activeScene, state.currentScene != requiredScene {
-            return TurnGuardVerdict(allowed: false, blockReason: "「\(characterName)」当前在「\(state.currentScene)」，不在当前场景「\(requiredScene)」。")
+            return TurnGuardVerdict(
+                allowed: false,
+                blockReason: "「\(characterName)」当前在「\(ChatSession.displayName(forScene: state.currentScene))」，不在当前场景「\(ChatSession.displayName(forScene: requiredScene))」。"
+            )
         }
         return TurnGuardVerdict(allowed: true, blockReason: nil)
     }
@@ -160,6 +163,7 @@ enum GroupTurnGuard {
         activeScene: String
     ) -> UUID? {
         // 1. Apply status changes (alive / unconscious / dead / muted)
+        let oldUserScene = session.userCurrentScene
         for change in decision.statusChanges {
             guard let cid = resolveCharacterId(change.charId, characters: characters),
                   let idx = session.sessionCharacters.firstIndex(where: { $0.characterId == cid }) else {
@@ -169,15 +173,17 @@ enum GroupTurnGuard {
             session.sessionCharacters[idx].lastStatusReason = change.reason
         }
 
-        // 2. Apply scene changes (including "user")
+        // 2. Apply scene changes (including "user" and off-stage "__offstage__")
         for move in decision.sceneChanges {
-            let targetScene = move.newScene.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetScene = ChatSession.normalizeSceneInput(move.newScene)
             guard !targetScene.isEmpty else { continue }
-            if !session.knownScenes.contains(targetScene) {
+            if targetScene != ChatSession.offStageSceneId && !session.knownScenes.contains(targetScene) {
                 session.knownScenes.append(targetScene)
             }
             if move.charId.lowercased() == "user" {
-                session.userCurrentScene = targetScene
+                if targetScene != ChatSession.offStageSceneId {
+                    session.userCurrentScene = targetScene
+                }
             } else if let cid = resolveCharacterId(move.charId, characters: characters),
                       let idx = session.sessionCharacters.firstIndex(where: { $0.characterId == cid }) {
                 session.sessionCharacters[idx].currentScene = targetScene
@@ -187,9 +193,14 @@ enum GroupTurnGuard {
             }
         }
 
-        // 3. Apply visibility_overrides & persist post-settlement state_snapshot onto the message
+        // 3. Apply visibility_overrides OR recompute visibleTo on scene/status changes so absent characters NEVER leak current turn!
+        let userMoved = (session.userCurrentScene != oldUserScene)
+        let resolvedActiveScene = userMoved ? session.userCurrentScene : activeScene
         let snapshot = session.captureCurrentStateSnapshot()
         if let mIdx = session.messages.firstIndex(where: { $0.id == settledMessageId }) {
+            if userMoved && session.messages[mIdx].senderId == "user" {
+                session.messages[mIdx].sceneId = session.userCurrentScene
+            }
             if !decision.visibilityOverrides.isEmpty {
                 var resolvedVis: [String] = ["user"]
                 for rawId in decision.visibilityOverrides {
@@ -201,18 +212,26 @@ enum GroupTurnGuard {
                     }
                 }
                 session.messages[mIdx].visibleTo = resolvedVis
+            } else if !decision.sceneChanges.isEmpty || !decision.statusChanges.isEmpty {
+                let msgScene = session.messages[mIdx].sceneId
+                var recomputedVis = session.visibleParticipantIds(inScene: msgScene)
+                let senderId = session.messages[mIdx].senderId
+                if senderId != "user" && senderId != "system" && !senderId.isEmpty && !recomputedVis.contains(senderId) {
+                    recomputedVis.append(senderId)
+                }
+                session.messages[mIdx].visibleTo = recomputedVis
             }
             session.messages[mIdx].stateSnapshot = snapshot
         }
 
-        // 4. Hard-guard suggested next speaker
+        // 4. Hard-guard suggested next speaker against post-move scene
         guard !decision.stopTurn, let rawNext = decision.suggestedNextSpeaker else {
             return nil
         }
         guard let nextId = resolveCharacterId(rawNext, characters: characters) else {
             return nil
         }
-        let verdict = canSpeak(characterId: nextId, in: session, activeScene: activeScene)
+        let verdict = canSpeak(characterId: nextId, in: session, activeScene: resolvedActiveScene)
         return verdict.allowed ? nextId : nil
     }
 }
@@ -226,12 +245,15 @@ enum DirectorEngine {
 
     【严格规则】
     1. **隐含特征精准匹配（极其重要）**：请逐词仔细比对最新消息中提到的外貌细节（发色、瞳色、呆毛、身高、身材）、服饰配饰（耳机、校服、发卡、外套）、身份职业、性格口癖、道具或历史关系与每位角色的【特征档案】。即使玩家没有直呼角色名字，只要说出了某个角色的隐含特征或暗示，就必须精准锁定该角色作为 `suggested_next_speaker`，并在 `speaker_reason` 中写明匹配依据！
-    2. 严禁推荐 status 不是 alive（已死亡/昏迷/禁言）或不在当前场景的角色发言。
-    3. 当玩家刚刚发言且当前场景有存活角色时，一般应选出最贴合玩家意图/特征线索的在场存活角色回复（`stop_turn: false`）；当某位 AI 角色刚刚说完且没有明确追问/点名/冲突引发另一位角色接话时，设 `"stop_turn": true` 且 `"suggested_next_speaker": null` 交还给玩家。
-    4. 必须严格返回合法 JSON 对象，字段如下（先写 `speaker_reason` 推理匹配依据，再填 `suggested_next_speaker`）：
+    2. **当前场景人数与进出场精准仲裁（极其重要）**：严格核对【当前场景在场人员】与【当前不在场人员】两份名单及精确人数：
+       - 若最新剧情表明某角色已离开当前场景或本来就不在此处（如“只有我和A在教室”“B回家了/在走廊”），必须通过 `scene_changes` 将其移至对应新场景名或 `"__offstage__"`（场外），后端会立即物理隔离其消息可见性；
+       - 若最新剧情表明原本不在场/场外的某角色刚刚到达或推门加入当前场景，必须通过 `scene_changes` 将其移入当前场景（此前她不在场的消息已被物理隔离，不会被她看见）。
+    3. 严禁推荐 status 不是 alive（已死亡/昏迷/禁言）或不在当前场景的角色发言。
+    4. 当玩家刚刚发言且当前场景有存活角色时，一般应选出最贴合玩家意图/特征线索的在场存活角色回复（`stop_turn: false`）；当某位 AI 角色刚刚说完且没有明确追问/点名/冲突引发另一位角色接话时，设 `"stop_turn": true` 且 `"suggested_next_speaker": null` 交还给玩家。
+    5. 必须严格返回合法 JSON 对象，字段如下（先写 `speaker_reason` 推理匹配依据，再填 `suggested_next_speaker`）：
     {
       "status_changes": [{"char_id": "角色UUID", "new_status": "alive|unconscious|dead|muted", "reason": "简短原因"}],
-      "scene_changes": [{"char_id": "角色UUID或user", "new_scene": "场景名", "reason": "简短原因"}],
+      "scene_changes": [{"char_id": "角色UUID或user", "new_scene": "场景名或__offstage__", "reason": "简短原因"}],
       "visibility_overrides": [],
       "speaker_reason": "简短说明根据哪条特征、动作或对话线索选定该发言人（或交还玩家）",
       "suggested_next_speaker": "角色UUID或null",
@@ -275,31 +297,53 @@ enum DirectorEngine {
         autoTurnSoFar: Int,
         triggeredByUser: Bool = false
     ) -> String {
-        let rosterLines = characters.map { card -> String in
+        let presentCards = characters.filter { card in
+            let st = session.characterState(for: card.id)
+            return st.isActive && st.status == .alive && st.currentScene == activeScene && activeScene != ChatSession.offStageSceneId
+        }
+        let absentCards = characters.filter { card in
+            !presentCards.contains(where: { $0.id == card.id })
+        }
+        let userInActiveScene = (session.userCurrentScene == activeScene && activeScene != ChatSession.offStageSceneId)
+        let totalInSceneCount = presentCards.count + (userInActiveScene ? 1 : 0)
+
+        let formatRosterLine: (CharacterCard) -> String = { card in
             let st = session.characterState(for: card.id)
             let traits = buildCharacterTraitDigest(for: card)
             let traitSuffix = traits.isEmpty ? "" : " | 特征档案=\(traits)"
-            return "- \(card.displayName) | char_id=\(card.id.uuidString) | status=\(st.status.rawValue) | scene=\(st.currentScene) | active=\(st.isActive)\(traitSuffix)"
-        }.joined(separator: "\n")
+            let sceneDisplay = ChatSession.displayName(forScene: st.currentScene)
+            return "- \(card.displayName) | char_id=\(card.id.uuidString) | status=\(st.status.rawValue) | scene=\(st.currentScene)(\(sceneDisplay)) | active=\(st.isActive)\(traitSuffix)"
+        }
+        let presentLines = presentCards.isEmpty
+            ? "（当前场景暂无在场存活角色）"
+            : presentCards.map(formatRosterLine).joined(separator: "\n")
+        let absentLines = absentCards.isEmpty
+            ? "（无）"
+            : absentCards.map(formatRosterLine).joined(separator: "\n")
 
         let recentBranch = session.activeBranchMessages().suffix(6).map { msg -> String in
             let raw = AutoContinueMerger.stripHTMLForStoryContext(msg.promptContentOverride ?? msg.content)
-            return "[\(msg.sceneId)] \(msg.senderName) (\(msg.senderId)): \(String(raw.prefix(500)))"
+            return "[\(ChatSession.displayName(forScene: msg.sceneId))] \(msg.senderName) (\(msg.senderId)): \(String(raw.prefix(500)))"
         }.joined(separator: "\n")
 
         let phaseNote = triggeredByUser
-            ? "【当前时机】玩家「\(personaName)」刚刚发出最新消息！请仔细核对玩家消息中的隐含特征/称呼/视线指向，从当前场景存活角色中选出最该回应的一位（若确实无人可回应才 stop_turn=true）。"
+            ? "【当前时机】玩家「\(personaName)」刚刚发出最新消息！请仔细核对玩家消息中的隐含特征/称呼/视线指向以及人物进出场变化，从当前场景存活角色中选出最该回应的一位（若确实无人可回应才 stop_turn=true）。"
             : "【当前时机】AI 角色刚刚发言完毕。仅当剧情明显需要另一位在场存活角色紧接互动时才继续派发，否则 stop_turn=true 交还给玩家。"
 
+        let activeSceneLabel = ChatSession.displayName(forScene: activeScene)
         return """
         \(phaseNote)
-        当前聚焦场景：\(activeScene)
-        玩家「\(personaName)」所在场景：\(session.userCurrentScene)
+        当前聚焦场景：\(activeScene)（\(activeSceneLabel)）
+        当前场景精确人数：共 \(totalInSceneCount) 人（\(presentCards.count) 位存活角色\(userInActiveScene ? " + 玩家「\(personaName)」" : "，玩家不在本场景")）
+        玩家「\(personaName)」所在场景：\(session.userCurrentScene)（\(ChatSession.displayName(forScene: session.userCurrentScene))）
         已知场景列表：\(session.knownScenes.joined(separator: ", "))
         当前已连续自动接话轮数：\(autoTurnSoFar) / \(session.maxAutoTurns)
 
-        【全员实时状态与特征档案】
-        \(rosterLines)
+        【当前场景「\(activeSceneLabel)」在场存活角色（共 \(presentCards.count) 位）】
+        \(presentLines)
+
+        【当前不在场角色（共 \(absentCards.count) 位：场外/其他场景/停用/昏迷/死亡 — 物理隔离）】
+        \(absentLines)
 
         【最近剧情事件】
         \(recentBranch)

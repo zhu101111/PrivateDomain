@@ -242,8 +242,12 @@ struct MainTabView: View {
             .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showingGroupCreator) {
-            DrawerCreateGroupSheet { title, cards in
-                _ = store.createGroupSession(title: title, characters: cards)
+            DrawerCreateGroupSheet { title, cards, initialPresentIds in
+                _ = store.createGroupSession(
+                    title: title,
+                    characters: cards,
+                    initiallyPresentCharacterIds: initialPresentIds
+                )
             }
             .preferredColorScheme(.dark)
         }
@@ -620,7 +624,8 @@ private struct DrawerCreateGroupSheet: View {
 
     @State private var groupTitle: String = ""
     @State private var selectedIds: Set<UUID> = []
-    let onCreate: (String, [CharacterCard]) -> Void
+    @State private var offStageIds: Set<UUID> = []
+    let onCreate: (String, [CharacterCard], Set<UUID>) -> Void
 
     var body: some View {
         NavigationStack {
@@ -629,35 +634,86 @@ private struct DrawerCreateGroupSheet: View {
                     TextField("例如：雾港酒馆夜谈（留空自动命名）", text: $groupTitle)
                 }
                 Section {
+                    let presentCount = selectedIds.subtracting(offStageIds).count
+                    if !selectedIds.isEmpty {
+                        HStack {
+                            Text("开场默认场景人数")
+                                .font(.caption.weight(.semibold))
+                            Spacer()
+                            Text("共 \(presentCount + 1) 人（\(presentCount) 角色 + 你）")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(TavoPalette.champagne)
+                        }
+                    }
+
                     ForEach(store.workspace.characters) { card in
                         let isSelected = selectedIds.contains(card.id)
+                        let isOffStage = offStageIds.contains(card.id)
                         let loreCount = card.allBoundLorebookIds.count
                         let regexCount = store.regexScripts(ownedBy: card.id).count
-                        Button {
-                            if isSelected { selectedIds.remove(card.id) } else { selectedIds.insert(card.id) }
-                            Haptics.selection()
-                        } label: {
-                            HStack(spacing: 12) {
-                                AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 38, shape: .circle)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(card.displayName)
-                                        .foregroundColor(TavoPalette.textPrimary)
-                                    if loreCount > 0 || regexCount > 0 {
-                                        Text("自动绑定并隔离：\(loreCount) 本世界书 · \(regexCount) 条正则")
-                                            .font(.caption2)
-                                            .foregroundColor(TavoPalette.champagne)
-                                    }
+                        HStack(spacing: 12) {
+                            Button {
+                                if isSelected {
+                                    selectedIds.remove(card.id)
+                                    offStageIds.remove(card.id)
+                                } else {
+                                    selectedIds.insert(card.id)
                                 }
-                                Spacer()
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .foregroundColor(isSelected ? TavoPalette.champagne : TavoPalette.textTertiary)
+                                Haptics.selection()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 38, shape: .circle)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(card.displayName)
+                                            .foregroundColor(TavoPalette.textPrimary)
+                                        if loreCount > 0 || regexCount > 0 {
+                                            Text("自动绑定并隔离：\(loreCount) 本世界书 · \(regexCount) 条正则")
+                                                .font(.caption2)
+                                                .foregroundColor(TavoPalette.champagne)
+                                        }
+                                    }
+                                    Spacer()
+                                }
                             }
+                            .buttonStyle(.plain)
+
+                            if isSelected {
+                                Button {
+                                    if isOffStage {
+                                        offStageIds.remove(card.id)
+                                    } else {
+                                        offStageIds.insert(card.id)
+                                    }
+                                    Haptics.selection()
+                                } label: {
+                                    Text(isOffStage ? "初始场外" : "初始在场")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(isOffStage ? TavoPalette.textSecondary : TavoPalette.champagneInk)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(isOffStage ? Color.white.opacity(0.08) : TavoPalette.champagne)
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(isSelected ? TavoPalette.champagne : TavoPalette.textTertiary)
+                                .onTapGesture {
+                                    if isSelected {
+                                        selectedIds.remove(card.id)
+                                        offStageIds.remove(card.id)
+                                    } else {
+                                        selectedIds.insert(card.id)
+                                    }
+                                    Haptics.selection()
+                                }
                         }
                     }
                 } header: {
-                    Text("选择参与角色（至少 2 位）")
+                    Text("选择参与角色与开场在场状态（至少 2 位）")
                 } footer: {
-                    Text("各角色绑定的专属世界书与正则将在开聊后自动生效，并在群聊中按发言角色严格隔离、互不干扰。")
+                    Text("标记为「初始场外」的角色不会听见开场白及入场前的全部对话；各角色绑定的专属世界书与正则将按发言角色严格隔离。")
                 }
             }
             .navigationTitle("新建多角色群聊")
@@ -669,8 +725,9 @@ private struct DrawerCreateGroupSheet: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("创建") {
                         let chosen = store.workspace.characters.filter { selectedIds.contains($0.id) }
+                        let initialPresent = selectedIds.subtracting(offStageIds)
                         dismiss()
-                        onCreate(groupTitle, chosen)
+                        onCreate(groupTitle, chosen, initialPresent)
                     }
                     .disabled(selectedIds.count < 2)
                 }

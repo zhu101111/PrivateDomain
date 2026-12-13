@@ -283,9 +283,9 @@ struct ChatRoomView: View {
         let subtitleText: String = {
             var parts: [String] = []
             if isGroup {
-                let aliveCount = session.sessionCharacters.filter { $0.isActive && $0.status == .alive }.count
-                let sceneLabel = session.userCurrentScene == "default" ? "默认场景" : session.userCurrentScene
-                parts.append("群聊 \(aliveCount)/\(session.characterIds.count) 存活 · \(sceneLabel) · \(session.speakingMode.displayTitle)")
+                let headcount = session.sceneHeadcount()
+                let sceneLabel = ChatSession.displayName(forScene: session.userCurrentScene)
+                parts.append("\(sceneLabel) · 在场 \(headcount.total) 人（\(headcount.characters)角色+你） · \(session.speakingMode.displayTitle)")
             } else if store.workspace.showTokenCounter {
                 parts.append(store.resolvedAPIDisplayLabel(for: session))
             }
@@ -385,16 +385,36 @@ struct ChatRoomView: View {
     private func groupSpeakerStrip(session: ChatSession, characters: [CharacterCard], isGenerating: Bool, theme: ChatTheme) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                // Quick scene switcher pill
+                // Quick scene switcher & headcount pill
+                let currentHeadcount = session.sceneHeadcount()
                 Menu {
-                    ForEach(session.knownScenes, id: \.self) { scene in
-                        Button {
-                            store.setUserScene(in: sessionId, scene: scene)
-                        } label: {
-                            HStack {
-                                Text(scene == "default" ? "默认场景" : scene)
-                                if scene == session.userCurrentScene {
-                                    Image(systemName: "checkmark")
+                    Section("切换当前场景") {
+                        ForEach(session.knownScenes, id: \.self) { scene in
+                            let count = session.sceneHeadcount(inScene: scene)
+                            Button {
+                                store.setUserScene(in: sessionId, scene: scene)
+                            } label: {
+                                HStack {
+                                    Text("\(ChatSession.displayName(forScene: scene))（\(count.characters) 位角色在场）")
+                                    if scene == session.userCurrentScene {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Section("管理当前场景在场人员（当前共 \(currentHeadcount.total) 人）") {
+                        ForEach(characters) { card in
+                            let st = session.characterState(for: card.id)
+                            let here = st.isActive && st.currentScene == session.userCurrentScene
+                            Button {
+                                store.toggleCharacterPresenceInCurrentScene(in: sessionId, characterId: card.id)
+                            } label: {
+                                HStack {
+                                    Text(here ? "移出场外：\(card.displayName)" : "移入当前场景：\(card.displayName)")
+                                    if here {
+                                        Image(systemName: "person.fill.checkmark")
+                                    }
                                 }
                             }
                         }
@@ -403,7 +423,7 @@ struct ChatRoomView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "location.fill")
                             .font(.system(size: 10))
-                        Text(session.userCurrentScene == "default" ? "默认场景" : session.userCurrentScene)
+                        Text("\(ChatSession.displayName(forScene: session.userCurrentScene)) · \(currentHeadcount.total)人")
                             .font(.caption2.weight(.semibold))
                     }
                     .foregroundColor(TavoPalette.champagne)
@@ -447,7 +467,7 @@ struct ChatRoomView: View {
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundColor(.gray)
                             } else if !inCurrentScene {
-                                Text("[\(st.currentScene == "default" ? "默认" : st.currentScene)]")
+                                Text("[\(st.currentScene == ChatSession.offStageSceneId ? "场外" : ChatSession.displayName(forScene: st.currentScene))]")
                                     .font(.system(size: 9.5))
                                     .foregroundColor(TavoPalette.textTertiary)
                             }
@@ -465,6 +485,16 @@ struct ChatRoomView: View {
                     }
                     .disabled(isGenerating)
                     .buttonStyle(ScalePressButtonStyle())
+                    .contextMenu {
+                        Button {
+                            store.toggleCharacterPresenceInCurrentScene(in: sessionId, characterId: card.id)
+                        } label: {
+                            Label(
+                                inCurrentScene ? "移至场外（不听本场景对话）" : "移入当前场景（仅从此刻开始可见）",
+                                systemImage: inCurrentScene ? "person.fill.xmark" : "person.fill.badge.plus"
+                            )
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 14)

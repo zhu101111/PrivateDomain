@@ -1023,4 +1023,171 @@ final class GroupChatAndRewindTests: XCTestCase {
         let est = WebViewHeightCache.estimatedInitialHeight(for: richReply, fontSize: 15.5, lineSpacing: 6)
         XCTAssertGreaterThan(est, 350)
     }
+
+    @MainActor
+    func testLateJoiningCharacterCannotSeeEarlierMessagesOrGlobalMemorySummary() {
+        let store = TavernStore()
+        let alice = CharacterCard(name: "姜来", firstMessage: "这是只对姜来说的开场秘密。")
+        let lateJoiner = CharacterCard(name: "星澜", firstMessage: "星澜开场。")
+        store.workspace.characters.append(contentsOf: [alice, lateJoiner])
+
+        var session = store.createSession(for: alice)
+        // Simulate legacy message with empty visibleTo + earlier secret conversation + global memory summary
+        session.appendTreeMessage(ChatMessage(
+            role: .user,
+            senderName: "旅人",
+            content: "旧暗号：紫罗兰999（只有姜来听得见）。",
+            visibleTo: []
+        ))
+        let secretReply = ChatMessage(
+            role: .assistant,
+            senderId: alice.id.uuidString,
+            senderName: alice.displayName,
+            speakerCharacterId: alice.id,
+            content: "好，我记住紫罗兰999了。",
+            visibleTo: ["user", alice.id.uuidString]
+        )
+        session.appendTreeMessage(secretReply)
+        session.longMemoryEnabled = true
+        session.recordMemorySummary("【长记忆秘密】旅人和姜来约定了暗号紫罗兰999。", sourceMsgId: secretReply.id)
+
+        if let sIdx = store.workspace.sessions.firstIndex(where: { $0.id == session.id }) {
+            store.workspace.sessions[sIdx] = session
+        }
+
+        // Now invite lateJoiner mid-conversation!
+        store.addCharacterToSession(sessionId: session.id, character: lateJoiner)
+        guard var updated = store.workspace.sessions.first(where: { $0.id == session.id }) else {
+            return XCTFail("Session should exist")
+        }
+
+        // All pre-join messages MUST physically exclude lateJoiner (even the legacy empty-visibleTo one!)
+        for msg in updated.messages {
+            XCTAssertFalse(msg.visibleTo.contains(lateJoiner.id.uuidString), "Pre-join message leaked to lateJoiner!")
+            XCTAssertFalse(msg.visibleTo.isEmpty, "Pre-join empty visibleTo must be frozen before join")
+        }
+
+        // Now send a post-join message in the current scene
+        let afterJoinMsg = ChatMessage(
+            role: .user,
+            senderName: "旅人",
+            content: "星澜，你刚到呀，欢迎！",
+            visibleTo: updated.visibleParticipantIds(inScene: updated.userCurrentScene)
+        )
+        updated.appendTreeMessage(afterJoinMsg)
+
+        let persona = UserPersona(name: "旅人")
+        let preset = ChatPreset.defaultRP()
+        let projectedForLateJoiner = ContextProjector.project(
+            session: updated,
+            targetCharacter: lateJoiner,
+            groupCharacters: [alice, lateJoiner],
+            persona: persona,
+            preset: preset,
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+        let joinedLateText = projectedForLateJoiner.messages.map(\.content).joined(separator: "\n")
+        XCTAssertFalse(joinedLateText.contains("紫罗兰999"), "Late joiner MUST NOT see pre-join messages OR global memorySummary!")
+        XCTAssertTrue(joinedLateText.contains("星澜，你刚到呀，欢迎！"), "Late joiner MUST see messages after joining")
+        XCTAssertTrue(joinedLateText.contains("共 3 人在场"), "Scene brief must lock exact headcount (星澜 + 姜来 + 旅人 = 3)")
+        XCTAssertTrue(joinedLateText.contains("严格入场信息隔离"), "Late joiner must receive explicit late-entry isolation instruction")
+
+        // Meanwhile Alice (who witnessed everything) STILL receives the full history and memorySummary
+        let projectedForAlice = ContextProjector.project(
+            session: updated,
+            targetCharacter: alice,
+            groupCharacters: [alice, lateJoiner],
+            persona: persona,
+            preset: preset,
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+        let joinedAliceText = projectedForAlice.messages.map(\.content).joined(separator: "\n")
+        XCTAssertTrue(joinedAliceText.contains("紫罗兰999"))
+        XCTAssertTrue(joinedAliceText.contains("【长记忆秘密】"))
+    }
+
+    @MainActor
+    func testDirectorSceneChangesRecomputeVisibilityAndTrackExactSceneHeadcount() {
+        let store = TavernStore()
+        let alice = CharacterCard(name: "姜来", firstMessage: "姜来开场白。")
+        let bob = CharacterCard(name: "星澜", firstMessage: "星澜开场白。")
+        store.workspace.characters.append(contentsOf: [alice, bob])
+
+        // Start group chat with ONLY Alice present and Bob off-stage
+        var session = store.createGroupSession(
+            title: "场景人数测试",
+            characters: [alice, bob],
+            initiallyPresentCharacterIds: [alice.id]
+        )
+
+        let initialCount = session.sceneHeadcount()
+        XCTAssertEqual(initialCount.characters, 1)
+        XCTAssertTrue(initialCount.includesUser)
+        XCTAssertEqual(initialCount.total, 2)
+        // Opening greeting must NOT be visible to off-stage Bob
+        XCTAssertEqual(session.messages.count, 1)
+        XCTAssertFalse(session.messages[0].visibleTo.contains(bob.id.uuidString))
+
+        // Turn 1: User speaks while Bob is off-stage -> Bob must NOT see Turn 1
+        let turn1 = ChatMessage(
+            role: .user,
+            senderName: "旅人",
+            sceneId: "default",
+            content: "姜来，先别告诉星澜这件事。",
+            visibleTo: session.visibleParticipantIds(inScene: "default")
+        )
+        session.appendTreeMessage(turn1)
+        XCTAssertFalse(turn1.visibleTo.contains(bob.id.uuidString))
+
+        // Director prompt clearly separates present vs absent roster with exact headcount
+        let dirPrompt = DirectorEngine.buildEvaluationUserPrompt(
+            session: session,
+            characters: [alice, bob],
+            personaName: "旅人",
+            activeScene: "default",
+            autoTurnSoFar: 0,
+            triggeredByUser: true
+        )
+        XCTAssertTrue(dirPrompt.contains("共 2 人（1 位存活角色"))
+        XCTAssertTrue(dirPrompt.contains("【当前不在场角色（共 1 位"))
+
+        // Turn 2: User announces Bob just walked in; Director moves Bob to "default" -> Turn 2 becomes visible to Bob, Turn 1 stays hidden!
+        let turn2 = ChatMessage(
+            role: .user,
+            senderName: "旅人",
+            sceneId: "default",
+            content: "这时星澜推门走进了房间。",
+            visibleTo: session.visibleParticipantIds(inScene: "default")
+        )
+        session.appendTreeMessage(turn2)
+
+        let decision = DirectorDecision(
+            sceneChanges: [DirectorSceneChange(charId: bob.id.uuidString, newScene: "default", reason: "星澜推门进入")],
+            suggestedNextSpeaker: bob.id.uuidString,
+            stopTurn: false
+        )
+        let nextSpeaker = GroupTurnGuard.applyDecision(
+            decision,
+            to: &session,
+            settledMessageId: turn2.id,
+            characters: [alice, bob],
+            activeScene: "default"
+        )
+        XCTAssertEqual(nextSpeaker, bob.id)
+        XCTAssertEqual(session.sceneHeadcount().total, 3)
+
+        let storedTurn1 = session.messages.first(where: { $0.id == turn1.id })!
+        let storedTurn2 = session.messages.first(where: { $0.id == turn2.id })!
+        XCTAssertFalse(storedTurn1.visibleTo.contains(bob.id.uuidString), "Turn 1 BEFORE Bob arrived must remain physically hidden")
+        XCTAssertTrue(storedTurn2.visibleTo.contains(bob.id.uuidString), "Turn 2 when Bob arrived must become visible to Bob")
+
+        // Rewinding back to Turn 1 must put Bob back off-stage!
+        _ = session.rewindToMessage(targetMessageId: turn1.id, deleteTarget: false)
+        XCTAssertEqual(session.characterState(for: bob.id).currentScene, ChatSession.offStageSceneId)
+        XCTAssertEqual(session.sceneHeadcount().total, 2)
+    }
 }

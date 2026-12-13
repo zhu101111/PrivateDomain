@@ -861,10 +861,26 @@ final class TavernStore: ObservableObject {
     }
 
     @discardableResult
-    func createGroupSession(title: String, characters: [CharacterCard]) -> ChatSession {
+    func createGroupSession(
+        title: String,
+        characters: [CharacterCard],
+        initiallyPresentCharacterIds: Set<UUID>? = nil
+    ) -> ChatSession {
         let persona = resolvedPersona()
+        let presentIds = initiallyPresentCharacterIds ?? Set(characters.map(\.id))
+        let initialStates: [SessionCharacterState] = characters.map { card in
+            let isPresent = presentIds.contains(card.id)
+            return SessionCharacterState(
+                characterId: card.id,
+                status: .alive,
+                currentScene: isPresent ? "default" : ChatSession.offStageSceneId,
+                isActive: true,
+                lastStatusReason: isPresent ? "" : "开场时尚未入场"
+            )
+        }
+        let presentCharacters = characters.filter { presentIds.contains($0.id) }
         var initialMessages: [ChatMessage] = []
-        if let first = characters.first, let firstGreeting = first.allGreetings.first {
+        if let first = presentCharacters.first, let firstGreeting = first.allGreetings.first {
             let ctx = MacroContext(charName: first.displayName, userName: persona.name)
             let text = MacroEngine.renderReadOnly(firstGreeting, context: ctx)
             initialMessages.append(ChatMessage(
@@ -874,7 +890,7 @@ final class TavernStore: ObservableObject {
                 speakerCharacterId: first.id,
                 sceneId: "default",
                 content: text,
-                visibleTo: ["user"] + characters.map(\.id.uuidString)
+                visibleTo: ["user"] + presentCharacters.map(\.id.uuidString)
             ))
         }
 
@@ -890,6 +906,7 @@ final class TavernStore: ObservableObject {
             chatMode: .group,
             speakingMode: .directorAuto,
             maxAutoTurns: 3,
+            sessionCharacters: initialStates,
             messages: initialMessages,
             presetId: workspace.activePresetId,
             apiConnectionId: workspace.activeConnectionId,
@@ -924,16 +941,69 @@ final class TavernStore: ObservableObject {
         return nil
     }
 
-    func addCharacterToSession(sessionId: UUID, character: CharacterCard) {
+    func addCharacterToSession(
+        sessionId: UUID,
+        character: CharacterCard,
+        initialScene: String? = nil
+    ) {
         guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
-        if !workspace.sessions[idx].characterIds.contains(character.id) {
-            workspace.sessions[idx].characterIds.append(character.id)
-            workspace.sessions[idx].isGroupChat = workspace.sessions[idx].characterIds.count > 1
-            workspace.sessions[idx].chatMode = workspace.sessions[idx].isGroupChat ? .group : .single
-            workspace.sessions[idx].ensureTreeAndStatesInitialized()
-            scheduleSave()
-            showToast("已邀请「\(character.displayName)」加入当前群聊（其专属世界书与正则已自动隔离生效）")
+        guard !workspace.sessions[idx].characterIds.contains(character.id) else { return }
+
+        // CRITICAL: Freeze ALL existing messages' `visibleTo` to pre-join participants BEFORE adding the new character,
+        // so the newly invited character can NEVER see earlier messages sent before they joined!
+        workspace.sessions[idx].ensureTreeAndStatesInitialized()
+        let preJoinParticipantIds = ["user"] + workspace.sessions[idx].characterIds.map(\.uuidString)
+        let newCharKey = character.id.uuidString
+        for mIdx in workspace.sessions[idx].messages.indices {
+            if workspace.sessions[idx].messages[mIdx].visibleTo.isEmpty {
+                workspace.sessions[idx].messages[mIdx].visibleTo = preJoinParticipantIds
+            } else {
+                workspace.sessions[idx].messages[mIdx].visibleTo.removeAll { $0 == newCharKey }
+            }
         }
+
+        let targetScene = initialScene ?? workspace.sessions[idx].userCurrentScene
+        workspace.sessions[idx].characterIds.append(character.id)
+        workspace.sessions[idx].isGroupChat = workspace.sessions[idx].characterIds.count > 1
+        workspace.sessions[idx].chatMode = workspace.sessions[idx].isGroupChat ? .group : .single
+        workspace.sessions[idx].sessionCharacters.append(
+            SessionCharacterState(
+                characterId: character.id,
+                status: .alive,
+                currentScene: targetScene,
+                isActive: true,
+                lastStatusReason: targetScene == ChatSession.offStageSceneId ? "场外待入场" : "中途加入当前场景"
+            )
+        )
+        workspace.sessions[idx].ensureTreeAndStatesInitialized()
+        scheduleSave()
+        let locNote = targetScene == ChatSession.offStageSceneId
+            ? "已置于场外（待入场）"
+            : "已进入「\(ChatSession.displayName(forScene: targetScene))」"
+        showToast("已邀请「\(character.displayName)」加入（\(locNote)，加入前的历史对话已物理隔离）")
+    }
+
+    func toggleCharacterPresenceInCurrentScene(in sessionId: UUID, characterId: UUID) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        workspace.sessions[idx].ensureTreeAndStatesInitialized()
+        guard let cIdx = workspace.sessions[idx].sessionCharacters.firstIndex(where: { $0.characterId == characterId }) else { return }
+        let userScene = workspace.sessions[idx].userCurrentScene
+        let charName = character(for: characterId)?.displayName ?? "角色"
+        let currentlyHere = workspace.sessions[idx].sessionCharacters[cIdx].currentScene == userScene
+            && workspace.sessions[idx].sessionCharacters[cIdx].isActive
+        if currentlyHere {
+            workspace.sessions[idx].sessionCharacters[cIdx].currentScene = ChatSession.offStageSceneId
+            workspace.sessions[idx].sessionCharacters[cIdx].lastStatusReason = "已离场（场外）"
+            showToast("「\(charName)」已移出场外，将不会听见后续本场景对话")
+        } else {
+            workspace.sessions[idx].sessionCharacters[cIdx].currentScene = userScene
+            workspace.sessions[idx].sessionCharacters[cIdx].isActive = true
+            workspace.sessions[idx].sessionCharacters[cIdx].lastStatusReason = "刚进入「\(ChatSession.displayName(forScene: userScene))」"
+            showToast("「\(charName)」已进入「\(ChatSession.displayName(forScene: userScene))」（入场前的历史已隔离）")
+        }
+        workspace.sessions[idx].updatedAt = Date()
+        scheduleSave()
+        Haptics.selection()
     }
 
     func updateCharacterState(
@@ -951,9 +1021,10 @@ final class TavernStore: ObservableObject {
             workspace.sessions[idx].sessionCharacters[cIdx].status = status
         }
         if let scene = scene?.trimmingCharacters(in: .whitespacesAndNewlines), !scene.isEmpty {
-            workspace.sessions[idx].sessionCharacters[cIdx].currentScene = scene
-            if !workspace.sessions[idx].knownScenes.contains(scene) {
-                workspace.sessions[idx].knownScenes.append(scene)
+            let normalized = ChatSession.normalizeSceneInput(scene)
+            workspace.sessions[idx].sessionCharacters[cIdx].currentScene = normalized
+            if normalized != ChatSession.offStageSceneId && !workspace.sessions[idx].knownScenes.contains(normalized) {
+                workspace.sessions[idx].knownScenes.append(normalized)
             }
         }
         if let isActive = isActive {
@@ -1622,11 +1693,12 @@ final class TavernStore: ObservableObject {
             }
         }
         for mv in decision.sceneChanges {
+            let label = ChatSession.displayName(forScene: ChatSession.normalizeSceneInput(mv.newScene))
             if mv.charId.lowercased() == "user" {
-                notes.append("你→\(mv.newScene)")
+                notes.append("你→\(label)")
             } else if let cid = GroupTurnGuard.resolveCharacterId(mv.charId, characters: characters),
                       let name = characters.first(where: { $0.id == cid })?.displayName {
-                notes.append("\(name)→\(mv.newScene)")
+                notes.append("\(name)→\(label)")
             }
         }
         if !notes.isEmpty {

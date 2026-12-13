@@ -1043,27 +1043,42 @@ private struct AddCharacterToSessionSheet: View {
     @Environment(\.dismiss) private var dismiss
     let sessionId: UUID
 
+    @State private var enterCurrentSceneImmediately: Bool = true
+
     var body: some View {
         NavigationStack {
             let existing = Set(store.workspace.sessions.first(where: { $0.id == sessionId })?.characterIds ?? [])
             let candidates = store.workspace.characters.filter { !existing.contains($0.id) }
             List {
+                Section {
+                    Picker("加入后初始位置", selection: $enterCurrentSceneImmediately) {
+                        Text("立即进入当前场景").tag(true)
+                        Text("先放场外（未入场）").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                } footer: {
+                    Text("物理隔离保证：新加入的角色绝不会看到加入前的任何历史对话与长记忆总结，仅从入场后的新消息开始可见。")
+                }
+
                 if candidates.isEmpty {
                     Text("所有角色都已在当前对话中。")
                         .foregroundColor(.secondary)
                 } else {
-                    ForEach(candidates) { card in
-                        Button {
-                            store.addCharacterToSession(sessionId: sessionId, character: card)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 12) {
-                                AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 40, shape: .circle)
-                                Text(card.displayName)
-                                    .foregroundColor(TavoPalette.textPrimary)
-                                Spacer()
-                                Image(systemName: "plus.circle.fill")
-                                    .foregroundColor(TavoPalette.champagne)
+                    Section("选择要邀请的角色") {
+                        ForEach(candidates) { card in
+                            Button {
+                                let targetScene: String? = enterCurrentSceneImmediately ? nil : ChatSession.offStageSceneId
+                                store.addCharacterToSession(sessionId: sessionId, character: card, initialScene: targetScene)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 40, shape: .circle)
+                                    Text(card.displayName)
+                                        .foregroundColor(TavoPalette.textPrimary)
+                                    Spacer()
+                                    Image(systemName: "plus.circle.fill")
+                                        .foregroundColor(TavoPalette.champagne)
+                                }
                             }
                         }
                     }
@@ -1382,7 +1397,7 @@ private struct SessionContextInspectorSheet: View {
                             )) {
                                 ForEach(groupChars) { card in
                                     let st = session.characterState(for: card.id)
-                                    let sceneTag = st.currentScene == "default" ? "默认场景" : st.currentScene
+                                    let sceneTag = ChatSession.displayName(forScene: st.currentScene)
                                     Text("\(card.displayName)（\(st.status.displayTitle) · \(sceneTag)）").tag(card.id)
                                 }
                             }
@@ -1545,12 +1560,47 @@ private struct SessionGroupDirectorSheet: View {
                     }
 
                     Section {
+                        let headcount = session.sceneHeadcount()
+                        let presentNames = groupChars.filter { card in
+                            let st = session.characterState(for: card.id)
+                            return st.isActive && st.status == .alive && st.currentScene == session.userCurrentScene
+                        }.map(\.displayName)
+                        let absentDescriptions = groupChars.compactMap { card -> String? in
+                            let st = session.characterState(for: card.id)
+                            if st.isActive && st.status == .alive && st.currentScene == session.userCurrentScene {
+                                return nil
+                            }
+                            let tag = !st.isActive ? "停用" : (st.status != .alive ? st.status.displayTitle : ChatSession.displayName(forScene: st.currentScene))
+                            return "\(card.displayName)（\(tag)）"
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("当前场景精确人数")
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text("共 \(headcount.total) 人（\(headcount.characters) 角色 + 你）")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(TavoPalette.champagne)
+                            }
+                            Text("在场名单：你\(presentNames.isEmpty ? "（当前独自一人）" : "、" + presentNames.joined(separator: "、"))")
+                                .font(.caption)
+                                .foregroundColor(TavoPalette.textSecondary)
+                            if !absentDescriptions.isEmpty {
+                                Text("不在场（物理隔离）：\(absentDescriptions.joined(separator: "、"))")
+                                    .font(.caption2)
+                                    .foregroundColor(TavoPalette.textTertiary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+
                         Picker("玩家当前所在场景", selection: Binding(
                             get: { store.workspace.sessions[idx].userCurrentScene },
                             set: { store.setUserScene(in: sessionId, scene: $0) }
                         )) {
                             ForEach(session.knownScenes, id: \.self) { scene in
-                                Text(scene == "default" ? "默认场景 (default)" : scene).tag(scene)
+                                let cnt = session.sceneHeadcount(inScene: scene)
+                                Text("\(ChatSession.displayName(forScene: scene))（\(cnt.characters) 角色在场）").tag(scene)
                             }
                         }
 
@@ -1565,9 +1615,9 @@ private struct SessionGroupDirectorSheet: View {
                             .disabled(newSceneDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     } header: {
-                        Text("场景空间隔离")
+                        Text("当前场景人数与空间隔离")
                     } footer: {
-                        Text("不同场景中的消息物理隔离：只有与发话者处于同一场景且存活的角色才会收到该消息。")
+                        Text("不同场景与「场外（未入场）」中的消息物理隔离：只有发话瞬间处于同一场景且存活的角色才会收到该消息；后续进入场景的角色也绝不会看见入场前的对话。")
                     }
 
                     Section {
@@ -1616,8 +1666,9 @@ private struct SessionGroupDirectorSheet: View {
                                             get: { st.currentScene },
                                             set: { store.updateCharacterState(in: sessionId, characterId: card.id, scene: $0) }
                                         )) {
+                                            Text("场外（未入场）").tag(ChatSession.offStageSceneId)
                                             ForEach(session.knownScenes, id: \.self) { scene in
-                                                Text(scene == "default" ? "默认场景" : scene).tag(scene)
+                                                Text(ChatSession.displayName(forScene: scene)).tag(scene)
                                             }
                                         }
                                         .pickerStyle(.menu)

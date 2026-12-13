@@ -722,10 +722,11 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         }
         sessionCharacters = syncedStates
 
-        if !knownScenes.contains(userCurrentScene) {
+        if !knownScenes.contains(userCurrentScene) && userCurrentScene != Self.offStageSceneId {
             knownScenes.append(userCurrentScene)
         }
-        for st in sessionCharacters where !knownScenes.contains(st.currentScene) {
+        knownScenes.removeAll { $0 == Self.offStageSceneId }
+        for st in sessionCharacters where st.currentScene != Self.offStageSceneId && !knownScenes.contains(st.currentScene) {
             knownScenes.append(st.currentScene)
         }
 
@@ -835,13 +836,15 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
                 sessionCharacters[idx].status = saved.status
                 sessionCharacters[idx].currentScene = saved.currentScene
                 sessionCharacters[idx].isActive = saved.isActive
-                if !knownScenes.contains(saved.currentScene) {
+                if saved.currentScene != Self.offStageSceneId && !knownScenes.contains(saved.currentScene) {
                     knownScenes.append(saved.currentScene)
                 }
             } else {
+                // Character had NOT joined the session yet at this historical snapshot -> put off-stage
                 sessionCharacters[idx].status = .alive
-                sessionCharacters[idx].currentScene = snapshot.userCurrentScene
+                sessionCharacters[idx].currentScene = Self.offStageSceneId
                 sessionCharacters[idx].isActive = true
+                sessionCharacters[idx].lastStatusReason = "该楼层时尚未入场"
             }
         }
     }
@@ -892,8 +895,62 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
             ?? SessionCharacterState(characterId: characterId, status: .alive, currentScene: userCurrentScene, isActive: true)
     }
 
+    static let offStageSceneId = "__offstage__"
+
+    static func displayName(forScene scene: String) -> String {
+        if scene == "default" { return "默认场景" }
+        if scene == offStageSceneId { return "场外（未入场）" }
+        return scene
+    }
+
+    static func normalizeSceneInput(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower == offStageSceneId || lower == "offstage" || lower == "off_stage"
+            || trimmed == "场外" || trimmed == "场外（未入场）" || trimmed == "未入场" || trimmed == "不在场" {
+            return offStageSceneId
+        }
+        if trimmed == "默认场景" || lower == "default" {
+            return "default"
+        }
+        return trimmed
+    }
+
+    func presentCharacters(inScene scene: String? = nil) -> [SessionCharacterState] {
+        let target = scene ?? userCurrentScene
+        guard target != Self.offStageSceneId else { return [] }
+        return sessionCharacters.filter { st in
+            st.isActive && st.status == .alive && st.currentScene == target
+        }
+    }
+
+    func sceneHeadcount(inScene scene: String? = nil) -> (characters: Int, includesUser: Bool, total: Int) {
+        let target = scene ?? userCurrentScene
+        let charCount = presentCharacters(inScene: target).count
+        let hasUser = (userCurrentScene == target && target != Self.offStageSceneId)
+        return (characters: charCount, includesUser: hasUser, total: charCount + (hasUser ? 1 : 0))
+    }
+
+    /// Returns true ONLY when `characterId` physically witnessed EVERY non-hidden branch message up to `upToMessageId`.
+    /// Prevents global session `memorySummary` from leaking earlier turns to late-joining or previously off-scene characters.
+    func hasWitnessedEntireBranchPrefix(characterId: UUID, upToMessageId: UUID?) -> Bool {
+        let branch = activeBranchMessages().filter { !$0.isHiddenFromPrompt }
+        guard !branch.isEmpty else { return true }
+        let charKey = characterId.uuidString
+        for msg in branch {
+            if msg.visibleTo.isEmpty || !msg.visibleTo.contains(charKey) {
+                return false
+            }
+            if let stopId = upToMessageId, msg.id == stopId {
+                return true
+            }
+        }
+        return upToMessageId == nil
+    }
+
     func visibleParticipantIds(inScene scene: String) -> [String] {
         var ids: [String] = ["user"]
+        guard scene != Self.offStageSceneId else { return ids }
         for st in sessionCharacters {
             if st.isActive && st.status == .alive && st.currentScene == scene {
                 ids.append(st.characterId.uuidString)
