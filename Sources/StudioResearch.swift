@@ -1,6 +1,6 @@
 import Foundation
 
-struct StudioResearch {
+struct StudioResearch: Codable {
     var name = ""
     var description = ""
     var personality = ""

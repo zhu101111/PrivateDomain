@@ -1,15 +1,18 @@
 import SwiftUI
 import PhotosUI
 import AVKit
-import MultipeerConnectivity
+import UniformTypeIdentifiers
+
+@MainActor enum StudioPresence {
+    static var open = false
+    static let arrival = Notification.Name("studio.arrival")
+}
 
 struct StudioView: View {
     @EnvironmentObject private var store: TavernStore
     @Environment(\.dismiss) private var dismiss
     var applyAvatar: ((Data) -> Void)? = nil
-    @StateObject private var link = StudioLink(host: false)
-    @State private var networking = false
-    @State private var code = ""
+    @StateObject private var link = StudioLocal()
     @State private var query = ""
     @State private var site = "Pixiv"
     @State private var photo: PhotosPickerItem?
@@ -27,6 +30,8 @@ struct StudioView: View {
     @State private var task: Task<Void,Never>?
     @State private var assets: [URL] = []
     @State private var usingImage = true
+    @State private var resumed = false
+    @State private var savingDraft = false
 
     private var connections: [APIConnection] {
         store.workspace.apiConnections.filter { $0.provider == .openAICompatible }
@@ -36,7 +41,7 @@ struct StudioView: View {
     var body: some View {
         NavigationStack {
             Form {
-                pairing
+                localMedia
                 selection
                 if applyAvatar == nil {
                     investigation
@@ -53,11 +58,34 @@ struct StudioView: View {
                 if configID == nil {
                     configID = (connections.first { URL(string: $0.baseURL)?.host == "api.deepseek.com" } ?? connections.first)?.id
                 }
-                if applyAvatar != nil { networking = true; link.start() }
+                StudioPresence.open = true
+                if !resumed {
+                    resumed = true
+                    Task {
+                        if applyAvatar == nil, let saved = await Task.detached(operation: { StudioSnapshot.load() }).value {
+                            query = saved.query; draft = saved.draft; avatar = saved.avatar
+                            if let id = saved.connection, connections.contains(where: { $0.id == id }) { configID = id }
+                            let tmp = FileManager.default.temporaryDirectory
+                            assets = saved.media.compactMap { name in
+                                guard StudioBridge.file(name) else { return nil }
+                                let u = tmp.appendingPathComponent(name)
+                                return FileManager.default.fileExists(atPath: u.path) ? u : nil
+                            }
+                            picked = assets
+                            if assets.count != saved.media.count { notice = "部分临时素材已被系统清理，请从最近素材重新选取" }
+                        }
+                        link.refresh()
+                    }
+                }
             }
             .onDisappear {
-                task?.cancel(); link.stop()
+                task?.cancel(); StudioPresence.open = false
+                if applyAvatar == nil { StudioSnapshot.clear() }
                 for url in picked { try? FileManager.default.removeItem(at: url) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: StudioPresence.arrival)) { _ in link.refresh() }
+            .fileImporter(isPresented: $link.choose, allowedContentTypes: [.folder]) { result in
+                if case .success(let folder) = result { link.refresh(folder) }
             }
             .onChange(of: link.received) { url in
                 guard let url else { return }
@@ -85,34 +113,42 @@ struct StudioView: View {
             }
         }
     }
-    private var pairing: some View {
+    private func visitBox(_ url: URL? = nil) {
+        guard !savingDraft else { return }
+        if applyAvatar != nil { link.ask(url); return }
+        let saved = StudioSnapshot(draft: draft, query: query, avatar: avatar,
+                                   connection: configID, media: assets.map(\.lastPathComponent))
+        savingDraft = true
+        Task {
+            defer { savingDraft = false }
+            do {
+                try await Task.detached { try saved.write() }.value
+                if StudioPresence.open { link.ask(url) }
+            } catch { link.status = "无法暂存草稿，请检查可用空间" }
+        }
+    }
+    private var localMedia: some View {
         Section {
-            if !networking {
-                Button { networking = true; link.start() } label: {
-                    Label("连接媒体魔盒", systemImage: "antenna.radiowaves.left.and.right")
-                }
-            } else {
-                Text(link.status).font(.subheadline)
-                if !link.ready {
-                    TextField("魔盒上的六位配对码", text: $code).keyboardType(.numberPad)
-                    ForEach(link.peers, id: \.self) { peer in
-                        Button("连接 \(peer.displayName)") { link.invite(peer, code: code) }.disabled(code.count != 6)
-                    }
-                } else {
-                    if let progress = link.progress { ProgressView(progress) }
-                    if link.pending != nil { Text("正在接收…") }
-                    if !link.items.isEmpty {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 122))]) {
-                            ForEach(link.items) { item in
-                                Button { link.fetch(item) } label: { StudioTile(item: item) }
-                                    .buttonStyle(.plain).disabled(link.pending != nil || busy)
-                            }
+            Button { visitBox() } label: {
+                Label("打开媒体魔盒选素材", systemImage: "photo.on.rectangle.angled")
+            }
+            if !link.linked {
+                Text("首次打开魔盒后，选择「我的 iPhone → 媒体魔盒 → 角色制卡」，以后自动取回。").font(.caption)
+            }
+            Button(link.linked ? "重新授权素材文件夹" : "首次选择角色制卡文件夹") { link.choose = true }
+            if !link.status.isEmpty { Text(link.status).font(.caption) }
+            if link.loading { ProgressView("正在读取本机素材…") }
+            if !link.items.isEmpty {
+                DisclosureGroup("最近带回的素材 · \(link.items.count)") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 122))]) {
+                        ForEach(link.items) { item in
+                            Button { link.fetch(item.name) } label: { StudioTile(item: item) }
+                                .buttonStyle(.plain).disabled(link.loading || busy)
                         }
                     }
                 }
-                Button("断开连接") { link.stop(); networking = false; code = "" }
             }
-        } header: { Text("局域网素材") }
+        } header: { Text("本机联动") }
     }
     private var selection: some View {
         Section {
@@ -164,7 +200,7 @@ struct StudioView: View {
             }
             if let url = StudioSites.search(site, searchName) {
                 Link("本机搜索「\(searchName)」", destination: url)
-                if link.ready { Button("让魔盒在 \(site) 搜索") { link.ask(url) } }
+                Group { Button("让魔盒在 \(site) 搜索") { visitBox(url) } }
             }
         } header: { Text("识别与检索") }
     }
@@ -176,7 +212,7 @@ struct StudioView: View {
                     HStack {
                         Link("图片 \(index+1) · \(u.host ?? "")", destination: u)
                         Spacer()
-                        if link.ready { Button("魔盒下载") { link.ask(u) }.buttonStyle(.borderless) }
+                        Group { Button("魔盒下载") { visitBox(u) }.buttonStyle(.borderless) }
                     }
                 }
             }
@@ -184,7 +220,7 @@ struct StudioView: View {
                 DisclosureGroup("参考网页 · \(draft.pages.count)") {
                     ForEach(draft.pages, id: \.self) { u in
                         Link(u.absoluteString, destination: u).lineLimit(2)
-                        if link.ready { Button("发送网页给魔盒") { link.ask(u) } }
+                        Group { Button("发送网页给魔盒") { visitBox(u) } }
                     }
                 }
             }

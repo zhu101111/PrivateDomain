@@ -7,7 +7,14 @@ final class StudioTests: XCTestCase {
         XCTAssertTrue(try JSONDecoder().decode(StudioItem.self, from: JSONEncoder().encode(item)).valid)
         XCTAssertFalse(StudioItem(name: "file", ext: "../json", bytes: 64, thumb: nil).valid)
         XCTAssertFalse(StudioItem(name: "file", ext: "png", bytes: 100_663_297, thumb: nil).valid)
-        XCTAssertEqual(StudioLink.service, "pd-studio-v1")
+        let file = UUID().uuidString + ".png"
+        XCTAssertEqual(StudioBridge.callback(file).flatMap(StudioBridge.incomingName), file)
+        XCTAssertNil(StudioBridge.callback("../" + file))
+        XCTAssertNil(StudioBridge.callback("a.json"))
+        XCTAssertNil(StudioBridge.callback(UUID().uuidString + ".exe"))
+        let target = URL(string: "https://i.example.com/image?id=1&token=a%2Bb#part")!
+        let wire = try XCTUnwrap(StudioBridge.handoff(target))
+        XCTAssertEqual(StudioBridge.target(try XCTUnwrap(URL(string: wire.absoluteString))), target)
     }
     func testSearchLinks() {
         for site in StudioSites.names {
@@ -29,6 +36,15 @@ final class StudioTests: XCTestCase {
         XCTAssertEqual(result.pages.count,1)
         XCTAssertEqual(result.images.count,1)
         XCTAssertEqual(result.name,"角色")
+    }
+    func testSameDeviceSnapshot() throws {
+        var draft = StudioResearch()
+        draft.name = "草稿"
+        let value = StudioSnapshot(draft: draft, query: "test", avatar: nil, connection: UUID(), media: [])
+        let bytes = try JSONEncoder().encode(value)
+        XCTAssertEqual(try JSONDecoder().decode(StudioSnapshot.self, from: bytes).draft.name, draft.name)
+        XCTAssertNil(Bundle.main.object(forInfoDictionaryKey: "NSBonjourServices"))
+        XCTAssertNil(StudioBridge.incomingName(URL(string: "privatedomain://studio/other/abc.png")!))
     }
     func testMissingIdentityRejected() {
         XCTAssertThrowsError(try StudioResearch.decode(Data("{}".utf8)))
