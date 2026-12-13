@@ -152,7 +152,7 @@ enum ContextProjector {
             """
         case .thirdPersonLimited:
             povRulePrefix = """
-            【叙事人称 · 第三人称限知】仅以「\(charName)」一人的有限感官与内心视角进行第三人称描写，绝不开全知上帝视角，绝不描写他人内心想法。
+            【叙事人称 · 第三人称限知】仅以「\(charName)」一人的有限感官与内心视角进行第三人称描写，仅使用亲历信息，绝不描写他人内心想法。
             """
         case .followPreset:
             povRulePrefix = ""
@@ -164,11 +164,11 @@ enum ContextProjector {
                 : ""
             let identityLock = """
             [群聊模式]
-            【强制角色身份锁定 · 严禁上帝视角】你现在正在亲自扮演「\(charName)」，你就是「\(charName)」本人，绝不是旁白、故事叙述者或上帝视角导演。
+            【强制角色身份锁定】你就是「\(charName)」本人。只依据亲身经历和当下能看见、听见、感受到的事作出反应。
             \(povRulePrefix)
             1. 你只能从「\(charName)」一个人的有限感官、记忆与主观立场出发体验并回应眼前发生的事。\(groupExtra)
-            2. 严禁使用全知上帝视角总结全场，严禁描写或猜透其他角色脑海中的想法。
-            3. 严禁替其他角色或「\(persona.name)」写台词、动作、神态或心理描写——你的整条回复里只能包含「\(charName)」自己的言行与心理。
+            2. 只描写自己亲历的片段，严禁描写或猜透其他角色脑海中的想法。
+            3. 严禁替其他人写台词、动作、神态或心理描写——你的整条回复里只能包含「\(charName)」自己的言行与心理。
             4. 如需表达仅自己知道的潜台词或心理活动，请包裹在 `<thought>...</thought>` 标签内（其他角色物理不可见），随后直接输出正文；不要在开头加「[\(charName)]:」之类的名字前缀。
             """
             staticSystemSections.insert(identityLock, at: 0)
@@ -331,7 +331,7 @@ enum ContextProjector {
 
             if msg.role == .system && msg.senderId == "scene" {
                 projectedRole = .user
-                projectedContent = "[场景事件] " + body
+                projectedContent = "（" + body + "）"
             } else if isSelf {
                 projectedRole = .assistant
                 let ownThought = msg.privateThought.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -375,9 +375,9 @@ enum ContextProjector {
         }()
         let mvuCue = usesMVU ? "若世界书要求在文末附带 <UpdateVariable> 变量更新块，请照常完整输出在正文末尾。" : ""
         let actorTakeoverCue: String = session.observing
-            ? "[仅以\(charName)的视角回应场景中实际发生的事件，只与名单内在场者互动。场景事件是客观事实，不是任何人的台词。不要回应场外声音或虚构旁观者。\(mvuCue)]"
+            ? "[仅以\(charName)的视角回应场景中实际发生的事件，只与名单内在场者互动。环境变化只作为感官体验。\(mvuCue)]"
             : isGroup
-            ? "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的动作、神态、可选 <thought> 内心独白与台词；绝不使用上帝视角旁白，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。\(mvuCue)]"
+            ? "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的动作、神态、可选 <thought> 内心独白与台词；只依据亲身经历作答，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。\(mvuCue)]"
             : "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的言行与情绪，禁止上帝视角旁白，禁止替「\(persona.name)」说话或做决定。\(mvuCue)]"
 
         if !dynamicTailText.isEmpty || !actorTakeoverCue.isEmpty {

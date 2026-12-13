@@ -55,6 +55,8 @@ final class GroupChatAndRewindTests: XCTestCase {
         }
         let observed = prompt(cast[0], session)
         XCTAssertTrue(observed.contains("窗外落下雨滴"))
+        XCTAssertFalse(observed.contains("导演"))
+        XCTAssertFalse(observed.contains("上帝模式"))
         XCTAssertFalse(observed.contains("幕后身份765"))
         XCTAssertFalse(observed.contains("人设秘密456"))
         XCTAssertFalse(prompt(cast[1], session).contains("窗外落下雨滴"))
@@ -62,6 +64,17 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(session.sceneHeadcount().total, count)
         XCTAssertTrue(prompt(cast[0], session).contains("幕后身份765"))
         XCTAssertEqual(session.messages.count, 1)
+    }
+
+    func testDirectorMetadataDoesNotBecomeSceneContent() throws {
+        let secret = "切换天气"
+        for value in ["导 演的声音", "幕后安排", "The DIRECTOR intervenes", "系统指令", "切 换 天 气"] {
+            let json = #"{"scene_event":"\#(value)"}"#
+            XCTAssertNil(DirectorEngine.parseSceneOrder(json, instruction: secret))
+        }
+        let raw = #"{"scene_event":"天色暗下来。","scene_changes":[{"char_id":"a","new_scene":"导演控制室"}]}"#
+        let order = try XCTUnwrap(DirectorEngine.parseSceneOrder(raw, instruction: secret))
+        XCTAssertTrue(order.decision.sceneChanges.isEmpty)
     }
 
     func testDirectorOrderFiltering() throws {
@@ -739,7 +752,8 @@ final class GroupChatAndRewindTests: XCTestCase {
         let sysText = groupProj.messages.first?.content ?? ""
         let tailText = groupProj.messages.last?.content ?? ""
         XCTAssertTrue(sysText.contains("强制角色身份锁定"))
-        XCTAssertTrue(sysText.contains("绝不是旁白、故事叙述者或上帝视角导演"))
+        XCTAssertTrue(sysText.contains("只依据亲身经历"))
+        XCTAssertFalse(groupProj.messages.contains { $0.content.contains("导演") })
         XCTAssertTrue(tailText.contains("此刻在你眼前同处一室的人：\(persona.name)、\(bob.displayName)"))
         XCTAssertTrue(tailText.hasSuffix("不要输出名字前缀。]"))
     }

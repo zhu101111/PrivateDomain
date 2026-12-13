@@ -365,12 +365,22 @@ enum DirectorEngine {
               var decision = parseDecision(from: json) else { return nil }
         let event = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let secret = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !event.isEmpty, event.count <= 800, !secret.isEmpty, !event.contains(secret),
-              !["导演", "上帝模式", "玩家指令", "用户要求", "幕后指令", "<", "{{"].contains(where: { event.contains($0) }) else { return nil }
+        // Only local sensory facts may cross into character history. Check scene names too.
+        func isPublicFact(_ text: String) -> Bool {
+            let normalized = text.lowercased().filter { !$0.isWhitespace && !$0.isPunctuation && !$0.isSymbol && $0 != "\u{200B}" }
+            let hidden = secret.lowercased().filter { !$0.isWhitespace && !$0.isPunctuation && !$0.isSymbol && $0 != "\u{200B}" }
+            let markers = ["导演", "上帝模式", "上帝视角", "幕后", "玩家", "用户指令", "用户要求", "系统提示", "系统指令",
+                           "操控者", "旁观者", "编剧", "调度指令", "director", "gamemaster", "godmode",
+                           "systemprompt", "userinstruction", "speakerreason", "suggestednextspeaker", "sceneevent"]
+            return !normalized.isEmpty && !hidden.isEmpty && !normalized.contains(hidden)
+                && !text.contains("<") && !text.contains("{{")
+                && !markers.contains(where: { normalized.contains($0) })
+        }
+        guard event.count <= 800, isPublicFact(event) else { return nil }
         decision.speakerReason = ""
         decision.statusChanges = decision.statusChanges.map { DirectorStatusChange(charId: $0.charId, newStatus: $0.newStatus) }
         decision.sceneChanges = decision.sceneChanges.filter {
-            $0.charId.lowercased() != "user" && !$0.newScene.contains(secret) && $0.newScene.count <= 48
+            $0.charId.lowercased() != "user" && $0.newScene.count <= 48 && isPublicFact($0.newScene)
         }.map { DirectorSceneChange(charId: $0.charId, newScene: $0.newScene) }
         decision.visibilityOverrides = []
         return SceneOrder(event: event, decision: decision)
