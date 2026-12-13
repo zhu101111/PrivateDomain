@@ -621,6 +621,11 @@ private struct ChatFloatingComposerView: View {
     @FocusState private var isComposerFocused: Bool
     @State private var pendingImageData: [Data] = []
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var showStudioGallery = false
+    private var studioCards: [CharacterCard] {
+        guard let session = store.workspace.sessions.first(where: { $0.id == sessionId }) else { return [] }
+        return store.characters(for: session).filter { !$0.assets.isEmpty }
+    }
     @State private var showingPhotoPicker: Bool = false
     @State private var showingQuickPhrases: Bool = false
 
@@ -693,6 +698,11 @@ private struct ChatFloatingComposerView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 if !observing {
                 Menu {
+                    if !studioCards.isEmpty {
+                        Button { showStudioGallery = true } label: {
+                            Label("角色剧情素材", systemImage: "photo.stack")
+                        }
+                    }
                     Button {
                         showingPhotoPicker = true
                     } label: {
@@ -799,6 +809,9 @@ private struct ChatFloatingComposerView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
             .padding(.top, 4)
+        }
+        .sheet(isPresented: $showStudioGallery) {
+            StudioGallery(cards: studioCards) { data in pendingImageData.append(data) }
         }
         .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItems, maxSelectionCount: 3, matching: .images)
         .onChange(of: selectedPhotoItems) { items in
