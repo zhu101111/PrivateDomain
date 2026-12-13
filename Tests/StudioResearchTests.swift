@@ -113,4 +113,10 @@ final class StudioResearchTests: XCTestCase {
         XCTAssertEqual(card.name, "hero")
         XCTAssertEqual(card.description, "story")
     }
+
+    func testContextAllowsRealPersonResearch() {
+        let b = StudioNotebook(query: "达芬奇")
+        XCTAssertFalse(b.context.contains("不识别现实人物"))
+        XCTAssertTrue(b.context.contains("支持虚构角色与现实人物"))
+    }
 }
