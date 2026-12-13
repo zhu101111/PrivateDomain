@@ -37,6 +37,8 @@ final class TavernStore: ObservableObject {
     var externalRewindCleanupHook: RewindExternalCleanupHook
     private var generationTasks: [UUID: Task<Void, Never>] = [:]
     private var saveWorkItem: Task<Void, Never>?
+    private var displayRenderCache: [String: String] = [:]
+    private var displayCacheEpoch: Int = 0
 
     init(storage: StorageService? = nil, externalRewindCleanupHook: RewindExternalCleanupHook? = nil) {
         self.storage = storage ?? StorageService.shared
@@ -73,14 +75,25 @@ final class TavernStore: ObservableObject {
         let svc = self.storage
         saveWorkItem?.cancel()
         saveWorkItem = Task.detached(priority: .utility) {
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await Task.sleep(nanoseconds: 600_000_000)
             if Task.isCancelled { return }
             try? svc.saveWorkspace(snapshot)
+        }
+    }
+
+    func refreshStorageStats() {
+        let svc = self.storage
+        Task.detached(priority: .utility) {
             let stats = svc.computeStats()
             await MainActor.run { [stats] in
                 self.storageStats = stats
             }
         }
+    }
+
+    func invalidateDisplayRenderCache() {
+        displayCacheEpoch &+= 1
+        displayRenderCache.removeAll(keepingCapacity: true)
     }
 
     func showToast(_ message: String, isError: Bool = false) {
@@ -362,33 +375,47 @@ final class TavernStore: ObservableObject {
     }
 
     /// Renders a message's display text by applying live display-scope regexes (`forPrompt: false`) without mutating raw stored content.
-    /// Ensures opening greetings (`<StatusPlaceHolderImpl/>`), historical messages, and newly toggled regexes take effect immediately.
+    /// Uses an O(1) in-memory cache so scrolling and streaming in group chats never stall the main thread.
     func renderedDisplayContent(for message: ChatMessage, in session: ChatSession, depthFromBottom: Int = 0) -> String {
         let isGroup = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
         let speakerId: UUID? = (message.role == .user)
             ? (isGroup ? nil : session.primaryCharacterId)
             : (message.speakerCharacterId ?? session.primaryCharacterId)
 
-        let scripts = activeRegexScripts(for: session, speakerCharacterId: speakerId)
-        guard !scripts.isEmpty else { return message.content }
+        let cacheKey = "\(displayCacheEpoch)|\(session.id.uuidString)|\(message.id.uuidString)|\(message.currentSwipeIndex)|\(message.content.hashValue)|\(depthFromBottom)|\(speakerId?.uuidString ?? "g")|\(session.attachedRegexIds?.hashValue ?? 0)|\(session.chatVariables.hashValue)"
+        if let cached = displayRenderCache[cacheKey] {
+            return cached
+        }
 
-        let speakerName = character(for: speakerId)?.displayName ?? message.senderName
-        let persona = resolvedPersona(for: session)
-        var ctx = MacroContext(
-            charName: speakerName,
-            userName: persona.name,
-            chatVariables: session.chatVariables,
-            globalVariables: workspace.globalVariables
-        )
-        let placement: RegexPlacement = (message.role == .user) ? .userInput : .aiOutput
-        return RegexEngine.apply(
-            scripts,
-            to: message.content,
-            placement: placement,
-            forPrompt: false,
-            macroContext: &ctx,
-            messageDepth: depthFromBottom
-        )
+        let scripts = activeRegexScripts(for: session, speakerCharacterId: speakerId)
+        let rendered: String
+        if scripts.isEmpty {
+            rendered = message.content
+        } else {
+            let speakerName = character(for: speakerId)?.displayName ?? message.senderName
+            let persona = resolvedPersona(for: session)
+            var ctx = MacroContext(
+                charName: speakerName,
+                userName: persona.name,
+                chatVariables: session.chatVariables,
+                globalVariables: workspace.globalVariables
+            )
+            let placement: RegexPlacement = (message.role == .user) ? .userInput : .aiOutput
+            rendered = RegexEngine.apply(
+                scripts,
+                to: message.content,
+                placement: placement,
+                forPrompt: false,
+                macroContext: &ctx,
+                messageDepth: depthFromBottom
+            )
+        }
+
+        if displayRenderCache.count > 600 {
+            displayRenderCache.removeAll(keepingCapacity: true)
+        }
+        displayRenderCache[cacheKey] = rendered
+        return rendered
     }
 
     func createRegexGroup(name: String, ownerCharacterId: UUID? = nil) {
@@ -420,6 +447,7 @@ final class TavernStore: ObservableObject {
                 workspace.regexScripts[idx].disabled = !enabled
             }
         }
+        invalidateDisplayRenderCache()
         scheduleSave()
     }
 
@@ -429,6 +457,7 @@ final class TavernStore: ObservableObject {
         for cIdx in workspace.characters.indices {
             workspace.characters[cIdx].embeddedRegexIds.removeAll { removedIds.contains($0) }
         }
+        invalidateDisplayRenderCache()
         scheduleSave()
     }
 
@@ -464,6 +493,7 @@ final class TavernStore: ObservableObject {
             }
         }
         workspace.characters[idx].updatedAt = Date()
+        invalidateDisplayRenderCache()
         scheduleSave()
         showToast("已更新「\(workspace.characters[idx].displayName)」的专属正则绑定（新对话将自动生效）")
     }
@@ -1872,10 +1902,16 @@ final class TavernStore: ObservableObject {
                     )
 
                     do {
+                        var lastUIUpdateTime: CFAbsoluteTime = 0
                         for try await delta in stream {
                             if Task.isCancelled { break }
                             roundRawContent += delta.contentDelta
                             roundRawReasoning += delta.reasoningDelta
+
+                            let now = CFAbsoluteTimeGetCurrent()
+                            let shouldFlushUI = (lastUIUpdateTime == 0) || (now - lastUIUpdateTime >= 0.08)
+                            guard shouldFlushUI else { continue }
+                            lastUIUpdateTime = now
 
                             let extracted = RegexEngine.extractThinking(from: roundRawContent, externalReasoning: roundRawReasoning)
                             let mergedVisible = (round == 1 && prefixBeforeRound.isEmpty)
@@ -1906,6 +1942,27 @@ final class TavernStore: ObservableObject {
                                     targetCharacters: targetMinChars
                                 )
                             }
+                        }
+
+                        // Final exact flush after stream ends so not a single trailing character is missed
+                        let finalExtracted = RegexEngine.extractThinking(from: roundRawContent, externalReasoning: roundRawReasoning)
+                        let finalMergedVisible = (round == 1 && prefixBeforeRound.isEmpty)
+                            ? finalExtracted.visibleContent
+                            : AutoContinueMerger.merge(existing: prefixBeforeRound, continuation: finalExtracted.visibleContent)
+                        let finalMergedReasoning = [reasoningBeforeRound, finalExtracted.thinking]
+                            .filter { !$0.isEmpty }
+                            .joined(separator: "\n\n")
+                        let finalMergedThought = [thoughtBeforeRound, finalExtracted.privateThought]
+                            .filter { !$0.isEmpty }
+                            .joined(separator: "\n")
+                        accumulatedVisible = finalMergedVisible
+                        accumulatedReasoning = finalMergedReasoning
+                        accumulatedPrivateThought = finalMergedThought
+                        if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                           let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
+                            self.workspace.sessions[liveSIdx].messages[liveMIdx].content = finalMergedVisible
+                            self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = finalMergedReasoning
+                            self.workspace.sessions[liveSIdx].messages[liveMIdx].privateThought = finalMergedThought
                         }
                         roundSucceeded = true
                         break
@@ -2306,11 +2363,13 @@ final class TavernStore: ObservableObject {
         } else {
             workspace.regexScripts.insert(script, at: 0)
         }
+        invalidateDisplayRenderCache()
         scheduleSave()
     }
 
     func deleteRegex(id: UUID) {
         workspace.regexScripts.removeAll(where: { $0.id == id })
+        invalidateDisplayRenderCache()
         scheduleSave()
     }
 

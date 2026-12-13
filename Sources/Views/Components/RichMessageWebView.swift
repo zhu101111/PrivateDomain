@@ -10,7 +10,10 @@ struct RichMessageWebView: UIViewRepresentable {
     let fontSize: CGFloat
     let lineSpacing: CGFloat
     let customCSS: String
+    var chatVariables: [String: String] = [:]
     @Binding var measuredHeight: CGFloat
+
+    private static let sharedProcessPool = WKProcessPool()
 
     func makeCoordinator() -> Coordinator {
         Coordinator(measuredHeight: $measuredHeight)
@@ -18,6 +21,7 @@ struct RichMessageWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.processPool = Self.sharedProcessPool
         config.dataDetectorTypes = []
         let controller = WKUserContentController()
         controller.add(context.coordinator, name: "heightUpdate")
@@ -34,7 +38,7 @@ struct RichMessageWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        let signature = "\(content.hashValue)#\(textHex)#\(accentHex)#\(Int(fontSize * 10))#\(customCSS.hashValue)"
+        let signature = "\(content.hashValue)#\(textHex)#\(accentHex)#\(Int(fontSize * 10))#\(customCSS.hashValue)#\(chatVariables.hashValue)"
         guard context.coordinator.lastSignature != signature else { return }
         context.coordinator.lastSignature = signature
 
@@ -44,7 +48,8 @@ struct RichMessageWebView: UIViewRepresentable {
             accentHex: accentHex,
             fontSize: fontSize,
             lineSpacing: lineSpacing,
-            customCSS: customCSS
+            customCSS: customCSS,
+            chatVariables: chatVariables
         )
         webView.loadHTMLString(html, baseURL: nil)
     }
@@ -96,16 +101,24 @@ struct RichMessageWebView: UIViewRepresentable {
         accentHex: String,
         fontSize: CGFloat,
         lineSpacing: CGFloat,
-        customCSS: String
+        customCSS: String,
+        chatVariables: [String: String] = [:]
     ) -> String {
         let jsonEncodedRaw: String
         if let data = try? JSONSerialization.data(withJSONObject: [rawContent]),
            let str = String(data: data, encoding: .utf8),
            str.count >= 2 {
-            // Strip outer [ ... ] so we get a safe JS string literal
             jsonEncodedRaw = String(str.dropFirst().dropLast())
         } else {
             jsonEncodedRaw = "\"\""
+        }
+
+        let jsonEncodedVars: String
+        if let vData = try? JSONSerialization.data(withJSONObject: chatVariables),
+           let vStr = String(data: vData, encoding: .utf8) {
+            jsonEncodedVars = vStr
+        } else {
+            jsonEncodedVars = "{}"
         }
 
         let lineHeight = max(1.35, (fontSize + lineSpacing) / max(10, fontSize))
@@ -227,6 +240,30 @@ struct RichMessageWebView: UIViewRepresentable {
         <div id="root"></div>
         <script>
           const raw = \(jsonEncodedRaw);
+          const pdChatVariables = \(jsonEncodedVars);
+
+          // Lightweight SillyTavern / TavernHelper / MVU read-only JS bridge so status-bar scripts populate cleanly
+          (function initTavernBridge() {
+            const statData = Object.assign({}, pdChatVariables);
+            if (typeof pdChatVariables.stat_data === 'string') {
+              try { Object.assign(statData, JSON.parse(pdChatVariables.stat_data)); } catch (e) {}
+            }
+            const varEnvelope = Object.assign({ stat_data: statData }, statData);
+            window.getCurrentMessageId = () => 0;
+            window.getVariables = () => varEnvelope;
+            window.getChatMessages = () => [{ message_id: 0, message: raw, data: varEnvelope }];
+            window.eventOn = () => {};
+            window.eventEmit = () => {};
+            window.TavernHelper = window.TavernHelper || {
+              getVariables: () => varEnvelope,
+              getChatMessages: () => [{ message_id: 0, message: raw, data: varEnvelope }],
+              getCurrentMessageId: () => 0,
+              substitudeMacros: (s) => s
+            };
+            window.SillyTavern = window.SillyTavern || {
+              getContext: () => ({ chat: [{ mes: raw, variables: [varEnvelope] }], chatMetadata: { variables: varEnvelope } })
+            };
+          })();
 
           function escapeHtml(s) {
             return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -331,8 +368,13 @@ struct RichMessageWebView: UIViewRepresentable {
             }
             if (inList) html += '</ul>';
 
-            html = html.replace(/%%HTML_BLOCK_(\\d+)%%/g, (_, idx) => htmlTokens[Number(idx)] || '');
-            html = html.replace(/%%CODE_BLOCK_(\\d+)%%/g, (_, idx) => codeTokens[Number(idx)] || '');
+            // Recursively expand nested HTML_BLOCK / CODE_BLOCK tokens (e.g., <style>/<script> nested inside <div>)
+            for (let pass = 0; pass < 12; pass++) {
+              const before = html;
+              html = html.replace(/%%HTML_BLOCK_(\\d+)%%/g, (_, idx) => htmlTokens[Number(idx)] || '');
+              html = html.replace(/%%CODE_BLOCK_(\\d+)%%/g, (_, idx) => codeTokens[Number(idx)] || '');
+              if (html === before) break;
+            }
             return html;
           }
 

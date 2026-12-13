@@ -16,13 +16,6 @@ struct ChatRoomView: View {
     let onOpenLeftDrawer: () -> Void
     let onOpenRightDrawer: () -> Void
 
-    @State private var inputText: String = ""
-    @State private var composerResetToken: Int = 0
-    @FocusState private var isComposerFocused: Bool
-    @State private var pendingImageData: [Data] = []
-    @State private var selectedPhotoItems: [PhotosPickerItem] = []
-    @State private var showingPhotoPicker: Bool = false
-    @State private var showingQuickPhrases: Bool = false
     @State private var editingMessage: ChatMessage?
     @State private var editingDraft: String = ""
     @State private var pendingRewind: PendingRewindRequest?
@@ -41,6 +34,7 @@ struct ChatRoomView: View {
                 let groupChars = store.characters(for: session)
                 let isGroup = session.chatMode == .group || session.isGroupChat || groupChars.count > 1
                 let branchMessages = session.activeBranchMessages()
+                let siblingMap = session.siblingIdMapByParent()
                 let fontScale = CGFloat(max(70, min(160, session.fontScalePercent))) / 100.0
 
                 ZStack {
@@ -57,7 +51,7 @@ struct ChatRoomView: View {
                                         let isLastAssistant = (msg.id == branchMessages.last?.id && msg.role == .assistant)
                                         let depthFromBottom = max(0, totalBranchCount - 1 - index)
                                         let speakerCard = store.character(for: msg.speakerCharacterId ?? session.primaryCharacterId)
-                                        let siblingIds = session.siblingBranches(of: msg.id).map(\.id)
+                                        let siblingIds = siblingMap[msg.parentId] ?? [msg.id]
                                         let displayText = (isGenerating && isLastAssistant)
                                             ? msg.content
                                             : store.renderedDisplayContent(for: msg, in: session, depthFromBottom: depthFromBottom)
@@ -69,6 +63,7 @@ struct ChatRoomView: View {
                                             fontScale: fontScale,
                                             useListStyle: session.useListStyle,
                                             enableRichHTMLRendering: session.enableRichHTMLRendering,
+                                            chatVariables: session.chatVariables,
                                             autoContinueProgress: store.autoContinueProgressBySession[sessionId],
                                             isGroupChat: isGroup,
                                             totalGroupParticipants: groupChars.count,
@@ -173,11 +168,12 @@ struct ChatRoomView: View {
                             groupSpeakerStrip(session: session, characters: groupChars, isGenerating: isGenerating, theme: theme)
                         }
 
-                        if showingQuickPhrases && !store.workspace.quickPhrases.isEmpty {
-                            quickPhraseBar(theme: theme)
-                        }
-
-                        floatingComposer(session: session, branchMessages: branchMessages, theme: theme, isGenerating: isGenerating)
+                        ChatFloatingComposerView(
+                            sessionId: sessionId,
+                            theme: theme,
+                            isGenerating: isGenerating,
+                            canContinueLast: branchMessages.last?.role == .assistant
+                        )
                     }
                 }
                 .confirmationDialog(
@@ -206,20 +202,6 @@ struct ChatRoomView: View {
                     }
                 } message: {
                     Text("将同步回滚该节点之后的所有消息、群聊角色生死/场景位置、好感度等会话变量，以及关联的长记忆摘要。")
-                }
-                .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItems, maxSelectionCount: 3, matching: .images)
-                .onChange(of: selectedPhotoItems) { items in
-                    guard !items.isEmpty else { return }
-                    Task {
-                        var loaded: [Data] = []
-                        for item in items {
-                            if let data = try? await item.loadTransferable(type: Data.self) {
-                                loaded.append(data)
-                            }
-                        }
-                        pendingImageData.append(contentsOf: loaded)
-                        selectedPhotoItems = []
-                    }
                 }
                 .task(id: theme.backgroundImageFileName) {
                     if let name = theme.backgroundImageFileName,
@@ -458,39 +440,57 @@ struct ChatRoomView: View {
         }
     }
 
-    private func quickPhraseBar(theme: ChatTheme) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(store.workspace.quickPhrases) { phrase in
-                    Button {
-                        if inputText.isEmpty {
-                            inputText = phrase.content
-                        } else {
-                            inputText += " " + phrase.content
-                        }
-                        Haptics.selection()
-                    } label: {
-                        Text(phrase.title)
-                            .font(.caption.weight(.medium))
-                            .foregroundColor(Color(hex: theme.accentHex))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(Color(hex: theme.accentHex).opacity(0.12))
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(Color(hex: theme.accentHex).opacity(0.25), lineWidth: 0.5))
-                    }
-                    .buttonStyle(ScalePressButtonStyle())
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-        }
-    }
+}
 
-    private func floatingComposer(session: ChatSession, branchMessages: [ChatMessage], theme: ChatTheme, isGenerating: Bool) -> some View {
+/// Isolated composer subview so typing in the keyboard NEVER invalidates or re-renders ChatRoomView / MessageBubbleView!
+private struct ChatFloatingComposerView: View {
+    @EnvironmentObject private var store: TavernStore
+    let sessionId: UUID
+    let theme: ChatTheme
+    let isGenerating: Bool
+    let canContinueLast: Bool
+
+    @State private var inputText: String = ""
+    @State private var composerResetToken: Int = 0
+    @FocusState private var isComposerFocused: Bool
+    @State private var pendingImageData: [Data] = []
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var showingPhotoPicker: Bool = false
+    @State private var showingQuickPhrases: Bool = false
+
+    var body: some View {
         let canSend = !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImageData.isEmpty
 
-        return VStack(spacing: 8) {
+        VStack(spacing: 8) {
+            if showingQuickPhrases && !store.workspace.quickPhrases.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(store.workspace.quickPhrases) { phrase in
+                            Button {
+                                if inputText.isEmpty {
+                                    inputText = phrase.content
+                                } else {
+                                    inputText += " " + phrase.content
+                                }
+                                Haptics.selection()
+                            } label: {
+                                Text(phrase.title)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(Color(hex: theme.accentHex))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .background(Color(hex: theme.accentHex).opacity(0.12))
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(Color(hex: theme.accentHex).opacity(0.25), lineWidth: 0.5))
+                            }
+                            .buttonStyle(ScalePressButtonStyle())
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                }
+            }
+
             if !pendingImageData.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -519,7 +519,6 @@ struct ChatRoomView: View {
             }
 
             HStack(alignment: .bottom, spacing: 8) {
-                // Clean unified "+" menu keeps the bar uncluttered
                 Menu {
                     Button {
                         showingPhotoPicker = true
@@ -533,7 +532,7 @@ struct ChatRoomView: View {
                     } label: {
                         Label(showingQuickPhrases ? "收起快捷短语" : "展开快捷短语", systemImage: "bolt")
                     }
-                    if branchMessages.last?.role == .assistant && !isGenerating {
+                    if canContinueLast && !isGenerating {
                         Divider()
                         Button {
                             store.continueLastMessage(in: sessionId)
@@ -574,7 +573,6 @@ struct ChatRoomView: View {
                     Button {
                         let text = inputText
                         let imgs = pendingImageData
-                        // Dismiss IME marked-text composition & rebuild TextField identity so Chinese IME never leaves a ghost copy
                         isComposerFocused = false
                         inputText = ""
                         pendingImageData = []
@@ -607,7 +605,7 @@ struct ChatRoomView: View {
             .padding(.vertical, 7)
             .background(
                 Color(hex: theme.assistantBubbleHex)
-                    .opacity(0.84)
+                    .opacity(0.88)
                     .background(.ultraThinMaterial)
             )
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -615,10 +613,23 @@ struct ChatRoomView: View {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .stroke(Color.white.opacity(0.11), lineWidth: 0.7)
             )
-            .shadow(color: .black.opacity(0.28), radius: 12, x: 0, y: 4)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
             .padding(.top, 4)
+        }
+        .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItems, maxSelectionCount: 3, matching: .images)
+        .onChange(of: selectedPhotoItems) { items in
+            guard !items.isEmpty else { return }
+            Task {
+                var loaded: [Data] = []
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self) {
+                        loaded.append(data)
+                    }
+                }
+                pendingImageData.append(contentsOf: loaded)
+                selectedPhotoItems = []
+            }
         }
     }
 }

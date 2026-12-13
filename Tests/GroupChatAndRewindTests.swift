@@ -868,4 +868,35 @@ final class GroupChatAndRewindTests: XCTestCase {
         // Original UI content remains completely untouched!
         XCTAssertEqual(userMsg.content, "我走进酒馆，用html画个酒单，问她推荐什么。")
     }
+
+    func testRichMessageWebViewIncludesRecursiveExpansionAndTavernBridge() {
+        let htmlDoc = RichMessageWebView.buildHTMLDocument(
+            rawContent: "<div><style>.x{color:gold;}</style><script>const v = getVariables();</script><span>OK</span></div>",
+            textHex: "#ECEAE4",
+            accentHex: "#D9B073",
+            fontSize: 15.5,
+            lineSpacing: 6,
+            customCSS: "",
+            chatVariables: ["affection": "72", "money": "5000"]
+        )
+        XCTAssertTrue(htmlDoc.contains("for (let pass = 0; pass < 12; pass++)"))
+        XCTAssertTrue(htmlDoc.contains("window.TavernHelper"))
+        XCTAssertTrue(htmlDoc.contains("window.getVariables"))
+        XCTAssertTrue(htmlDoc.contains("\"affection\""))
+        XCTAssertTrue(htmlDoc.contains("\"5000\""))
+    }
+
+    func testSiblingIdMapByParentMatchesSiblingBranches() {
+        var session = ChatSession(title: "树映射测试", characterIds: [])
+        let root = ChatMessage(role: .user, senderName: "U", content: "R")
+        session.appendTreeMessage(root)
+        let b1 = ChatMessage(role: .assistant, senderName: "A", content: "B1")
+        session.appendTreeMessage(b1, explicitParentId: root.id)
+        let b2 = ChatMessage(role: .assistant, senderName: "A", content: "B2")
+        session.appendTreeMessage(b2, explicitParentId: root.id)
+
+        let map = session.siblingIdMapByParent()
+        XCTAssertEqual(map[root.id], session.siblingBranches(of: b1.id).map(\.id))
+        XCTAssertEqual(map[root.id]?.count, 2)
+    }
 }

@@ -82,10 +82,13 @@ struct MainTabView: View {
                         .onEnded { value in
                             let dx = value.translation.width
                             let dy = abs(value.translation.height)
-                            guard abs(dx) > 64 && abs(dx) > dy * 1.8 else { return }
-                            if dx > 0 && !showLeftDrawer && !showRightDrawer {
+                            let screenWidth = UIScreen.main.bounds.width
+                            let startedAtLeftEdge = value.startLocation.x < 44
+                            let startedAtRightEdge = value.startLocation.x > screenWidth - 44
+                            guard abs(dx) > 64 && abs(dx) > dy * 2.0 else { return }
+                            if dx > 0 && startedAtLeftEdge && !showLeftDrawer && !showRightDrawer {
                                 openLeftDrawer()
-                            } else if dx < 0 && !showLeftDrawer && !showRightDrawer && activeSessionId != nil {
+                            } else if dx < 0 && startedAtRightEdge && !showLeftDrawer && !showRightDrawer && activeSessionId != nil {
                                 openRightDrawer()
                             }
                         }

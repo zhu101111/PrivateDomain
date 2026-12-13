@@ -89,6 +89,9 @@ struct BackupStorageView: View {
             }
         }
         .navigationTitle("备份与专属文件夹")
+        .onAppear {
+            store.refreshStorageStats()
+        }
         .sheet(isPresented: $showingRestorePicker) {
             TavernFilePicker(allowsMultipleSelection: false) { urls in
                 if let u = urls.first {

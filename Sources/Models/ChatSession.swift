@@ -768,6 +768,24 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
             .sorted { $0.createdAt < $1.createdAt }
     }
 
+    /// O(N) lookup map of parentId -> ordered sibling message IDs (eliminates O(N^2) scans during ChatRoomView rendering).
+    func siblingIdMapByParent() -> [UUID?: [UUID]] {
+        var grouped: [UUID?: [ChatMessage]] = [:]
+        for msg in messages {
+            grouped[msg.parentId, default: []].append(msg)
+        }
+        var result: [UUID?: [UUID]] = [:]
+        result.reserveCapacity(grouped.count)
+        for (parent, list) in grouped {
+            if list.count > 1 {
+                result[parent] = list.sorted { $0.createdAt < $1.createdAt }.map(\.id)
+            } else if let single = list.first {
+                result[parent] = [single.id]
+            }
+        }
+        return result
+    }
+
     /// Switches active branch to the given node (advancing to its newest descendant leaf) and rolls back all character states.
     mutating func switchBranch(toNodeId nodeId: UUID) {
         guard messages.contains(where: { $0.id == nodeId }) else { return }

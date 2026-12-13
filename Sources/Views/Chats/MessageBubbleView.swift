@@ -9,6 +9,7 @@ struct MessageBubbleView: View {
     var fontScale: CGFloat = 1.0
     var useListStyle: Bool = false
     var enableRichHTMLRendering: Bool = true
+    var chatVariables: [String: String] = [:]
     var autoContinueProgress: AutoContinueProgress? = nil
     var isGroupChat: Bool = false
     var totalGroupParticipants: Int = 1
@@ -134,6 +135,7 @@ struct MessageBubbleView: View {
                             fontSize: resolvedFontSize,
                             lineSpacing: CGFloat(theme.lineSpacing),
                             customCSS: theme.customCSS,
+                            chatVariables: chatVariables,
                             measuredHeight: $webViewHeight
                         )
                         .frame(height: webViewHeight)
@@ -208,6 +210,7 @@ struct MessageBubbleView: View {
                                 fontSize: max(13, resolvedFontSize - 1),
                                 lineSpacing: CGFloat(theme.lineSpacing),
                                 customCSS: theme.customCSS,
+                                chatVariables: chatVariables,
                                 measuredHeight: $dedicatedHTMLHeight
                             )
                             .frame(height: dedicatedHTMLHeight)
@@ -229,11 +232,10 @@ struct MessageBubbleView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous)
                         .stroke(
-                            isHighlighted ? TavoPalette.champagne : Color.white.opacity(isUser ? 0.12 : 0.07),
-                            lineWidth: isHighlighted ? 1.8 : 0.6
+                            isHighlighted ? TavoPalette.champagne : Color.white.opacity(isUser ? 0.12 : 0.08),
+                            lineWidth: isHighlighted ? 1.8 : 0.65
                         )
                 )
-                .shadow(color: .black.opacity(0.16), radius: 8, x: 0, y: 3)
                 .contextMenu {
                     Button {
                         UIPasteboard.general.string = message.content

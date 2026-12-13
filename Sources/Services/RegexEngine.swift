@@ -7,6 +7,27 @@ enum RegexEngine {
         let visibleContent: String
     }
 
+    private final class CompiledRegexCache: @unchecked Sendable {
+        static let shared = CompiledRegexCache()
+        private let cache: NSCache<NSString, NSRegularExpression> = {
+            let c = NSCache<NSString, NSRegularExpression>()
+            c.countLimit = 256
+            return c
+        }()
+
+        func regex(pattern: String, options: NSRegularExpression.Options) -> NSRegularExpression? {
+            let key = "\(options.rawValue)#\(pattern)" as NSString
+            if let cached = cache.object(forKey: key) {
+                return cached
+            }
+            guard let compiled = try? NSRegularExpression(pattern: pattern, options: options) else {
+                return nil
+            }
+            cache.setObject(compiled, forKey: key)
+            return compiled
+        }
+    }
+
     /// Applies enabled regex scripts matching the placement, depth bounds, and display/prompt scope.
     /// Uses match-by-match substitution so HTML/CSS/JS replacement templates (containing `$` / `\`) never break,
     /// and supports SillyTavern `{{match}}`, `$0`..`$9`, and `trimStrings`.
@@ -31,7 +52,7 @@ enum RegexEngine {
 
             let renderedPattern = MacroEngine.render(script.findRegex, context: &macroContext)
             let (pattern, options) = parseRegexLiteral(renderedPattern)
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { continue }
+            guard let regex = CompiledRegexCache.shared.regex(pattern: pattern, options: options) else { continue }
 
             let renderedReplace = MacroEngine.render(script.replaceString, context: &macroContext)
             current = replaceMatchesSafely(

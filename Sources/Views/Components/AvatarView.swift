@@ -1,5 +1,44 @@
+import Foundation
+import ImageIO
 import SwiftUI
 import UIKit
+
+/// Shared thread-safe memory cache for downsampled avatar images (eliminates disk I/O & full-PNG decoding stutter while scrolling chats).
+final class AvatarImageCache: @unchecked Sendable {
+    static let shared = AvatarImageCache()
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 120
+        c.totalCostLimit = 48 * 1024 * 1024
+        return c
+    }()
+
+    func image(forKey key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func setImage(_ image: UIImage, forKey key: String) {
+        let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        cache.setObject(image, forKey: key as NSString, cost: max(1, cost))
+    }
+
+    static func downsample(data: Data, maxPixelSize: CGFloat) -> UIImage? {
+        let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let src = CGImageSourceCreateWithData(data as CFData, opts as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary) {
+            return UIImage(cgImage: cg)
+        }
+        return UIImage(data: data)
+    }
+}
 
 struct AvatarView: View {
     let fileName: String?
@@ -82,13 +121,24 @@ struct AvatarView: View {
             uiImage = nil
             return
         }
+        let targetMaxPx: CGFloat = fillContainer ? 640 : max(128, size * 3)
+        let cacheKey = "\(name)#\(Int(targetMaxPx))"
+        if let cached = AvatarImageCache.shared.image(forKey: cacheKey) {
+            if uiImage !== cached {
+                uiImage = cached
+            }
+            return
+        }
         let svc = storage
         Task.detached(priority: .userInitiated) {
             let loaded: UIImage?
             if let data = svc.loadMediaData(fileName: name) {
-                loaded = UIImage(data: data)
+                loaded = AvatarImageCache.downsample(data: data, maxPixelSize: targetMaxPx)
             } else {
                 loaded = nil
+            }
+            if let img = loaded {
+                AvatarImageCache.shared.setImage(img, forKey: cacheKey)
             }
             await MainActor.run { [loaded] in
                 self.uiImage = loaded
