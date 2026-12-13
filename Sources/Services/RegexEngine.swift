@@ -147,6 +147,15 @@ enum RegexEngine {
     }
 
     /// Extracts `<think>/<thinking>` (reasoning model CoT) separately from `<thought>/<inner_thought>` (in-character private monologue).
+    // Display only. Keep original updates intact for MVU, history and card regexes.
+    static func storyDisplay(_ raw: String, reasoning: Bool = false) -> String {
+        let tags = reasoning ? "output|update_?variable|update|update_?analysis|json_?patch" : "update_?variable|update|update_?analysis|json_?patch"
+        let pattern = #"(<script\b[^>]*>[\s\S]*?</script\s*>|<style\b[^>]*>[\s\S]*?</style\s*>)|<(\#(tags))\b[^>]*>[\s\S]*?(?:</\2\s*>|\z)|</?(?:output|update_?variable|update|update_?analysis|json_?patch|StatusPlaceHolderImpl)\s*/?>|</?(?:out(?:p(?:u(?:t)?)?)?|up[a-z_]*|json[a-z_]*|status[a-z_]*)\z"#
+        guard let regex = CompiledRegexCache.shared.regex(pattern: pattern, options: [.caseInsensitive]) else { return raw }
+        return regex.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: "$1")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func extractThinking(from rawText: String, externalReasoning: String = "") -> ThinkingExtraction {
         var collectedThinking: [String] = []
         var collectedPrivateThoughts: [String] = []

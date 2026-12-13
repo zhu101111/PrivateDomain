@@ -790,9 +790,15 @@ struct RichMessageWebView: UIViewRepresentable {
             font-size: \(String(format: "%.1f", fontSize))px;
             line-height: \(String(format: "%.2f", lineHeight));
             word-wrap: break-word;
-            overflow-wrap: anywhere;
+            overflow-wrap: break-word;
             -webkit-text-size-adjust: 100%;
           }
+          #root { width: 100%; display: flow-root; }
+          #root > :where(div, section, article, details) {
+            width: 100%; max-width: 100% !important; margin-inline: 0 !important;
+            min-width: 0; box-sizing: border-box;
+          }
+          #root :where(summary, button, label) { word-break: normal; overflow-wrap: normal; }
           #root > :first-child { margin-top: 0; }
           #root > :last-child { margin-bottom: 0; }
           p { margin: 0 0 0.65em 0; }
@@ -955,7 +961,7 @@ struct RichMessageWebView: UIViewRepresentable {
             };
             const safePayload = JSON.stringify(payloadObj).replace(/<\\//g, '<\\\\/');
             const safeBridge = pdBridgeSource.replace(/<\\//g, '<\\\\/');
-            const headInject = '<meta name="referrer" content="no-referrer"><style>html,body{margin:0;padding:0;background:transparent;height:auto !important;min-height:0 !important;max-height:none !important;overflow:visible !important;}</style><script>' + safeBridge + '(' + safePayload + ');<\\/script>';
+            const headInject = '<meta name="referrer" content="no-referrer"><style>html,body{box-sizing:border-box;width:100% !important;max-width:none !important;margin:0;padding:0;background:transparent;height:auto !important;min-height:0 !important;max-height:none !important;overflow:visible !important;}</style><script>' + safeBridge + '(' + safePayload + ');<\\/script>';
 
             if (/<head[^>]*>/i.test(docHTML)) {
               return docHTML.replace(/<head[^>]*>/i, (m) => m + headInject);
@@ -1124,7 +1130,7 @@ struct RichMessageWebView: UIViewRepresentable {
             html = html.replace(/%%SANDBOX_FRAME_(\\d+)%%/g, (_, idx) => {
               return '<div class="pd-frame-shell" data-shell-id="' + idx + '">'
                 + '<div class="pd-frame-bar" data-toggle-shell="' + idx + '"><span>✦ 状态栏 / 界面卡片</span><span class="pd-toggle-label">收起 ▲</span></div>'
-                + '<iframe class="pd-sandbox-frame" data-frame-id="' + idx + '" scrolling="no" frameborder="0" style="height:260px;"></iframe>'
+                + '<iframe class="pd-sandbox-frame" data-frame-id="' + idx + '" frameborder="0"></iframe>'
                 + '</div>';
             });
             return html;
@@ -1146,13 +1152,7 @@ struct RichMessageWebView: UIViewRepresentable {
             if (!msg || typeof msg !== 'object') return;
             if (msg.type === 'pd-iframe-height') {
               const frame = document.querySelector('iframe.pd-sandbox-frame[data-frame-id="' + msg.id + '"]');
-              if (frame && msg.height > 0) {
-                const nextH = Math.ceil(msg.height) + 4;
-                if (Math.abs(parseFloat(frame.style.height || '0') - nextH) > 2) {
-                  frame.style.height = nextH + 'px';
-                  reportHeight();
-                }
-              }
+              if (frame && ev.source === frame.contentWindow) fitFrame(frame);
             } else if (msg.type === 'pd-variable-write' && msg.statDataJSON) {
               if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.variableWrite) {
                 window.webkit.messageHandlers.variableWrite.postMessage(msg.statDataJSON);
@@ -1174,17 +1174,52 @@ struct RichMessageWebView: UIViewRepresentable {
               if (!shell) return;
               const collapsed = shell.classList.toggle('pd-collapsed');
               const lbl = bar.querySelector('.pd-toggle-label');
+              const child = shell.querySelector('iframe.pd-sandbox-frame');
+              if (!collapsed && child) requestAnimationFrame(() => fitFrame(child));
               if (lbl) lbl.textContent = collapsed ? '展开 ▼' : '收起 ▲';
               reportHeight();
               setTimeout(reportHeight, 50);
             });
           });
 
+          // Measure independently of card scripts. Body geometry can shrink below the viewport.
+          function fitFrame(frame) {
+            const doc = frame.contentDocument;
+            if (!doc || !doc.body || !frame.clientWidth) return;
+            const body = doc.body;
+            let bottom = body.getBoundingClientRect().bottom;
+            for (const el of body.children) {
+              if (!el.getClientRects().length) continue;
+              const rect = el.getBoundingClientRect();
+              bottom = Math.max(bottom, rect.bottom, rect.top + el.scrollHeight);
+            }
+            const height = Math.ceil(bottom);
+            if (height > 0 && Math.abs(frame.clientHeight - height) > 1) {
+              frame.style.height = height + 'px';
+              reportHeight();
+            }
+          }
+
           // Populate sandboxed iframes via srcdoc (isolated CSS, isolated IDs, native script/DOMContentLoaded execution)
           const frames = Array.from(rootEl.querySelectorAll('iframe.pd-sandbox-frame'));
           for (const frame of frames) {
             const fid = Number(frame.getAttribute('data-frame-id'));
             if (!Number.isNaN(fid) && sandboxDocs[fid] !== undefined) {
+              frame.addEventListener('load', () => {
+                const doc = frame.contentDocument;
+                if (!doc || !doc.body) return;
+                let pending = false;
+                const schedule = () => {
+                  if (pending) return;
+                  pending = true;
+                  requestAnimationFrame(() => { pending = false; fitFrame(frame); });
+                };
+                new ResizeObserver(schedule).observe(doc.body);
+                new MutationObserver(schedule).observe(doc.body, {childList:true, subtree:true, attributes:true, characterData:true});
+                doc.addEventListener('load', schedule, true);
+                doc.addEventListener('transitionend', schedule, true);
+                schedule();
+              });
               frame.srcdoc = buildIframeSrcdoc(sandboxDocs[fid], fid);
             }
           }

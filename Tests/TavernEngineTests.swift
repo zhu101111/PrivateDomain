@@ -3,6 +3,27 @@ import XCTest
 
 final class TavernEngineTests: XCTestCase {
 
+    func testStoryAndReasoningStaySeparate() {
+        let raw = "<output>正文</output><update><update_analysis>Time</update_analysis><json_patch>[]</json_patch></update>"
+        XCTAssertEqual(RegexEngine.storyDisplay(raw), "正文")
+        XCTAssertEqual(RegexEngine.storyDisplay("分析" + raw, reasoning: true), "分析")
+        XCTAssertEqual(RegexEngine.storyDisplay("正文<update_analysis>Time"), "正文")
+        XCTAssertEqual(RegexEngine.storyDisplay("正文<json_pa"), "正文")
+        XCTAssertTrue(RegexEngine.storyDisplay("<update><json_patch>[]").isEmpty)
+        XCTAssertTrue(RegexEngine.storyDisplay(RegexEngine.extractThinking(from: "<think>草稿</think>").visibleContent).isEmpty)
+        XCTAssertEqual(RegexEngine.extractThinking(from: raw).visibleContent, raw)
+    }
+
+    func testStatusBarScope() {
+        var rule = RegexScript(scriptName: "状态栏", findRegex: "<update>", replaceString: "<div>UI</div>", placement: [.aiOutput])
+        XCTAssertTrue(MVUEngine.hasDisplayStatusBar(in: [rule]))
+        rule.disabled = true
+        XCTAssertFalse(MVUEngine.hasDisplayStatusBar(in: [rule]))
+        rule.disabled = false
+        rule.placement = [.userInput]
+        XCTAssertFalse(MVUEngine.hasDisplayStatusBar(in: [rule]))
+    }
+
     func testMacroEngineCoreAndVariables() {
         var ctx = MacroContext(
             charName: "苏晚晴",

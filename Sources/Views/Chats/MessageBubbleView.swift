@@ -165,6 +165,7 @@ struct MessageBubbleView: View {
                                 set: { webViewHeight = $0 }
                             )
                         )
+                        .frame(maxWidth: .infinity)
                         .frame(height: effectiveMainWebHeight)
                     } else {
                         markdownContentView(displayedText)
@@ -261,7 +262,7 @@ struct MessageBubbleView: View {
                 }
                 .padding(.horizontal, 15)
                 .padding(.vertical, 12)
-                .frame(maxWidth: useListStyle ? .infinity : nil, alignment: .leading)
+                .frame(maxWidth: (useListStyle || !isUser) ? .infinity : nil, alignment: .leading)
                 .background(bubbleColor)
                 .clipShape(RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous))
                 .overlay(
@@ -349,7 +350,7 @@ struct MessageBubbleView: View {
             .buttonStyle(.plain)
 
             if showThinking {
-                Text(message.reasoning)
+                Text(RegexEngine.storyDisplay(message.reasoning, reasoning: true))
                     .font(.system(size: max(12.0, resolvedFontSize - 2)))
                     .foregroundColor(textColor.opacity(0.68))
                     .lineSpacing(4)

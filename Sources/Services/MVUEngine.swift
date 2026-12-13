@@ -18,6 +18,16 @@ enum MVUEngine {
         }
     }
 
+    static func hasDisplayStatusBar(in scripts: [RegexScript]) -> Bool {
+        hasStatusPlaceholderDisplayRegex(in: scripts) || scripts.contains { rule in
+            guard !rule.disabled, rule.placement.contains(.aiOutput),
+                  !rule.promptOnly || rule.markdownOnly else { return false }
+            let target = (rule.scriptName + " " + rule.findRegex).lowercased()
+            return ["状态栏", "状态条", "statusbar", "status_bar", "status bar", "<status", "<update"].contains { target.contains($0) }
+                && rule.replaceString.contains("<")
+        }
+    }
+
     /// Returns true if the character's lorebooks or regex scripts use MVU (`<UpdateVariable>` / `<StatusPlaceHolderImpl/>`).
     static func usesMVUWorkflow(lorebooks: [Lorebook], regexScripts: [RegexScript]) -> Bool {
         if hasStatusPlaceholderDisplayRegex(in: regexScripts) {

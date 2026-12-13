@@ -531,8 +531,9 @@ final class TavernStore: ObservableObject {
         if displayRenderCache.count > 600 {
             displayRenderCache.removeAll(keepingCapacity: true)
         }
-        displayRenderCache[cacheKey] = rendered
-        return rendered
+        let display = message.role == .assistant ? RegexEngine.storyDisplay(rendered) : rendered
+        displayRenderCache[cacheKey] = display
+        return display
     }
 
     func createRegexGroup(name: String, ownerCharacterId: UUID? = nil) {
@@ -1349,7 +1350,8 @@ final class TavernStore: ObservableObject {
         let htmlConn = sessionNow.htmlRendererConnectionId.flatMap { cid in
             workspace.apiConnections.first(where: { $0.id == cid })
         }
-        let shouldRunPreHTMLDirector = htmlConn != nil && (
+        let hasStatusBar = MVUEngine.hasDisplayStatusBar(in: activeRegexScripts(for: sessionNow, speakerCharacterId: activeChar?.id))
+        let shouldRunPreHTMLDirector = htmlConn != nil && !hasStatusBar && (
             !sessionNow.htmlAutoPreFilterEnabled
             || AutoContinueMerger.shouldTriggerObjectiveVisualScene("", userPromptText: trimmed)
         )
@@ -1977,6 +1979,7 @@ final class TavernStore: ObservableObject {
 
         var promptSession = workspace.sessions[sIdx]
         var targetMessageId: UUID
+        var originalReply: ChatMessage?
         var existingPrefix = ""
         var existingPrivateThought = ""
 
@@ -2005,6 +2008,7 @@ final class TavernStore: ObservableObject {
                 promptSession.syncStatesFromActiveBranch()
             }
             if let liveIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) {
+                originalReply = workspace.sessions[sIdx].messages[liveIdx]
                 workspace.sessions[sIdx].messages[liveIdx].appendSwipe("")
                 workspace.sessions[sIdx].activeLeafMessageId = msgId
             }
@@ -2012,6 +2016,7 @@ final class TavernStore: ObservableObject {
         case .continueMessage(let msgId):
             targetMessageId = msgId
             if let liveIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) {
+                originalReply = workspace.sessions[sIdx].messages[liveIdx]
                 existingPrefix = workspace.sessions[sIdx].messages[liveIdx].content
                 existingPrivateThought = workspace.sessions[sIdx].messages[liveIdx].privateThought
             }
@@ -2060,7 +2065,7 @@ final class TavernStore: ObservableObject {
         let task = Task { [weak self] in
             guard let self = self else { return }
             var accumulatedVisible = existingPrefix
-            var accumulatedReasoning = ""
+            var accumulatedReasoning = existingPrefix.isEmpty ? "" : (originalReply?.reasoning ?? "")
             var accumulatedPrivateThought = existingPrivateThought
             var lastError: Error?
             var succeededAnyRound = false
@@ -2127,8 +2132,14 @@ final class TavernStore: ObservableObject {
                 var roundFinishReason: String? = nil
                 var roundSucceeded = false
 
-                for conn in candidateConnections {
+                var attempts = candidateConnections[...]
+                var retryForEmptyStory = false
+                while let conn = attempts.popFirst() {
                     if Task.isCancelled { break }
+                    var requestMessages = roundMessages
+                    if retryForEmptyStory {
+                        requestMessages.append(AssembledPromptMessage(role: .user, content: "上一请求未返回正文。请直接写出本轮剧情正文，保留所需状态更新，不要输出草稿或分析。"))
+                    }
                     roundRawContent = ""
                     roundRawReasoning = ""
                     roundFinishReason = nil
@@ -2136,7 +2147,7 @@ final class TavernStore: ObservableObject {
                     let stream = LLMClient.streamCompletion(
                         connection: conn,
                         preset: preset,
-                        messages: roundMessages,
+                        messages: requestMessages,
                         imageBase64Lookup: { fileName in
                             svc.loadCompressedJPEGBase64(fileName: fileName)
                         }
@@ -2190,6 +2201,14 @@ final class TavernStore: ObservableObject {
 
                         // Final exact flush after stream ends so not a single trailing character is missed
                         let finalExtracted = RegexEngine.extractThinking(from: roundRawContent, externalReasoning: roundRawReasoning)
+                        guard !RegexEngine.storyDisplay(finalExtracted.visibleContent).isEmpty else {
+                            if !retryForEmptyStory && candidateConnections.count == 1 && !finalExtracted.thinking.isEmpty {
+                                retryForEmptyStory = true
+                                attempts = candidateConnections[...]
+                                AppLogStore.shared.log(.llm, level: .warning, "只收到思考，自动重试一次正文")
+                            }
+                            throw LLMClientError.emptyResponse
+                        }
                         let finalMergedVisible = (round == 1 && prefixBeforeRound.isEmpty)
                             ? finalExtracted.visibleContent
                             : AutoContinueMerger.merge(existing: prefixBeforeRound, continuation: finalExtracted.visibleContent)
@@ -2212,12 +2231,13 @@ final class TavernStore: ObservableObject {
                         let lowerFR = roundFinishReason?.lowercased() ?? ""
                         if lowerFR == "length" || lowerFR == "max_tokens" {
                             self.showToast("模型达到 max_tokens 长度上限被截断，已记录至运行日志，可点击续写或在预设中调大回复上限", isError: true)
-                        } else if finalMergedVisible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !finalMergedReasoning.isEmpty {
-                            self.showToast("模型思考过程耗尽额度未输出正文，已记录至运行日志（建议增大最大回复 Token）", isError: true)
                         }
                         break
                     } catch {
                         lastError = error
+                        accumulatedVisible = prefixBeforeRound
+                        accumulatedReasoning = reasoningBeforeRound
+                        accumulatedPrivateThought = thoughtBeforeRound
                         if Task.isCancelled { break }
                     }
                 }
@@ -2270,16 +2290,8 @@ final class TavernStore: ObservableObject {
                     self.scheduleSave()
 
                     // Stage 2 (Optional): Post-story fallback HTML Renderer (skipped when Pre-Director already rendered HTML for this turn!)
-                    // When the character card already drives a Regex/MVU status bar, avoid duplicating it on generic AI prose;
-                    // only trigger the dedicated HTML model if the user's own prompt explicitly requested an objective prop (clock/room/menu).
-                    let hasRegexStatusBar = MVUEngine.hasStatusPlaceholderDisplayRegex(in: activeRegex)
-                    let passesLocalGate: Bool = {
-                        if !htmlAutoPreFilterEnabled { return true }
-                        if hasRegexStatusBar {
-                            return AutoContinueMerger.shouldTriggerObjectiveVisualScene("", userPromptText: latestUserTextForHTML)
-                        }
-                        return AutoContinueMerger.shouldTriggerObjectiveVisualScene(finalVisible, userPromptText: latestUserTextForHTML)
-                    }()
+                    let passesLocalGate = !MVUEngine.hasDisplayStatusBar(in: activeRegex) &&
+                        (!htmlAutoPreFilterEnabled || AutoContinueMerger.shouldTriggerObjectiveVisualScene(finalVisible, userPromptText: latestUserTextForHTML))
                     if !skipPostHTML, let htmlConn = htmlRendererConn, passesLocalGate, !Task.isCancelled, !finalVisible.isEmpty {
                         self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
                             currentRound: 1,
@@ -2434,16 +2446,15 @@ final class TavernStore: ObservableObject {
                 }
             } else if let error = lastError, !Task.isCancelled {
                 self.showToast(error.localizedDescription, isError: true)
-                if accumulatedVisible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
                    let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
-                    if self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count > 1 {
-                        self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.removeLast()
-                        self.workspace.sessions[liveSIdx].messages[liveMIdx].currentSwipeIndex = max(0, self.workspace.sessions[liveSIdx].messages[liveMIdx].swipes.count - 1)
+                    if let originalReply = originalReply {
+                        self.workspace.sessions[liveSIdx].messages[liveMIdx] = originalReply
                         self.workspace.sessions[liveSIdx].syncStatesFromActiveBranch()
                     } else {
                         self.workspace.sessions[liveSIdx].deleteMessageAndSubtree(id: targetMessageId)
                     }
+                    self.scheduleSave()
                 }
             }
 

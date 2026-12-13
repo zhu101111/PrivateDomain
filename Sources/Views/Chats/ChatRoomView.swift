@@ -81,7 +81,7 @@ struct ChatRoomView: View {
                                         let speakerCard = store.character(for: msg.speakerCharacterId ?? session.primaryCharacterId)
                                         let siblingIds = siblingMap[msg.parentId] ?? [msg.id]
                                         let displayText = (isGenerating && isLastAssistant)
-                                            ? msg.content
+                                            ? RegexEngine.storyDisplay(msg.content)
                                             : store.renderedDisplayContent(for: msg, in: session, depthFromBottom: depthFromBottom)
                                         MessageBubbleView(
                                             message: msg,
