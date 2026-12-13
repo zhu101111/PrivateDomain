@@ -1419,6 +1419,8 @@ final class GroupChatAndRewindTests: XCTestCase {
             messageSenderName: "姜来"
         )
         XCTAssertTrue(doc.contains("iframe.pd-sandbox-frame"))
+        XCTAssertTrue(doc.contains("window.errorCatched"))
+        XCTAssertTrue(doc.contains("no-referrer"))
         XCTAssertTrue(doc.contains("window.iframe_events"))
         XCTAssertTrue(doc.contains("window.tavern_events"))
         XCTAssertTrue(doc.contains("swipes_data"))

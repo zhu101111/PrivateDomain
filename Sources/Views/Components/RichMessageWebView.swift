@@ -476,6 +476,34 @@ struct RichMessageWebView: UIViewRepresentable {
           window.getMvuData = () => varEnvelope;
           window.waitGlobalInitialized = (name) => Promise.resolve(name && window[name] ? window[name] : window.Mvu);
 
+          window.errorCatched = function(fn) {
+            if (typeof fn !== 'function') return fn;
+            return function(...args) {
+              try {
+                const res = fn.apply(this, args);
+                if (res && typeof res.catch === 'function') {
+                  return res.catch((err) => {
+                    sendDiag('errorCatched异步错误: ' + String(err && err.message ? err.message : err));
+                  });
+                }
+                return res;
+              } catch (err) {
+                sendDiag('errorCatched错误: ' + String(err && err.message ? err.message : err));
+              }
+            };
+          };
+          window.initializeGlobal = (name, val) => { window[name] = val; return val; };
+          window.getScriptId = () => 'pd_script';
+          window.getIframeName = () => 'pd_iframe_' + (iframeId !== null ? iframeId : 'host');
+          window.getChatId = () => 'pd_chat';
+          window.getButtonEvent = (name) => 'button_' + String(name || '');
+          window.getLorebookSettings = () => ({});
+          window.getCharWorldbookNames = () => ({ primary: null, additional: [] });
+          window.getCharData = () => ({ name: senderName });
+          window.getCurrentCharacter = () => ({ name: senderName });
+          window.formatAsTavernRegexedString = (s) => String(s || '');
+          window.triggerSlashWithResult = () => Promise.resolve('');
+
           window.getCurrentMessageId = () => msgFloorId;
           window.getLastMessageId = () => lastFloorId;
           window.getMessageId = () => msgFloorId;
@@ -507,7 +535,12 @@ struct RichMessageWebView: UIViewRepresentable {
           window.registerMacroLike = () => {};
           window.eventOn = registerEvent;
           window.eventOnce = registerEvent;
+          window.eventMakeLast = registerEvent;
+          window.eventMakeFirst = registerEvent;
           window.eventRemoveListener = () => {};
+          window.eventClearEvent = () => {};
+          window.eventClearListener = () => {};
+          window.eventClearAll = () => {};
           window.eventEmit = (ev, payload) => emitLocalEvent(ev, payload);
           window.toastr = window.toastr || { info: () => {}, success: () => {}, warning: () => {}, error: () => {} };
           window.YAML = window.jsyaml = window.YAML || {
@@ -518,6 +551,18 @@ struct RichMessageWebView: UIViewRepresentable {
           };
 
           window.TavernHelper = {
+            errorCatched: window.errorCatched,
+            initializeGlobal: window.initializeGlobal,
+            waitGlobalInitialized: window.waitGlobalInitialized,
+            getScriptId: window.getScriptId,
+            getIframeName: window.getIframeName,
+            getChatId: window.getChatId,
+            getButtonEvent: window.getButtonEvent,
+            getLorebookSettings: window.getLorebookSettings,
+            getCharWorldbookNames: window.getCharWorldbookNames,
+            getCharData: window.getCharData,
+            getCurrentCharacter: window.getCurrentCharacter,
+            formatAsTavernRegexedString: window.formatAsTavernRegexedString,
             getVariables: window.getVariables,
             getAllVariables: window.getAllVariables,
             setVariables: window.setVariables,
@@ -529,10 +574,18 @@ struct RichMessageWebView: UIViewRepresentable {
             getCurrentMessageId: window.getCurrentMessageId,
             getLastMessageId: window.getLastMessageId,
             substitudeMacros: window.substitudeMacros,
+            substituteParams: window.substituteParams,
             triggerSlash: window.triggerSlash,
+            triggerSlashWithResult: window.triggerSlashWithResult,
             getMvuData: window.getMvuData,
             eventOn: window.eventOn,
             eventOnce: window.eventOnce,
+            eventMakeLast: window.eventMakeLast,
+            eventMakeFirst: window.eventMakeFirst,
+            eventRemoveListener: window.eventRemoveListener,
+            eventClearEvent: window.eventClearEvent,
+            eventClearListener: window.eventClearListener,
+            eventClearAll: window.eventClearAll,
             eventEmit: window.eventEmit,
             registerMacroLike: window.registerMacroLike
           };
@@ -610,36 +663,72 @@ struct RichMessageWebView: UIViewRepresentable {
           }
 
           // Auto-height publisher when running inside a sandboxed <iframe srcdoc>
+          // Uses visible child bounding rects so height BOTH expands AND shrinks cleanly on collapse/toggle!
           if (iframeId !== null && window.parent && window.parent !== window) {
+            let lastPostedH = -1;
             function postFrameHeight() {
               try {
                 const body = document.body;
-                const docEl = document.documentElement;
-                const h = Math.ceil(Math.max(
-                  body ? body.scrollHeight : 0,
-                  body ? body.offsetHeight : 0,
-                  docEl ? docEl.scrollHeight : 0
-                ));
-                if (h > 0) {
+                if (!body) return;
+                let h = 0;
+                const children = Array.from(body.children).filter((el) => {
+                  const tag = (el.tagName || '').toLowerCase();
+                  if (tag === 'script' || tag === 'style' || tag === 'link') return false;
+                  const cs = window.getComputedStyle(el);
+                  return cs.display !== 'none' && cs.visibility !== 'hidden';
+                });
+                if (children.length > 0) {
+                  let maxBottom = 0;
+                  for (const el of children) {
+                    const rect = el.getBoundingClientRect();
+                    const cs = window.getComputedStyle(el);
+                    const mb = parseFloat(cs.marginBottom) || 0;
+                    maxBottom = Math.max(maxBottom, rect.bottom + mb);
+                  }
+                  const bcs = window.getComputedStyle(body);
+                  const pb = parseFloat(bcs.paddingBottom) || 0;
+                  h = Math.ceil(maxBottom + pb);
+                } else {
+                  h = Math.ceil(body.getBoundingClientRect().height);
+                }
+                if (h > 0 && Math.abs(h - lastPostedH) > 1) {
+                  lastPostedH = h;
                   window.parent.postMessage({ type: 'pd-iframe-height', id: iframeId, height: h }, '*');
                 }
               } catch (e) {}
             }
-            window.addEventListener('DOMContentLoaded', () => {
+            function scheduleHeightBursts() {
               postFrameHeight();
-              setTimeout(postFrameHeight, 60);
-              setTimeout(postFrameHeight, 240);
-              setTimeout(postFrameHeight, 650);
+              setTimeout(postFrameHeight, 50);
+              setTimeout(postFrameHeight, 180);
+              setTimeout(postFrameHeight, 380);
+            }
+            window.addEventListener('DOMContentLoaded', () => {
+              // Ensure external CDN images never get blocked by hotlink Referer checks and trigger height updates on load
+              Array.from(document.querySelectorAll('img')).forEach((img) => {
+                if (!img.getAttribute('referrerpolicy')) img.setAttribute('referrerpolicy', 'no-referrer');
+                img.addEventListener('load', scheduleHeightBursts);
+              });
+              scheduleHeightBursts();
+              setTimeout(postFrameHeight, 750);
               if (typeof ResizeObserver !== 'undefined' && document.body) {
                 new ResizeObserver(postFrameHeight).observe(document.body);
               }
               if (typeof MutationObserver !== 'undefined' && document.body) {
-                new MutationObserver(postFrameHeight).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+                new MutationObserver(() => {
+                  Array.from(document.querySelectorAll('img:not([referrerpolicy])')).forEach((img) => {
+                    img.setAttribute('referrerpolicy', 'no-referrer');
+                    img.addEventListener('load', scheduleHeightBursts);
+                  });
+                  postFrameHeight();
+                }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
               }
             });
-            window.addEventListener('load', postFrameHeight);
-            document.addEventListener('toggle', postFrameHeight, true);
-            document.addEventListener('click', () => setTimeout(postFrameHeight, 40), true);
+            window.addEventListener('load', scheduleHeightBursts);
+            document.addEventListener('toggle', scheduleHeightBursts, true);
+            document.addEventListener('transitionend', postFrameHeight, true);
+            document.addEventListener('animationend', postFrameHeight, true);
+            document.addEventListener('click', scheduleHeightBursts, true);
           }
         })
         """
@@ -676,6 +765,7 @@ struct RichMessageWebView: UIViewRepresentable {
         <html>
         <head>
         <meta charset="utf-8">
+        <meta name="referrer" content="no-referrer">
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
         <style>
           :root {
@@ -838,7 +928,7 @@ struct RichMessageWebView: UIViewRepresentable {
             };
             const safePayload = JSON.stringify(payloadObj).replace(/<\\//g, '<\\\\/');
             const safeBridge = pdBridgeSource.replace(/<\\//g, '<\\\\/');
-            const headInject = '<base href="https://privatedomain.local/"><style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;}</style><script>' + safeBridge + '(' + safePayload + ');<\\/script>';
+            const headInject = '<meta name="referrer" content="no-referrer"><style>html,body{margin:0;padding:0;background:transparent;height:auto !important;min-height:0 !important;}</style><script>' + safeBridge + '(' + safePayload + ');<\\/script>';
 
             if (/<head[^>]*>/i.test(docHTML)) {
               return docHTML.replace(/<head[^>]*>/i, (m) => m + headInject);
@@ -1012,8 +1102,10 @@ struct RichMessageWebView: UIViewRepresentable {
 
           function reportHeight() {
             const root = document.getElementById('root');
-            const h = Math.ceil(Math.max(root.scrollHeight, document.body.scrollHeight));
-            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.heightUpdate) {
+            if (!root) return;
+            // Measure #root directly (NOT document.body.scrollHeight) so collapsing panels/iframes shrink cleanly!
+            const h = Math.ceil(Math.max(root.getBoundingClientRect().height, root.offsetHeight));
+            if (h > 0 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.heightUpdate) {
               window.webkit.messageHandlers.heightUpdate.postMessage(h);
             }
           }
@@ -1087,6 +1179,8 @@ struct RichMessageWebView: UIViewRepresentable {
             new MutationObserver(reportHeight).observe(document.getElementById('root'), { childList: true, subtree: true, characterData: true });
           }
           document.addEventListener('toggle', reportHeight, true);
+          document.addEventListener('transitionend', reportHeight, true);
+          document.addEventListener('click', () => setTimeout(reportHeight, 60), true);
         </script>
         </body>
         </html>
