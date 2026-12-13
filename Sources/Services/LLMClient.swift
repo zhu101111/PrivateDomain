@@ -3,6 +3,13 @@ import Foundation
 struct LLMStreamDelta: Sendable {
     var contentDelta: String
     var reasoningDelta: String
+    var finishReason: String?
+
+    init(contentDelta: String, reasoningDelta: String, finishReason: String? = nil) {
+        self.contentDelta = contentDelta
+        self.reasoningDelta = reasoningDelta
+        self.finishReason = finishReason
+    }
 }
 
 enum LLMClientError: LocalizedError {
@@ -27,6 +34,30 @@ enum LLMClientError: LocalizedError {
 }
 
 enum LLMClient {
+    private static let streamingSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 240
+        cfg.timeoutIntervalForResource = 600
+        cfg.waitsForConnectivity = true
+        return URLSession(configuration: cfg)
+    }()
+
+    /// Prevents reasoning/thinking models (DeepSeek R1/Reasoner, Claude Thinking, Gemini Pro/Flash, o1/o3/etc.)
+    /// from exhausting low legacy `max_tokens` (e.g. 1200) inside thinking before outputting any story text.
+    static func effectiveMaxResponseTokens(for connection: APIConnection, preset: ChatPreset) -> Int {
+        if preset.name == "Ping" || preset.name == "StructuredJSON" || preset.name == "Summary" {
+            return preset.maxResponseTokens
+        }
+        let lowerModel = connection.modelName.lowercased()
+        let lowerName = connection.name.lowercased()
+        let isThinkingCapable = ["deepseek", "reasoner", "r1", "think", "o1", "o3", "o4", "claude", "gemini", "sonnet", "opus", "pro", "qwen", "kimi", "glm", "grok", "gpt-5"]
+            .contains { lowerModel.contains($0) || lowerName.contains($0) }
+        if isThinkingCapable {
+            return max(preset.maxResponseTokens, 8192)
+        }
+        return max(preset.maxResponseTokens, 2048)
+    }
+
     static func normalizedBaseURL(_ raw: String) -> String {
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while trimmed.hasSuffix("/") {
@@ -126,6 +157,14 @@ enum LLMClient {
                         return
                     }
 
+                    let startAt = Date()
+                    let effMaxTokens = effectiveMaxResponseTokens(for: connection, preset: preset)
+                    AppLogStore.shared.log(
+                        .llm,
+                        "发起流式请求 · \(connection.name) (\(connection.modelName))",
+                        detail: "provider=\(connection.provider.rawValue) · msgs=\(messages.count) · max_tokens=\(effMaxTokens) (预设:\(preset.maxResponseTokens)) · temp=\(String(format: "%.2f", preset.temperature))"
+                    )
+
                     let request = try buildRequest(
                         connection: connection,
                         preset: preset,
@@ -135,17 +174,27 @@ enum LLMClient {
                         imageBase64Lookup: imageBase64Lookup
                     )
 
-                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                    let (bytes, response) = try await streamingSession.bytes(for: request)
                     if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                         var errorBody = ""
                         for try await line in bytes.lines {
                             errorBody += line + "\n"
                             if errorBody.count > 512 { break }
                         }
+                        AppLogStore.shared.log(
+                            .llm,
+                            level: .error,
+                            "HTTP \(http.statusCode) · \(connection.name)",
+                            detail: String(errorBody.prefix(320))
+                        )
                         throw LLMClientError.httpError(http.statusCode, errorBody)
                     }
 
                     var emittedAny = false
+                    var totalContentChars = 0
+                    var totalReasoningChars = 0
+                    var lastFinishReason: String? = nil
+
                     for try await rawLine in bytes.lines {
                         if Task.isCancelled { break }
                         let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -155,8 +204,15 @@ enum LLMClient {
                             let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
                             if payload == "[DONE]" { break }
                             if let delta = parseSSEPayload(payload, provider: connection.provider) {
-                                if !delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty {
-                                    emittedAny = true
+                                if let fr = delta.finishReason, !fr.isEmpty {
+                                    lastFinishReason = fr
+                                }
+                                if !delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty || delta.finishReason != nil {
+                                    if !delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty {
+                                        emittedAny = true
+                                        totalContentChars += delta.contentDelta.count
+                                        totalReasoningChars += delta.reasoningDelta.count
+                                    }
                                     continuation.yield(delta)
                                 }
                             }
@@ -164,17 +220,40 @@ enum LLMClient {
                             // Some reverse proxies return plain JSON even when stream=true
                             if let delta = parseSingleJSONResponse(Data(line.utf8), provider: connection.provider),
                                (!delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty) {
+                                if let fr = delta.finishReason, !fr.isEmpty {
+                                    lastFinishReason = fr
+                                }
                                 emittedAny = true
+                                totalContentChars += delta.contentDelta.count
+                                totalReasoningChars += delta.reasoningDelta.count
                                 continuation.yield(delta)
                             }
                         }
                     }
+
+                    let elapsedSec = String(format: "%.1f", Date().timeIntervalSince(startAt))
+                    let isTruncated = (lastFinishReason?.lowercased() == "length" || lastFinishReason?.lowercased() == "max_tokens")
+                    let emptyVisibleWarning = (totalContentChars == 0 && totalReasoningChars > 0)
+                    AppLogStore.shared.log(
+                        .llm,
+                        level: (isTruncated || emptyVisibleWarning) ? .warning : .info,
+                        "流式结束 · \(connection.modelName) (\(elapsedSec)s)",
+                        detail: "finish_reason=\(lastFinishReason ?? "unknown") · 正文=\(totalContentChars)字 · 思考=\(totalReasoningChars)字 · max_tokens=\(effMaxTokens)"
+                    )
 
                     if !emittedAny && !Task.isCancelled {
                         throw LLMClientError.emptyResponse
                     }
                     continuation.finish()
                 } catch {
+                    if !Task.isCancelled {
+                        AppLogStore.shared.log(
+                            .llm,
+                            level: .error,
+                            "请求中断 · \(connection.modelName)",
+                            detail: error.localizedDescription
+                        )
+                    }
                     continuation.finish(throwing: error)
                 }
             }
@@ -198,7 +277,7 @@ enum LLMClient {
             forceJSONObject: false,
             imageBase64Lookup: imageBase64Lookup
         )
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await streamingSession.data(for: request)
         try validateHTTP(response, data: data)
         if let parsed = parseSingleJSONResponse(data, provider: connection.provider) {
             return parsed
@@ -368,12 +447,13 @@ enum LLMClient {
                 }
             }
 
+            let resolvedMaxTokens = effectiveMaxResponseTokens(for: connection, preset: preset)
             var body: [String: Any] = [
                 "model": connection.modelName,
                 "messages": apiMessages,
                 "temperature": preset.temperature,
                 "top_p": preset.topP,
-                "max_tokens": preset.maxResponseTokens,
+                "max_tokens": resolvedMaxTokens,
                 "stream": stream
             ]
             if preset.frequencyPenalty != 0 { body["frequency_penalty"] = preset.frequencyPenalty }
@@ -422,9 +502,10 @@ enum LLMClient {
                 }
             }
 
+            let resolvedMaxTokens = effectiveMaxResponseTokens(for: connection, preset: preset)
             var body: [String: Any] = [
                 "model": connection.modelName,
-                "max_tokens": preset.maxResponseTokens,
+                "max_tokens": resolvedMaxTokens,
                 "temperature": min(1.0, max(0.0, preset.temperature)),
                 "messages": convo,
                 "stream": stream
@@ -472,10 +553,11 @@ enum LLMClient {
                 }
             }
 
+            let resolvedMaxTokens = effectiveMaxResponseTokens(for: connection, preset: preset)
             var genConfig: [String: Any] = [
                 "temperature": preset.temperature,
                 "topP": preset.topP,
-                "maxOutputTokens": preset.maxResponseTokens
+                "maxOutputTokens": resolvedMaxTokens
             ]
             if forceJSONObject && !stream {
                 genConfig["responseMimeType"] = "application/json"
@@ -505,39 +587,63 @@ enum LLMClient {
         switch provider {
         case .openAICompatible:
             guard let choices = obj["choices"] as? [[String: Any]], let first = choices.first else { return nil }
+            let finishReason = first["finish_reason"] as? String
             if let delta = first["delta"] as? [String: Any] {
                 let content = (delta["content"] as? String) ?? ""
                 let reasoning = (delta["reasoning_content"] as? String)
                     ?? (delta["reasoning"] as? String)
                     ?? ""
-                return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning)
+                return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning, finishReason: finishReason)
             }
             if let message = first["message"] as? [String: Any] {
                 return LLMStreamDelta(
                     contentDelta: (message["content"] as? String) ?? "",
-                    reasoningDelta: (message["reasoning_content"] as? String) ?? ""
+                    reasoningDelta: (message["reasoning_content"] as? String) ?? "",
+                    finishReason: finishReason
                 )
+            }
+            if let fr = finishReason, !fr.isEmpty {
+                return LLMStreamDelta(contentDelta: "", reasoningDelta: "", finishReason: fr)
             }
             return nil
 
         case .anthropicClaude:
             if let delta = obj["delta"] as? [String: Any] {
+                let stopReason = delta["stop_reason"] as? String
                 let type = (delta["type"] as? String) ?? ""
                 if type == "thinking_delta", let t = delta["thinking"] as? String {
-                    return LLMStreamDelta(contentDelta: "", reasoningDelta: t)
+                    return LLMStreamDelta(contentDelta: "", reasoningDelta: t, finishReason: stopReason)
                 }
                 if let text = delta["text"] as? String {
-                    return LLMStreamDelta(contentDelta: text, reasoningDelta: "")
+                    return LLMStreamDelta(contentDelta: text, reasoningDelta: "", finishReason: stopReason)
+                }
+                if let sr = stopReason, !sr.isEmpty {
+                    return LLMStreamDelta(contentDelta: "", reasoningDelta: "", finishReason: sr)
                 }
             }
             return nil
 
         case .googleGemini:
-            guard let candidates = obj["candidates"] as? [[String: Any]],
-                  let content = candidates.first?["content"] as? [String: Any],
-                  let parts = content["parts"] as? [[String: Any]] else { return nil }
-            let text = parts.compactMap { $0["text"] as? String }.joined()
-            return LLMStreamDelta(contentDelta: text, reasoningDelta: "")
+            guard let candidates = obj["candidates"] as? [[String: Any]], let first = candidates.first else { return nil }
+            let finishReason = first["finishReason"] as? String
+            if let content = first["content"] as? [String: Any],
+               let parts = content["parts"] as? [[String: Any]] {
+                var visible = ""
+                var reasoning = ""
+                for p in parts {
+                    guard let txt = p["text"] as? String else { continue }
+                    if (p["thought"] as? Bool) == true {
+                        reasoning += txt
+                    } else {
+                        visible += txt
+                    }
+                }
+                return LLMStreamDelta(contentDelta: visible, reasoningDelta: reasoning, finishReason: finishReason)
+            }
+            if let fr = finishReason, !fr.isEmpty {
+                return LLMStreamDelta(contentDelta: "", reasoningDelta: "", finishReason: fr)
+            }
+            return nil
         }
     }
 

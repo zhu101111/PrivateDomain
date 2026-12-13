@@ -87,6 +87,12 @@ struct MoreHubView: View {
 
                             hairline
 
+                            navRow(icon: "terminal", title: "运行日志（API / 导演 / MVU / 前端）", detail: "\(AppLogStore.shared.snapshotEntries().count) 条") {
+                                RuntimeLogConsoleView()
+                            }
+
+                            hairline
+
                             navRow(icon: "gearshape", title: "设置、备份与最近删除", detail: "") {
                                 AppSettingsSubView()
                             }

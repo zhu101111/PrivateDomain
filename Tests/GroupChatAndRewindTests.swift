@@ -1429,4 +1429,38 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertTrue(doc.contains("const pdFloorId = 2;"))
         XCTAssertTrue(doc.contains("const pdLastFloorId = 4;"))
     }
+
+    func testReasoningModelMaxTokensFloorFinishReasonAndAppLogStore() {
+        // 1. Legacy low max_tokens (1200) is automatically lifted to >=8192 for reasoning/DeepSeek models so thinking never starves visible output
+        let deepseek = APIConnection(name: "DeepSeek", modelName: "deepseek-reasoner")
+        let legacyPreset = ChatPreset(name: "Legacy", maxResponseTokens: 1200)
+        XCTAssertGreaterThanOrEqual(LLMClient.effectiveMaxResponseTokens(for: deepseek, preset: legacyPreset), 8192)
+
+        // Internal Ping / StructuredJSON presets keep their exact compact token limit
+        let pingPreset = ChatPreset(name: "Ping", maxResponseTokens: 32)
+        XCTAssertEqual(LLMClient.effectiveMaxResponseTokens(for: deepseek, preset: pingPreset), 32)
+
+        // 2. Collapsible iframe shell & scrollHeight measurement exist in generated HTML document
+        let doc = RichMessageWebView.buildHTMLDocument(
+            rawContent: "<!DOCTYPE html><html><body><div class='card'>Status</div></body></html>",
+            textHex: "#FFFFFF",
+            accentHex: "#D4AF37",
+            fontSize: 15,
+            lineSpacing: 5,
+            customCSS: ""
+        )
+        XCTAssertTrue(doc.contains("pd-frame-shell"))
+        XCTAssertTrue(doc.contains("pd-collapsed"))
+        XCTAssertTrue(doc.contains("el.scrollHeight"))
+
+        // 3. AppLogStore records, filters, and exports timestamped diagnostics cleanly
+        AppLogStore.shared.clear()
+        AppLogStore.shared.log(.llm, level: .warning, "测试截断", detail: "finish_reason=length")
+        AppLogStore.shared.log(.mvu, level: .info, "变量更新", detail: "好感度=20")
+        XCTAssertEqual(AppLogStore.shared.snapshotEntries().count, 2)
+        let llmOnly = AppLogStore.shared.exportPlainText(category: .llm)
+        XCTAssertTrue(llmOnly.contains("finish_reason=length"))
+        XCTAssertFalse(llmOnly.contains("好感度=20"))
+        AppLogStore.shared.clear()
+    }
 }

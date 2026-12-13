@@ -1857,7 +1857,18 @@ final class TavernStore: ObservableObject {
             }
         }
         if !notes.isEmpty {
+            AppLogStore.shared.log(
+                .director,
+                "导演状态结算",
+                detail: notes.joined(separator: " · ") + (decision.speakerReason.isEmpty ? "" : " | 选人依据: \(decision.speakerReason)")
+            )
             showToast("导演结算：" + notes.joined(separator: " · "), isError: false)
+        } else if !decision.speakerReason.isEmpty {
+            AppLogStore.shared.log(
+                .director,
+                "导演选定发言人",
+                detail: "reason=\(decision.speakerReason) · next=\(decision.suggestedNextSpeaker ?? "null") · stop=\(decision.stopTurn)"
+            )
         }
     }
 
@@ -2113,12 +2124,14 @@ final class TavernStore: ObservableObject {
                 let thoughtBeforeRound = accumulatedPrivateThought
                 var roundRawContent = ""
                 var roundRawReasoning = ""
+                var roundFinishReason: String? = nil
                 var roundSucceeded = false
 
                 for conn in candidateConnections {
                     if Task.isCancelled { break }
                     roundRawContent = ""
                     roundRawReasoning = ""
+                    roundFinishReason = nil
 
                     let stream = LLMClient.streamCompletion(
                         connection: conn,
@@ -2135,6 +2148,9 @@ final class TavernStore: ObservableObject {
                             if Task.isCancelled { break }
                             roundRawContent += delta.contentDelta
                             roundRawReasoning += delta.reasoningDelta
+                            if let fr = delta.finishReason, !fr.isEmpty {
+                                roundFinishReason = fr
+                            }
 
                             let now = CFAbsoluteTimeGetCurrent()
                             let shouldFlushUI = (lastUIUpdateTime == 0) || (now - lastUIUpdateTime >= 0.08)
@@ -2193,6 +2209,12 @@ final class TavernStore: ObservableObject {
                             self.workspace.sessions[liveSIdx].messages[liveMIdx].privateThought = finalMergedThought
                         }
                         roundSucceeded = true
+                        let lowerFR = roundFinishReason?.lowercased() ?? ""
+                        if lowerFR == "length" || lowerFR == "max_tokens" {
+                            self.showToast("模型达到 max_tokens 长度上限被截断，已记录至运行日志，可点击续写或在预设中调大回复上限", isError: true)
+                        } else if finalMergedVisible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !finalMergedReasoning.isEmpty {
+                            self.showToast("模型思考过程耗尽额度未输出正文，已记录至运行日志（建议增大最大回复 Token）", isError: true)
+                        }
                         break
                     } catch {
                         lastError = error
@@ -2232,6 +2254,11 @@ final class TavernStore: ObservableObject {
                     let mvuResult = MVUEngine.applyUpdateVariables(from: finalVisible, into: currentStat)
                     if mvuResult.changed, let serialized = MVUEngine.serializeStatData(mvuResult.updated) {
                         updatedChatVars["stat_data"] = serialized
+                        AppLogStore.shared.log(
+                            .mvu,
+                            "MVU 状态栏变量已更新 · \(speaker.displayName)",
+                            detail: "顶层字段: \(mvuResult.updated.keys.filter { !$0.hasPrefix("$") }.sorted().prefix(8).joined(separator: "、"))"
+                        )
                     }
                     self.workspace.sessions[liveSIdx].chatVariables = updatedChatVars
                     self.workspace.globalVariables = macroCtx.globalVariables

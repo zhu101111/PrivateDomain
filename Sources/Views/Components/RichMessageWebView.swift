@@ -100,7 +100,9 @@ struct RichMessageWebView: UIViewRepresentable {
     @Binding var measuredHeight: CGFloat
 
     private static let sharedProcessPool = WKProcessPool()
-    private static let sandboxBaseURL = URL(string: "https://privatedomain.local/")
+    /// Keep `nil` (`about:blank`) so BOTH `http://` and `https://` card images load with zero Mixed Content blocking,
+    /// while our bridge's in-memory storage shim ensures `localStorage` never throws `SecurityError`.
+    private static let sandboxBaseURL: URL? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(measuredHeight: $measuredHeight, cacheKey: heightCacheKey, onStatDataWrite: onStatDataWrite)
@@ -198,6 +200,7 @@ struct RichMessageWebView: UIViewRepresentable {
                 }
             } else if message.name == "scriptDiag", let diagText = message.body as? String {
                 WebViewScriptDiagStore.shared.record(diagText)
+                AppLogStore.shared.log(.webview, level: .warning, "状态栏脚本诊断", detail: diagText)
             }
         }
 
@@ -683,13 +686,16 @@ struct RichMessageWebView: UIViewRepresentable {
                     const rect = el.getBoundingClientRect();
                     const cs = window.getComputedStyle(el);
                     const mb = parseFloat(cs.marginBottom) || 0;
-                    maxBottom = Math.max(maxBottom, rect.bottom + mb);
+                    // Include el.scrollHeight so internal scroll/max-height cards (like Detective Conan) NEVER clip at 220px,
+                    // while collapsed containers still shrink cleanly!
+                    const naturalBottom = Math.max(rect.bottom, rect.top + (el.scrollHeight || 0));
+                    maxBottom = Math.max(maxBottom, naturalBottom + mb);
                   }
                   const bcs = window.getComputedStyle(body);
                   const pb = parseFloat(bcs.paddingBottom) || 0;
                   h = Math.ceil(maxBottom + pb);
                 } else {
-                  h = Math.ceil(body.getBoundingClientRect().height);
+                  h = Math.ceil(Math.max(body.getBoundingClientRect().height, body.scrollHeight || 0));
                 }
                 if (h > 0 && Math.abs(h - lastPostedH) > 1) {
                   lastPostedH = h;
@@ -871,14 +877,35 @@ struct RichMessageWebView: UIViewRepresentable {
           img, svg { max-width: 100%; height: auto; border-radius: 10px; }
           ul, ol { margin: 0.45em 0; padding-left: 1.35em; }
           a { color: var(--accent); }
+          .pd-frame-shell {
+            margin: 8px 0;
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            background: rgba(255, 255, 255, 0.03);
+            overflow: hidden;
+          }
+          .pd-frame-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 5px 10px;
+            font-size: 11px;
+            color: var(--accent);
+            background: rgba(255, 255, 255, 0.04);
+            cursor: pointer;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+          }
+          .pd-frame-shell.pd-collapsed iframe.pd-sandbox-frame {
+            display: none !important;
+          }
           iframe.pd-sandbox-frame {
             width: 100%;
             border: 0;
             background: transparent;
             display: block;
-            margin: 8px 0;
+            margin: 0;
             overflow: hidden;
-            border-radius: 12px;
           }
           \(customCSS)
         </style>
@@ -928,7 +955,7 @@ struct RichMessageWebView: UIViewRepresentable {
             };
             const safePayload = JSON.stringify(payloadObj).replace(/<\\//g, '<\\\\/');
             const safeBridge = pdBridgeSource.replace(/<\\//g, '<\\\\/');
-            const headInject = '<meta name="referrer" content="no-referrer"><style>html,body{margin:0;padding:0;background:transparent;height:auto !important;min-height:0 !important;}</style><script>' + safeBridge + '(' + safePayload + ');<\\/script>';
+            const headInject = '<meta name="referrer" content="no-referrer"><style>html,body{margin:0;padding:0;background:transparent;height:auto !important;min-height:0 !important;max-height:none !important;overflow:visible !important;}</style><script>' + safeBridge + '(' + safePayload + ');<\\/script>';
 
             if (/<head[^>]*>/i.test(docHTML)) {
               return docHTML.replace(/<head[^>]*>/i, (m) => m + headInject);
@@ -1095,7 +1122,10 @@ struct RichMessageWebView: UIViewRepresentable {
               if (html === before) break;
             }
             html = html.replace(/%%SANDBOX_FRAME_(\\d+)%%/g, (_, idx) => {
-              return '<iframe class="pd-sandbox-frame" data-frame-id="' + idx + '" scrolling="no" frameborder="0" style="height:220px;"></iframe>';
+              return '<div class="pd-frame-shell" data-shell-id="' + idx + '">'
+                + '<div class="pd-frame-bar" data-toggle-shell="' + idx + '"><span>✦ 状态栏 / 界面卡片</span><span class="pd-toggle-label">收起 ▲</span></div>'
+                + '<iframe class="pd-sandbox-frame" data-frame-id="' + idx + '" scrolling="no" frameborder="0" style="height:260px;"></iframe>'
+                + '</div>';
             });
             return html;
           }
@@ -1136,6 +1166,19 @@ struct RichMessageWebView: UIViewRepresentable {
 
           const rootEl = document.getElementById('root');
           rootEl.innerHTML = renderMixed(raw);
+
+          // Wire native 1-tap collapse/expand bar on every sandboxed status-bar frame
+          Array.from(rootEl.querySelectorAll('.pd-frame-bar[data-toggle-shell]')).forEach((bar) => {
+            bar.addEventListener('click', () => {
+              const shell = bar.closest('.pd-frame-shell');
+              if (!shell) return;
+              const collapsed = shell.classList.toggle('pd-collapsed');
+              const lbl = bar.querySelector('.pd-toggle-label');
+              if (lbl) lbl.textContent = collapsed ? '展开 ▼' : '收起 ▲';
+              reportHeight();
+              setTimeout(reportHeight, 50);
+            });
+          });
 
           // Populate sandboxed iframes via srcdoc (isolated CSS, isolated IDs, native script/DOMContentLoaded execution)
           const frames = Array.from(rootEl.querySelectorAll('iframe.pd-sandbox-frame'));

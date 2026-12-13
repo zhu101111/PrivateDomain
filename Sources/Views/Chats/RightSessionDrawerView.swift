@@ -14,6 +14,7 @@ private enum RightDrawerSheet: Identifiable {
     case addMember
     case statsDialog
     case searchHistory
+    case runtimeLogs
     case advancedConfig
 
     var id: String {
@@ -31,6 +32,7 @@ private enum RightDrawerSheet: Identifiable {
         case .addMember: return "addMember"
         case .statsDialog: return "stats"
         case .searchHistory: return "search"
+        case .runtimeLogs: return "runtimeLogs"
         case .advancedConfig: return "advanced"
         }
     }
@@ -172,6 +174,10 @@ struct RightSessionDrawerView: View {
                                     drawerItemRow(icon: "doc.text", title: "作者注释与 .jsonl 导出", value: "") {
                                         activeSheet = .advancedConfig
                                     }
+                                    hairlineInset
+                                    drawerItemRow(icon: "terminal", title: "运行日志（API / MVU / 前端）", value: "\(AppLogStore.shared.snapshotEntries().count) 条") {
+                                        activeSheet = .runtimeLogs
+                                    }
                                 }
                             }
                         }
@@ -234,6 +240,10 @@ struct RightSessionDrawerView: View {
                         SessionSearchSheet(sessionId: sessionId) { msgId in
                             activeSheet = nil
                             onJumpToMessage(msgId)
+                        }
+                    case .runtimeLogs:
+                        NavigationStack {
+                            RuntimeLogConsoleView()
                         }
                     case .advancedConfig:
                         ChatSessionConfigSheet(sessionId: sessionId)
