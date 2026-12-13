@@ -66,6 +66,58 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(session.messages.count, 1)
     }
 
+    func testDirectorContinuitySurvivesReloadAndFollowsFocusWithoutLeaking() throws {
+        let ws = SampleDataFactory.makeInitialWorkspace()
+        let cast = Array(ws.characters.prefix(2))
+        let id = cast[0].id.uuidString
+        var chat = ChatSession(title: "连续性", characterIds: cast.map(\.id), isGroupChat: true, chatMode: .group)
+        chat.godMode = true
+        chat.ensureTreeAndStatesInitialized()
+        let start = ChatMessage(role: .system, senderName: "场景", content: "夜幕降临")
+        chat.appendTreeMessage(start)
+        let raw = #"{"scene_event":"电话无人接听。","character_facts":{"\#(id)":"仍被绑架，未获救，私密编号731"},"scene_changes":[{"char_id":"\#(id)","new_scene":"旧楼"}],"stop_turn":true}"#
+        let first = try XCTUnwrap(DirectorEngine.parseSceneOrder(raw, instruction: "安排离场"))
+        _ = DirectorEngine.commitScene(first, session: &chat, characters: cast)
+        for _ in 0..<24 {
+            chat.appendTreeMessage(ChatMessage(role: .system, senderId: "scene", senderName: "场景", content: "时间推移"))
+        }
+        chat = try JSONDecoder().decode(ChatSession.self, from: JSONEncoder().encode(chat))
+        let context = DirectorEngine.buildEvaluationUserPrompt(session: chat, characters: cast,
+            personaName: "场外", activeScene: chat.userCurrentScene, autoTurnSoFar: 0)
+        XCTAssertTrue(context.contains("仍被绑架"))
+        let focus = try XCTUnwrap(DirectorEngine.parseSceneOrder(
+            #"{"scene_event":"楼板传来脚步声。","focus_character":"\#(id)","stop_turn":false}"#, instruction: "聚焦失踪者"))
+        let speaker = DirectorEngine.commitScene(focus, session: &chat, characters: cast)
+        XCTAssertEqual(speaker, cast[0].id)
+        XCTAssertEqual(chat.userCurrentScene, "旧楼")
+        XCTAssertEqual(chat.messages.last?.visibleTo.contains(cast[1].id.uuidString), false)
+        let prompt = ContextProjector.project(session: chat, targetCharacter: cast[0], groupCharacters: cast,
+            persona: ws.personas[0], preset: ws.presets[0], lorebooks: [], regexScripts: [], globalVariables: [:])
+        XCTAssertFalse(prompt.messages.contains { $0.content.contains("私密编号731") })
+        let export = try TavernFormatParser.exportChatJSONL(session: chat, characterName: "A", userName: "B")
+        XCTAssertFalse(String(decoding: export, as: UTF8.self).contains("私密编号731"))
+        let resolved = try XCTUnwrap(DirectorEngine.parseSceneOrder(
+            #"{"scene_event":"门被推开。","character_facts":{"\#(id)":"已经获救"}}"#, instruction: "改变处境"))
+        _ = DirectorEngine.commitScene(resolved, session: &chat, characters: cast)
+        let current = DirectorEngine.continuity(branch: chat.activeBranchMessages(), characters: cast)
+        XCTAssertTrue(current.contains("已经获救"))
+        XCTAssertFalse(current.contains("仍被绑架"))
+        chat.activeLeafMessageId = start.id
+        XCTAssertEqual(DirectorEngine.continuity(branch: chat.activeBranchMessages(), characters: cast), "")
+    }
+
+    func testInlineThoughtPanelIsRemovedBeforeStatusRegex() {
+        let widget = "<details><summary>🌕 月圆思成，思路清晰 <span>展开思绪</span></summary><div>思绪内容</div></details>"
+        let message = ChatMessage(role: .assistant, senderName: "角色", content: "正文" + widget + "<update>数据</update>")
+        let status = RegexScript(scriptName: "状态栏", findRegex: "StatusPlaceHolderImpl", replaceString: "<div>面板</div>", placement: [.aiOutput])
+        let result = MVUEngine.prepareDisplayInput(for: message, scripts: [status])
+        XCTAssertEqual(result, "正文<update>数据</update>\n<StatusPlaceHolderImpl/>")
+        XCTAssertEqual(MVUEngine.prepareDisplayInput(for: message, scripts: []), message.content)
+        XCTAssertEqual(MVUEngine.withoutThoughtPanels("<div>前文" + widget + "后文</div>"), "<div>前文后文</div>")
+        let unrelated = "<details><summary>天气</summary>晴朗</details>"
+        XCTAssertEqual(MVUEngine.withoutThoughtPanels(unrelated), unrelated)
+    }
+
     func testDirectorMetadataDoesNotBecomeSceneContent() throws {
         let secret = "切换天气"
         for value in ["导 演的声音", "幕后安排", "The DIRECTOR intervenes", "系统指令", "切 换 天 气"] {

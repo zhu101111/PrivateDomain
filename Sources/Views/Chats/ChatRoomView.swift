@@ -84,7 +84,7 @@ struct ChatRoomView: View {
                                             ? RegexEngine.storyDisplay(msg.content)
                                             : store.renderedDisplayContent(for: msg, in: session, depthFromBottom: depthFromBottom)
                                         MessageBubbleView(
-                                            message: msg,
+                                            message: store.bubbleMessage(msg, in: session),
                                             renderedDisplayContent: displayText,
                                             avatarFileName: msg.role == .user ? store.resolvedPersona(for: session).avatarFileName : speakerCard?.avatarFileName,
                                             theme: theme,

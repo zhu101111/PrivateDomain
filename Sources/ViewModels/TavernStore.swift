@@ -488,6 +488,16 @@ final class TavernStore: ObservableObject {
         return workspace.regexScripts.filter { $0.ownerCharacterId == characterId || embeddedSet.contains($0.id) }
     }
 
+    // Suppress duplicate dedicated cards on old replies without rewriting the saved swipe.
+    func bubbleMessage(_ message: ChatMessage, in session: ChatSession) -> ChatMessage {
+        guard message.role == .assistant, !message.renderedHTML.isEmpty,
+              MVUEngine.hasDisplayStatusBar(in: activeRegexScripts(for: session,
+                speakerCharacterId: message.speakerCharacterId ?? session.primaryCharacterId)) else { return message }
+        var copy = message
+        copy.renderedHTML = ""
+        return copy
+    }
+
     /// Renders a message's display text by applying live display-scope regexes (`forPrompt: false`) without mutating raw stored content.
     /// Uses an O(1) in-memory cache so scrolling and streaming in group chats never stall the main thread.
     func renderedDisplayContent(for message: ChatMessage, in session: ChatSession, depthFromBottom: Int = 0) -> String {
@@ -1334,12 +1344,8 @@ final class TavernStore: ObservableObject {
                 self.showToast("导演未返回可用事件或场景已变化，指令没有转发给角色", isError: true)
                 return
             }
-            let scene = session.userCurrentScene
-            let event = ChatMessage(role: .system, senderId: "scene", senderName: "场景事件",
-                sceneId: scene, content: order.event, visibleTo: session.visibleParticipantIds(inScene: scene))
-            self.workspace.sessions[live].appendTreeMessage(event)
-            let next = GroupTurnGuard.applyDecision(order.decision, to: &self.workspace.sessions[live],
-                settledMessageId: event.id, characters: cast, activeScene: scene)
+            let next = DirectorEngine.commitScene(order, session: &self.workspace.sessions[live], characters: cast)
+            let scene = self.workspace.sessions[live].userCurrentScene
             self.scheduleSave()
             guard !order.decision.stopTurn else { return }
             let speaker = next ?? self.resolveSpeaker(in: self.workspace.sessions[live], preferredId: nil, activeScene: scene)?.id
@@ -2028,6 +2034,7 @@ final class TavernStore: ObservableObject {
         // Strictly scope lorebooks & regex scripts to THIS speaking character so group members never pollute each other!
         let lorebooks = activeLorebooks(for: workspace.sessions[sIdx], speakerCharacterId: speaker.id)
         let activeRegex = activeRegexScripts(for: workspace.sessions[sIdx], speakerCharacterId: speaker.id)
+        let hasStatusBar = MVUEngine.hasDisplayStatusBar(in: activeRegex)
         let globalRegex = activeGlobalRegexScripts(for: workspace.sessions[sIdx])
 
         let speakerState = workspace.sessions[sIdx].characterState(for: speaker.id)
@@ -2238,9 +2245,10 @@ final class TavernStore: ObservableObject {
                             lastUIUpdateTime = now
 
                             let extracted = RegexEngine.extractThinking(from: roundRawContent, externalReasoning: roundRawReasoning)
+                            let streamedBody = hasStatusBar ? MVUEngine.withoutThoughtPanels(extracted.visibleContent) : extracted.visibleContent
                             let mergedVisible = (round == 1 && prefixBeforeRound.isEmpty)
-                                ? extracted.visibleContent
-                                : AutoContinueMerger.merge(existing: prefixBeforeRound, continuation: extracted.visibleContent)
+                                ? streamedBody
+                                : AutoContinueMerger.merge(existing: prefixBeforeRound, continuation: streamedBody)
                             let mergedReasoning = [reasoningBeforeRound, extracted.thinking]
                                 .filter { !$0.isEmpty }
                                 .joined(separator: "\n\n")
@@ -2270,7 +2278,8 @@ final class TavernStore: ObservableObject {
 
                         // Final exact flush after stream ends so not a single trailing character is missed
                         let finalExtracted = RegexEngine.extractThinking(from: roundRawContent, externalReasoning: roundRawReasoning)
-                        guard !RegexEngine.storyDisplay(finalExtracted.visibleContent).isEmpty else {
+                        let storyBody = hasStatusBar ? MVUEngine.withoutThoughtPanels(finalExtracted.visibleContent) : finalExtracted.visibleContent
+                        guard !RegexEngine.storyDisplay(storyBody).isEmpty else {
                             if !retryForEmptyStory && candidateConnections.count == 1 && !finalExtracted.thinking.isEmpty {
                                 retryForEmptyStory = true
                                 attempts = candidateConnections[...]
@@ -2279,8 +2288,8 @@ final class TavernStore: ObservableObject {
                             throw LLMClientError.emptyResponse
                         }
                         let finalMergedVisible = (round == 1 && prefixBeforeRound.isEmpty)
-                            ? finalExtracted.visibleContent
-                            : AutoContinueMerger.merge(existing: prefixBeforeRound, continuation: finalExtracted.visibleContent)
+                            ? storyBody
+                            : AutoContinueMerger.merge(existing: prefixBeforeRound, continuation: storyBody)
                         let finalMergedReasoning = [reasoningBeforeRound, finalExtracted.thinking]
                             .filter { !$0.isEmpty }
                             .joined(separator: "\n\n")
@@ -2364,7 +2373,7 @@ final class TavernStore: ObservableObject {
                     self.scheduleSave()
 
                     // Stage 2 (Optional): Post-story fallback HTML Renderer (skipped when Pre-Director already rendered HTML for this turn!)
-                    let passesLocalGate = !MVUEngine.hasDisplayStatusBar(in: activeRegex) &&
+                    let passesLocalGate = !hasStatusBar &&
                         (!htmlAutoPreFilterEnabled || AutoContinueMerger.shouldTriggerObjectiveVisualScene(finalVisible, userPromptText: latestUserTextForHTML))
                     if !sessionSnapshot.observing, !skipPostHTML, let htmlConn = htmlRendererConn, passesLocalGate, !Task.isCancelled, !finalVisible.isEmpty {
                         self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(

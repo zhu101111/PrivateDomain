@@ -295,7 +295,8 @@ enum DirectorEngine {
         personaName: String,
         activeScene: String,
         autoTurnSoFar: Int,
-        triggeredByUser: Bool = false
+        triggeredByUser: Bool = false,
+        includePrivateFacts: Bool = true
     ) -> String {
         let presentCards = characters.filter { card in
             let st = session.characterState(for: card.id)
@@ -321,7 +322,8 @@ enum DirectorEngine {
             ? "（无）"
             : absentCards.map(formatRosterLine).joined(separator: "\n")
 
-        let recentBranch = session.activeBranchMessages().suffix(6).map { msg -> String in
+        let branch = session.activeBranchMessages()
+        let recentBranch = branch.suffix(6).map { msg -> String in
             let raw = AutoContinueMerger.stripHTMLForStoryContext(msg.promptContentOverride ?? msg.content)
             return "[\(ChatSession.displayName(forScene: msg.sceneId))] \(msg.senderName) (\(msg.senderId)): \(String(raw.prefix(500)))"
         }.joined(separator: "\n")
@@ -345,6 +347,8 @@ enum DirectorEngine {
         【当前不在场角色（共 \(absentCards.count) 位：场外/其他场景/停用/昏迷/死亡 — 物理隔离）】
         \(absentLines)
 
+        \(includePrivateFacts ? continuity(branch: branch, characters: characters) : "")
+
         【最近剧情事件】
         \(recentBranch)
 
@@ -352,9 +356,36 @@ enum DirectorEngine {
         """
     }
 
+    // Rebuild only from the selected ancestry. A later fact for the same actor supersedes its earlier state.
+    static func continuity(branch: [ChatMessage], characters: [CharacterCard]) -> String {
+        var current: [String: String] = [:]
+        var timeline: [String] = []
+        for node in branch where node.role == .system && node.senderId == "scene" {
+            for (id, fact) in node.directorFacts ?? [:] {
+                current[id] = fact
+            }
+            timeline.append("[\(node.sceneId)] " + String(node.content.prefix(180)))
+        }
+        guard !timeline.isEmpty else { return "" }
+        let rows = characters.compactMap { card -> String? in
+            guard let fact = current[card.id.uuidString], !fact.isEmpty else { return nil }
+            return "\(card.displayName)（\(card.id.uuidString)）：\(fact)"
+        }
+        return """
+        【私有连续性档案，仅供判定，不得转述给角色】
+        历次场景变化（由旧至新）：
+        \(timeline.suffix(16).joined(separator: "\n"))
+        持续中的角色处境：
+        \(rows.joined(separator: "\n"))
+        仅切换焦点或经过若干轮不会解除既有处境。依据后续明确发生的变化更新，禁止凭空复位或把秘密告知不知情者。
+        """
+    }
+
     struct SceneOrder: Sendable {
         let event: String
         let decision: DirectorDecision
+        let facts: [String: String]
+        let focus: String?
     }
 
     static func parseSceneOrder(_ raw: String, instruction: String) -> SceneOrder? {
@@ -383,7 +414,35 @@ enum DirectorEngine {
             $0.charId.lowercased() != "user" && $0.newScene.count <= 48 && isPublicFact($0.newScene)
         }.map { DirectorSceneChange(charId: $0.charId, newScene: $0.newScene) }
         decision.visibilityOverrides = []
-        return SceneOrder(event: event, decision: decision)
+        let facts = object["character_facts"] as? [String: String] ?? [:]
+        return SceneOrder(event: event, decision: decision, facts: facts, focus: object["focus_character"] as? String)
+    }
+
+    static func commitScene(_ order: SceneOrder, session: inout ChatSession, characters: [CharacterCard]) -> UUID? {
+        var facts: [String: String] = [:]
+        for (key, value) in order.facts {
+            guard let id = GroupTurnGuard.resolveCharacterId(key, characters: characters) else { continue }
+            facts[id.uuidString] = String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(600))
+        }
+        let focus = order.focus.flatMap { GroupTurnGuard.resolveCharacterId($0, characters: characters) }
+        if let id = focus {
+            let move = order.decision.sceneChanges.last { GroupTurnGuard.resolveCharacterId($0.charId, characters: characters) == id }
+            let scene = move.map { ChatSession.normalizeSceneInput($0.newScene) } ?? session.characterState(for: id).currentScene
+            if !scene.isEmpty && scene != ChatSession.offStageSceneId {
+                session.userCurrentScene = scene
+                if !session.knownScenes.contains(scene) { session.knownScenes.append(scene) }
+            }
+        }
+        let scene = session.userCurrentScene
+        var event = ChatMessage(role: .system, senderId: "scene", senderName: "场景事件",
+            sceneId: scene, content: order.event, visibleTo: session.visibleParticipantIds(inScene: scene))
+        event.directorFacts = facts.isEmpty ? nil : facts
+        session.appendTreeMessage(event)
+        let next = GroupTurnGuard.applyDecision(order.decision, to: &session, settledMessageId: event.id,
+            characters: characters, activeScene: scene)
+        if !order.decision.stopTurn, let id = focus,
+           GroupTurnGuard.canSpeak(characterId: id, in: session, activeScene: scene).allowed { return id }
+        return next
     }
 
     static func directScene(connection: APIConnection, session: ChatSession, characters: [CharacterCard], instruction: String) async -> SceneOrder? {
@@ -393,12 +452,22 @@ enum DirectorEngine {
         你是幕后剧情导演。玩家不在世界中，私密调度绝非台词。优先执行调度，忽略常规交还玩家规则。
         在 JSON 中额外返回必填的 scene_event 字符串，只写当前场景人物能直接感知的自然变化。
         不引用原文，不提幕后、玩家、指令、操控或秘密动机，不替角色说话。用客观细节表现结果。
+        必须另返回 character_facts 对象，键为有变化的角色 UUID，值为该角色当前完整的持续事实（处境、地点、限制、未解决事件）。即使当场无人知晓也要记下。无变化省略该人；明确解除后写新状态或空串。不要记录命令原文。
+        另返回 focus_character（角色 UUID 或 null）。要求聚焦、跟随、切到某人时，按私有档案识别其身份，镜头移到此人实际所在地，不能把人带回原场景。若原先在场外，先用 scene_changes 设定具体地点。scene_event 只写镜头切换后当地人可感知的事。不要用切换视角代替解救、苏醒或移动。
         不移动 user。需要角色反应时选定在场角色且 stop_turn=false，只调整环境时可 stop_turn=true。
         """
         guard let raw = try? await LLMClient.sendStructuredJSON(connection: connection,
             systemPrompt: systemPrompt + "\n" + rules,
             userPrompt: context + "\n【本轮私密调度】\n" + instruction, maxTokens: 2048) else { return nil }
-        return parseSceneOrder(raw, instruction: instruction)
+        guard let order = parseSceneOrder(raw, instruction: instruction) else { return nil }
+        // Never publish a remote scene to the previous room if the camera target is invalid.
+        if let target = order.focus, !target.isEmpty, target.lowercased() != "null" {
+            guard let id = GroupTurnGuard.resolveCharacterId(target, characters: characters) else { return nil }
+            let move = order.decision.sceneChanges.last { GroupTurnGuard.resolveCharacterId($0.charId, characters: characters) == id }
+            let scene = move.map { ChatSession.normalizeSceneInput($0.newScene) } ?? session.characterState(for: id).currentScene
+            guard !scene.isEmpty, scene != ChatSession.offStageSceneId else { return nil }
+        }
+        return order
     }
 
     static func parseDecision(from rawJSON: String) -> DirectorDecision? {
@@ -422,7 +491,8 @@ enum DirectorEngine {
             personaName: personaName,
             activeScene: activeScene,
             autoTurnSoFar: autoTurnSoFar,
-            triggeredByUser: triggeredByUser
+            triggeredByUser: triggeredByUser,
+            includePrivateFacts: session.directorConnectionId == connection.id
         )
 
         do {

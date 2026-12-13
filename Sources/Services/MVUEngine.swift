@@ -46,17 +46,53 @@ enum MVUEngine {
         return false
     }
 
-    /// Non-destructively appends `<StatusPlaceHolderImpl/>` for display rendering when active regexes expect it
-    /// (since `promptOnly` rules hide `<StatusPlaceHolderImpl/>` from the LLM, turn #2+ replies omit the raw tag).
+    // Inspect model HTML before applying card regexes. Balance nested tags instead of
+    // cutting at the first closing div, which would leave the rest of the widget behind.
+    static func withoutThoughtPanels(_ raw: String) -> String {
+        guard raw.contains("<"), raw.contains("思绪") || raw.contains("思路清晰") else { return raw }
+        let ns = raw as NSString
+        guard let tags = try? NSRegularExpression(pattern: #"<(/?)(details|div|section|aside|article)\b[^>]*>"#, options: .caseInsensitive) else { return raw }
+        var stack: [(name: String, start: Int)] = []
+        var removals: [NSRange] = []
+        for tag in tags.matches(in: raw, range: NSRange(location: 0, length: ns.length)) {
+            let name = ns.substring(with: tag.range(at: 2)).lowercased()
+            if tag.range(at: 1).length == 0 {
+                stack.append((name, tag.range.location))
+                continue
+            }
+            guard let top = stack.last, top.name == name else { continue }
+            stack.removeLast()
+            let range = NSRange(location: top.start, length: NSMaxRange(tag.range) - top.start)
+            let block = ns.substring(with: range)
+            let header = String(block.prefix(2200)).replacingOccurrences(of: #"<[^>]+>|\s+"#, with: "", options: .regularExpression)
+            guard header.contains("展开思绪") || header.contains("收起思绪") ||
+                  (header.contains("月圆") && header.contains("思路清晰")) else { continue }
+            let opening = ns.substring(with: NSRange(location: range.location, length: min(400, range.length))).split(separator: ">").first ?? ""
+            guard name == "details" || opening.contains("onclick") || opening.contains("background") ||
+                  opening.contains("class=") || opening.contains("style=") else { continue }
+            if name != "details", stack.contains(where: { $0.name == "details" }) { continue }
+            if let child = removals.last, child.location >= range.location {
+                let before = ns.substring(with: NSRange(location: range.location, length: child.location - range.location))
+                let after = ns.substring(with: NSRange(location: NSMaxRange(child), length: NSMaxRange(range) - NSMaxRange(child)))
+                let surrounding = (before + after).replacingOccurrences(of: #"<[^>]+>|\s+"#, with: "", options: .regularExpression)
+                if !surrounding.isEmpty && !surrounding.contains("思路清晰") { continue }
+                while let last = removals.last, last.location >= range.location { removals.removeLast() }
+            }
+            removals.append(range)
+        }
+        guard !removals.isEmpty else { return raw }
+        let result = NSMutableString(string: raw)
+        for range in removals.reversed() { result.deleteCharacters(in: range) }
+        return (result as String).replacingOccurrences(of: "```(?:html|htm)\\s*```", with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
     static func prepareDisplayInput(for message: ChatMessage, scripts: [RegexScript]) -> String {
         guard message.role == .assistant else { return message.content }
-        guard hasStatusPlaceholderDisplayRegex(in: scripts) else { return message.content }
-        if message.content.localizedCaseInsensitiveContains("<StatusPlaceHolderImpl") {
-            return message.content
-        }
-        let trimmed = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return message.content }
-        return message.content + "\n<StatusPlaceHolderImpl/>"
+        let input = hasDisplayStatusBar(in: scripts) ? withoutThoughtPanels(message.content) : message.content
+        guard hasStatusPlaceholderDisplayRegex(in: scripts),
+              !input.localizedCaseInsensitiveContains("<StatusPlaceHolderImpl"),
+              !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return input }
+        return input + "\n<StatusPlaceHolderImpl/>"
     }
 
     // MARK: - [InitVar] Extraction from Lorebooks

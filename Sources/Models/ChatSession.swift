@@ -206,7 +206,8 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     var stateDigestSwipes: [String]
     var visibleTo: [String]
     var stateSnapshotSwipes: [SessionStateSnapshot?]
-    /// Optional Director-sanitized text sent to the story model (strips HTML meta-instructions while keeping original UI `content` intact).
+    // Private continuity deltas for committed scene nodes only. Never project as dialogue or chat variables.
+    var directorFacts: [String: String]?
     var promptContentOverride: String?
     var imageFileNames: [String]
     var createdAt: Date
@@ -281,6 +282,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         self.parentId = try c.decodeIfPresent(UUID.self, forKey: .parentId)
+        self.directorFacts = try c.decodeIfPresent([String: String].self, forKey: .directorFacts)
         let decodedRole = try c.decodeIfPresent(MessageRole.self, forKey: .role) ?? .assistant
         self.role = decodedRole
         self.senderName = try c.decodeIfPresent(String.self, forKey: .senderName) ?? ""

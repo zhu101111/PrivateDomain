@@ -186,7 +186,10 @@ enum ContextProjector {
         // Role division hint when a dedicated HTML renderer model is attached (prevents story model from writing raw HTML layouts,
         // while preserving character-card MVU `<UpdateVariable>` tags so built-in status bars keep updating!)
         let usesMVU = MVUEngine.usesMVUWorkflow(lorebooks: lorebooks, regexScripts: regexScripts)
-        if session.htmlRendererConnectionId != nil {
+        let hasStatusBar = MVUEngine.hasDisplayStatusBar(in: regexScripts)
+        if hasStatusBar {
+            staticSystemSections.append("只输出剧情正文和角色卡要求的原始状态更新标签。状态栏由客户端显示，不要生成额外 HTML、样式、脚本或可折叠思绪卡片。")
+        } else if session.htmlRendererConnectionId != nil {
             if usesMVU {
                 staticSystemSections.append("[职责分工] 本会话已配置独立的视觉渲染模型负责时钟/房间缩略图/纯文字菜单等客观道具卡片；请勿自行编写 HTML/CSS 界面代码，但若角色世界书要求在回复末尾附带 <UpdateVariable> 等纯文本变量更新标签，必须照常完整输出以驱动角色状态栏。")
             } else {
@@ -300,7 +303,8 @@ enum ContextProjector {
         for (depthFromBottom, msg) in physicallyVisibleHistory.reversed().enumerated() {
             // Use Director-sanitized `promptContentOverride` when available so HTML meta-instructions never reach the story model
             let effectiveRawContent = msg.promptContentOverride ?? msg.content
-            var body = effectiveRawContent
+            let source = hasStatusBar && msg.role == .assistant ? MVUEngine.withoutThoughtPanels(effectiveRawContent) : effectiveRawContent
+            var body = source
             if session.stripHTMLFromStoryContext {
                 body = AutoContinueMerger.stripHTMLForStoryContext(body)
             }
@@ -318,8 +322,8 @@ enum ContextProjector {
                 messageDepth: depthFromBottom
             )
 
-            if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !effectiveRawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                body = AutoContinueMerger.stripHTMLForStoryContext(effectiveRawContent)
+            if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                body = AutoContinueMerger.stripHTMLForStoryContext(source)
             }
             if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && msg.imageFileNames.isEmpty {
                 continue
