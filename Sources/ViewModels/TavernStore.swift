@@ -1375,7 +1375,8 @@ final class TavernStore: ObservableObject {
                     characters: groupChars,
                     personaName: personaName,
                     activeScene: activeScene,
-                    autoTurnSoFar: 0
+                    autoTurnSoFar: 0,
+                    triggeredByUser: true
                 )
                 if Task.isCancelled { return }
 
@@ -2129,7 +2130,8 @@ final class TavernStore: ObservableObject {
                                 characters: groupChars,
                                 personaName: persona.name,
                                 activeScene: speakerScene,
-                                autoTurnSoFar: autoTurnDepth + 1
+                                autoTurnSoFar: autoTurnDepth + 1,
+                                triggeredByUser: false
                             )
                             self.directorStatusBySession.removeValue(forKey: sessionId)
 

@@ -963,4 +963,53 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertFalse(out.contains("\\n"))
         XCTAssertTrue(out.contains("\n### 状态\n正常"))
     }
+
+    func testDirectorPromptIncludesCharacterTraitDigestsAndParsesSpeakerReason() {
+        let jiang = CharacterCard(
+            name: "姜来",
+            description: "头顶有一根随情绪晃动的呆毛，水蓝色大眼睛，穿浅蓝针织毛衣。",
+            personality: "容易害羞、内心戏丰富",
+            tags: ["呆毛", "邻家少女"]
+        )
+        let xing = CharacterCard(
+            name: "星澜",
+            description: "湖绿色眼睛，常戴带青蓝灯带的头戴式耳机，气场冷冽。",
+            personality: "占有欲强、毒舌",
+            tags: ["耳机", "高冷"]
+        )
+        var session = ChatSession(title: "特征匹配测试", characterIds: [jiang.id, xing.id], isGroupChat: true, chatMode: .group)
+        session.appendTreeMessage(ChatMessage(
+            role: .user,
+            senderName: "旅人",
+            content: "我笑着看向那个戴着青蓝灯带耳机的女生。",
+            visibleTo: ["user", jiang.id.uuidString, xing.id.uuidString]
+        ))
+
+        let prompt = DirectorEngine.buildEvaluationUserPrompt(
+            session: session,
+            characters: [jiang, xing],
+            personaName: "旅人",
+            activeScene: "default",
+            autoTurnSoFar: 0,
+            triggeredByUser: true
+        )
+        XCTAssertTrue(prompt.contains("特征档案="))
+        XCTAssertTrue(prompt.contains("青蓝灯带"))
+        XCTAssertTrue(prompt.contains("呆毛"))
+        XCTAssertTrue(prompt.contains("玩家「旅人」刚刚发出最新消息"))
+
+        let json = """
+        {
+          "status_changes": [],
+          "scene_changes": [],
+          "visibility_overrides": [],
+          "speaker_reason": "玩家提到青蓝灯带耳机，精准匹配星澜的外貌特征",
+          "suggested_next_speaker": "\(xing.id.uuidString)",
+          "stop_turn": false
+        }
+        """
+        let decision = DirectorEngine.parseDecision(from: json)
+        XCTAssertEqual(decision?.suggestedNextSpeaker, xing.id.uuidString)
+        XCTAssertTrue(decision?.speakerReason.contains("青蓝灯带耳机") == true)
+    }
 }

@@ -57,6 +57,7 @@ struct DirectorDecision: Codable, Equatable, Sendable {
     var statusChanges: [DirectorStatusChange]
     var sceneChanges: [DirectorSceneChange]
     var visibilityOverrides: [String]
+    var speakerReason: String
     var suggestedNextSpeaker: String?
     var stopTurn: Bool
 
@@ -64,6 +65,7 @@ struct DirectorDecision: Codable, Equatable, Sendable {
         case statusChanges = "status_changes"
         case sceneChanges = "scene_changes"
         case visibilityOverrides = "visibility_overrides"
+        case speakerReason = "speaker_reason"
         case suggestedNextSpeaker = "suggested_next_speaker"
         case stopTurn = "stop_turn"
     }
@@ -72,12 +74,14 @@ struct DirectorDecision: Codable, Equatable, Sendable {
         statusChanges: [DirectorStatusChange] = [],
         sceneChanges: [DirectorSceneChange] = [],
         visibilityOverrides: [String] = [],
+        speakerReason: String = "",
         suggestedNextSpeaker: String? = nil,
         stopTurn: Bool = true
     ) {
         self.statusChanges = statusChanges
         self.sceneChanges = sceneChanges
         self.visibilityOverrides = visibilityOverrides
+        self.speakerReason = speakerReason
         self.suggestedNextSpeaker = suggestedNextSpeaker
         self.stopTurn = stopTurn
     }
@@ -87,6 +91,7 @@ struct DirectorDecision: Codable, Equatable, Sendable {
         self.statusChanges = try c.decodeIfPresent([DirectorStatusChange].self, forKey: .statusChanges) ?? []
         self.sceneChanges = try c.decodeIfPresent([DirectorSceneChange].self, forKey: .sceneChanges) ?? []
         self.visibilityOverrides = try c.decodeIfPresent([String].self, forKey: .visibilityOverrides) ?? []
+        self.speakerReason = try c.decodeIfPresent(String.self, forKey: .speakerReason) ?? ""
         self.suggestedNextSpeaker = try c.decodeIfPresent(String.self, forKey: .suggestedNextSpeaker)
         self.stopTurn = try c.decodeIfPresent(Bool.self, forKey: .stopTurn) ?? false
     }
@@ -217,20 +222,91 @@ enum GroupTurnGuard {
 enum DirectorEngine {
     static let systemPrompt = """
     你是多角色群聊的「后台导演与状态仲裁器（Director）」。
-    你的职责是根据刚发生的剧情，客观判定角色状态变更（存活/昏迷/死亡/禁言）、场景移动、本条消息可见性覆盖，并决定是否由下一位在场存活角色接话。
+    你的职责是根据刚发生的剧情与【全员实时状态与特征档案】，客观判定角色状态变更（存活/昏迷/死亡/禁言）、场景移动、本条消息可见性覆盖，并精准选出下一位最该接话的在场存活角色。
 
     【严格规则】
-    1. 严禁推荐 status 不是 alive（已死亡/昏迷/禁言）或不在当前场景的角色发言。
-    2. 如果角色只是正常说完一段、适合交还给玩家回应，请设 `"stop_turn": true` 且 `"suggested_next_speaker": null`。
-    3. 必须严格返回合法 JSON 对象，字段如下：
+    1. **隐含特征精准匹配（极其重要）**：请逐词仔细比对最新消息中提到的外貌细节（发色、瞳色、呆毛、身高、身材）、服饰配饰（耳机、校服、发卡、外套）、身份职业、性格口癖、道具或历史关系与每位角色的【特征档案】。即使玩家没有直呼角色名字，只要说出了某个角色的隐含特征或暗示，就必须精准锁定该角色作为 `suggested_next_speaker`，并在 `speaker_reason` 中写明匹配依据！
+    2. 严禁推荐 status 不是 alive（已死亡/昏迷/禁言）或不在当前场景的角色发言。
+    3. 当玩家刚刚发言且当前场景有存活角色时，一般应选出最贴合玩家意图/特征线索的在场存活角色回复（`stop_turn: false`）；当某位 AI 角色刚刚说完且没有明确追问/点名/冲突引发另一位角色接话时，设 `"stop_turn": true` 且 `"suggested_next_speaker": null` 交还给玩家。
+    4. 必须严格返回合法 JSON 对象，字段如下（先写 `speaker_reason` 推理匹配依据，再填 `suggested_next_speaker`）：
     {
       "status_changes": [{"char_id": "角色UUID", "new_status": "alive|unconscious|dead|muted", "reason": "简短原因"}],
       "scene_changes": [{"char_id": "角色UUID或user", "new_scene": "场景名", "reason": "简短原因"}],
       "visibility_overrides": [],
+      "speaker_reason": "简短说明根据哪条特征、动作或对话线索选定该发言人（或交还玩家）",
       "suggested_next_speaker": "角色UUID或null",
-      "stop_turn": true
+      "stop_turn": false
     }
     """
+
+    /// Builds a compact, high-signal appearance/personality/identity digest so the Director can match subtle user hints without blowing up tokens.
+    static func buildCharacterTraitDigest(for card: CharacterCard, maxLength: Int = 320) -> String {
+        var parts: [String] = []
+        if !card.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && card.nickname != card.name {
+            parts.append("原名:\(card.name)")
+        }
+        if !card.tags.isEmpty {
+            parts.append("标签:" + card.tags.prefix(6).joined(separator: "/"))
+        }
+        let cleanPersonality = AutoContinueMerger.stripHTMLForStoryContext(card.personality)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanPersonality.isEmpty {
+            parts.append("性格:\(String(cleanPersonality.prefix(90)))")
+        }
+        let cleanDesc = AutoContinueMerger.stripHTMLForStoryContext(card.description)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanDesc.isEmpty {
+            parts.append("设定外貌:\(String(cleanDesc.prefix(240)))")
+        }
+        let joined = parts.joined(separator: "；")
+        if joined.count <= maxLength {
+            return joined
+        }
+        return String(joined.prefix(maxLength)) + "…"
+    }
+
+    static func buildEvaluationUserPrompt(
+        session: ChatSession,
+        characters: [CharacterCard],
+        personaName: String,
+        activeScene: String,
+        autoTurnSoFar: Int,
+        triggeredByUser: Bool = false
+    ) -> String {
+        let rosterLines = characters.map { card -> String in
+            let st = session.characterState(for: card.id)
+            let traits = buildCharacterTraitDigest(for: card)
+            let traitSuffix = traits.isEmpty ? "" : " | 特征档案=\(traits)"
+            return "- \(card.displayName) | char_id=\(card.id.uuidString) | status=\(st.status.rawValue) | scene=\(st.currentScene) | active=\(st.isActive)\(traitSuffix)"
+        }.joined(separator: "\n")
+
+        let recentBranch = session.activeBranchMessages().suffix(6).map { msg -> String in
+            let raw = AutoContinueMerger.stripHTMLForStoryContext(msg.promptContentOverride ?? msg.content)
+            return "[\(msg.sceneId)] \(msg.senderName) (\(msg.senderId)): \(String(raw.prefix(500)))"
+        }.joined(separator: "\n")
+
+        let phaseNote = triggeredByUser
+            ? "【当前时机】玩家「\(personaName)」刚刚发出最新消息！请仔细核对玩家消息中的隐含特征/称呼/视线指向，从当前场景存活角色中选出最该回应的一位（若确实无人可回应才 stop_turn=true）。"
+            : "【当前时机】AI 角色刚刚发言完毕。仅当剧情明显需要另一位在场存活角色紧接互动时才继续派发，否则 stop_turn=true 交还给玩家。"
+
+        return """
+        \(phaseNote)
+        当前聚焦场景：\(activeScene)
+        玩家「\(personaName)」所在场景：\(session.userCurrentScene)
+        已知场景列表：\(session.knownScenes.joined(separator: ", "))
+        当前已连续自动接话轮数：\(autoTurnSoFar) / \(session.maxAutoTurns)
+
+        【全员实时状态与特征档案】
+        \(rosterLines)
+
+        【最近剧情事件】
+        \(recentBranch)
+
+        请仅输出符合 Schema 的 JSON 仲裁结果。
+        """
+    }
 
     static func parseDecision(from rawJSON: String) -> DirectorDecision? {
         let extracted = LLMClient.extractJSONObjectString(from: rawJSON)
@@ -244,38 +320,24 @@ enum DirectorEngine {
         characters: [CharacterCard],
         personaName: String,
         activeScene: String,
-        autoTurnSoFar: Int
+        autoTurnSoFar: Int,
+        triggeredByUser: Bool = false
     ) async -> DirectorDecision? {
-        let rosterLines = characters.map { card -> String in
-            let st = session.characterState(for: card.id)
-            return "- \(card.displayName) | char_id=\(card.id.uuidString) | status=\(st.status.rawValue) | scene=\(st.currentScene) | active=\(st.isActive)"
-        }.joined(separator: "\n")
-
-        let recentBranch = session.activeBranchMessages().suffix(6).map { msg -> String in
-            "[\(msg.sceneId)] \(msg.senderName) (\(msg.senderId)): \(String(msg.content.prefix(400)))"
-        }.joined(separator: "\n")
-
-        let userPrompt = """
-        当前聚焦场景：\(activeScene)
-        玩家「\(personaName)」所在场景：\(session.userCurrentScene)
-        已知场景列表：\(session.knownScenes.joined(separator: ", "))
-        当前已连续自动接话轮数：\(autoTurnSoFar) / \(session.maxAutoTurns)
-
-        【全员实时状态表】
-        \(rosterLines)
-
-        【最近剧情事件】
-        \(recentBranch)
-
-        请仅输出符合 Schema 的 JSON 仲裁结果。
-        """
+        let userPrompt = buildEvaluationUserPrompt(
+            session: session,
+            characters: characters,
+            personaName: personaName,
+            activeScene: activeScene,
+            autoTurnSoFar: autoTurnSoFar,
+            triggeredByUser: triggeredByUser
+        )
 
         do {
             let raw = try await LLMClient.sendStructuredJSON(
                 connection: connection,
                 systemPrompt: systemPrompt,
                 userPrompt: userPrompt,
-                maxTokens: 500
+                maxTokens: 560
             )
             return parseDecision(from: raw)
         } catch {
