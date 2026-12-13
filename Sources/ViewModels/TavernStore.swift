@@ -2019,6 +2019,10 @@ final class TavernStore: ObservableObject {
                 originalReply = workspace.sessions[sIdx].messages[liveIdx]
                 existingPrefix = workspace.sessions[sIdx].messages[liveIdx].content
                 existingPrivateThought = workspace.sessions[sIdx].messages[liveIdx].privateThought
+                let contextLimit = max(8192, promptSession.maxContextTokensOverride ?? preset.maxContextTokens)
+                if existingPrefix.count > min(12000, contextLimit / 3) {
+                    promptSession.messages[liveIdx].content = AutoContinueMerger.storyTail(existingPrefix, contextLimit: contextLimit)
+                }
             }
         }
 
@@ -2047,9 +2051,21 @@ final class TavernStore: ObservableObject {
 
         let svc = self.storage
         let sessionSnapshot = workspace.sessions[sIdx]
-        let targetMinChars = sessionSnapshot.targetMinWordCountOverride ?? (preset.autoContinueEnabled ? preset.targetMinWordCount : 0)
-        let configuredMaxRounds = max(1, min(10, sessionSnapshot.maxAutoContinueRoundsOverride ?? preset.maxAutoContinueRounds))
-        let totalRounds = targetMinChars > 0 ? configuredMaxRounds : 1
+        let targetPrompt: String
+        switch mode {
+        case .newMessage:
+            targetPrompt = autoTurnDepth == 0 ? userPromptText : ""
+        case .continueMessage, .newSwipe:
+            targetPrompt = promptSession.activeBranchMessages().last(where: { $0.role == .user })?.content ?? ""
+        }
+        let requested = AutoContinueMerger.requestedTarget(targetPrompt)
+        let configured = sessionSnapshot.targetMinWordCountOverride ?? (preset.autoContinueEnabled ? preset.targetMinWordCount : 0)
+        let targetMinChars = requested ?? configured
+        let totalRounds = targetMinChars <= 0 ? 1 : AutoContinueMerger.roundLimit(
+            target: targetMinChars, override: sessionSnapshot.maxAutoContinueRoundsOverride,
+            presetLimit: preset.maxAutoContinueRounds,
+            usePresetLimit: requested == nil && sessionSnapshot.targetMinWordCountOverride == nil
+        )
         let htmlRendererConn = sessionSnapshot.htmlRendererConnectionId.flatMap { cid in
             workspace.apiConnections.first(where: { $0.id == cid })
         }
@@ -2068,40 +2084,34 @@ final class TavernStore: ObservableObject {
             var accumulatedReasoning = existingPrefix.isEmpty ? "" : (originalReply?.reasoning ?? "")
             var accumulatedPrivateThought = existingPrivateThought
             var lastError: Error?
+            var stalledRounds = 0
             var succeededAnyRound = false
             var nextAutoSpeakerId: UUID? = nil
 
             for round in 1...totalRounds {
                 if Task.isCancelled { break }
 
-                let roundMessages: [AssembledPromptMessage]
+                let currentCount = AutoContinueMerger.visibleCharacterCount(accumulatedVisible)
+                var roundMessages: [AssembledPromptMessage]
                 if round == 1 {
                     roundMessages = assembled.messages
                 } else {
-                    let currentCount = AutoContinueMerger.visibleCharacterCount(accumulatedVisible)
-                    if currentCount >= targetMinChars {
-                        break
-                    }
-                    let remaining = max(200, targetMinChars - currentCount)
-                    self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
-                        currentRound: round,
-                        maxRounds: totalRounds,
-                        currentCharacters: currentCount,
-                        targetCharacters: targetMinChars
-                    )
-
+                    if currentCount >= targetMinChars { break }
                     var nextSession = basePromptSession
+                    if case .continueMessage = mode, let original = originalReply {
+                        nextSession.activeLeafMessageId = original.parentId
+                    }
                     nextSession.appendTreeMessage(ChatMessage(
                         role: .assistant,
                         senderId: speaker.id.uuidString,
                         senderName: speaker.displayName,
                         speakerCharacterId: speaker.id,
                         sceneId: speakerScene,
-                        content: accumulatedVisible,
-                        privateThought: accumulatedPrivateThought,
+                        content: AutoContinueMerger.storyTail(accumulatedVisible, contextLimit: assembled.effectiveContextLimit),
+                        privateThought: String(accumulatedPrivateThought.suffix(512)),
                         visibleTo: visibleIds
                     ))
-                    var nextAssembled = ContextProjector.project(
+                    let nextAssembled = ContextProjector.project(
                         session: nextSession,
                         targetCharacter: speaker,
                         groupCharacters: groupChars,
@@ -2113,15 +2123,15 @@ final class TavernStore: ObservableObject {
                         globalVariables: self.workspace.globalVariables,
                         isContinueMode: false
                     )
-                    let isFinalRound = (round == totalRounds)
-                    let pacingGuide = isFinalRound
-                        ? "这是本轮长文创作的最后一段，请自然承接上文推进并在完整收束本幕情绪后落笔。"
-                        : "请直接承接上文继续展开细节、对话与动作描写，严禁提前总结或草草收尾。"
-                    nextAssembled.messages.append(AssembledPromptMessage(
-                        role: .user,
-                        content: "[Agent 连续创作第 \(round)/\(totalRounds) 轮请求：当前已生成约 \(currentCount) 字，目标不少于 \(targetMinChars) 字（还差约 \(remaining) 字）。严禁重复已写过的句子；\(pacingGuide)]"
-                    ))
                     roundMessages = nextAssembled.messages
+                }
+                if targetMinChars > currentCount {
+                    self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
+                        currentRound: round, maxRounds: totalRounds,
+                        currentCharacters: currentCount, targetCharacters: targetMinChars
+                    )
+                    roundMessages.append(AssembledPromptMessage(role: .user, content:
+                        AutoContinueMerger.progressInstruction(round: round, written: currentCount, target: targetMinChars)))
                 }
 
                 let prefixBeforeRound = accumulatedVisible
@@ -2193,7 +2203,7 @@ final class TavernStore: ObservableObject {
                                 self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
                                     currentRound: round,
                                     maxRounds: totalRounds,
-                                    currentCharacters: AutoContinueMerger.visibleCharacterCount(mergedVisible),
+                                    currentCharacters: currentCount + AutoContinueMerger.visibleCharacterCount(String(mergedVisible.dropFirst(prefixBeforeRound.count))),
                                     targetCharacters: targetMinChars
                                 )
                             }
@@ -2229,7 +2239,7 @@ final class TavernStore: ObservableObject {
                         }
                         roundSucceeded = true
                         let lowerFR = roundFinishReason?.lowercased() ?? ""
-                        if lowerFR == "length" || lowerFR == "max_tokens" {
+                        if (lowerFR == "length" || lowerFR == "max_tokens") && targetMinChars <= 0 {
                             self.showToast("模型达到 max_tokens 长度上限被截断，已记录至运行日志，可点击续写或在预设中调大回复上限", isError: true)
                         }
                         break
@@ -2244,15 +2254,20 @@ final class TavernStore: ObservableObject {
 
                 if roundSucceeded {
                     succeededAnyRound = true
-                    let addedChars = AutoContinueMerger.visibleCharacterCount(accumulatedVisible) - AutoContinueMerger.visibleCharacterCount(prefixBeforeRound)
-                    if targetMinChars <= 0 || AutoContinueMerger.visibleCharacterCount(accumulatedVisible) >= targetMinChars {
-                        break
-                    }
-                    // Stop gracefully if the model produced almost no new content
-                    if round > 1 && addedChars < 12 {
+                    if targetMinChars <= 0 { break }
+                    let written = AutoContinueMerger.visibleCharacterCount(accumulatedVisible)
+                    if written >= targetMinChars || Task.isCancelled { break }
+                    self.scheduleSave()
+                    stalledRounds = written <= currentCount ? stalledRounds + 1 : 0
+                    if stalledRounds >= 2 || round == totalRounds {
+                        let reason = written <= currentCount ? "未新增正文" : "已到轮数上限"
+                        self.showToast("\(reason)，已写 \(written)/\(targetMinChars) 字，可继续续写", isError: true)
                         break
                     }
                 } else {
+                    if succeededAnyRound && !Task.isCancelled {
+                        self.showToast("续写中断，已保留 \(currentCount) 字。\(lastError?.localizedDescription ?? "")", isError: true)
+                    }
                     break
                 }
             }

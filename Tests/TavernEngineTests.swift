@@ -24,6 +24,31 @@ final class TavernEngineTests: XCTestCase {
         XCTAssertFalse(MVUEngine.hasDisplayStatusBar(in: [rule]))
     }
 
+    func testExplicitStoryLength() {
+        XCTAssertEqual(AutoContinueMerger.requestedTarget("这个要输出5万字"), 50000)
+        XCTAssertEqual(AutoContinueMerger.requestedTarget("写一篇五万字的小说"), 50000)
+        XCTAssertEqual(AutoContinueMerger.requestedTarget("请生成 50000 字"), 50000)
+        XCTAssertEqual(AutoContinueMerger.requestedTarget("至少写 1.5 万字"), 15000)
+        XCTAssertNil(AutoContinueMerger.requestedTarget("这本小说有五万字"))
+        XCTAssertNil(AutoContinueMerger.requestedTarget("不要写5万字"))
+        XCTAssertNil(AutoContinueMerger.requestedTarget("写5000字以内"))
+    }
+
+    func testLongStoryProgressAndLimits() {
+        let rounds = AutoContinueMerger.roundLimit(target: 50000, override: nil, presetLimit: 5, usePresetLimit: false)
+        XCTAssertEqual(rounds, 100)
+        XCTAssertEqual(AutoContinueMerger.roundLimit(target: 50000, override: 3, presetLimit: 5, usePresetLimit: false), 3)
+        let prompt = AutoContinueMerger.progressInstruction(round: 17, written: 49977, target: 50000)
+        XCTAssertTrue(prompt.contains("已写49977字"))
+        XCTAssertTrue(prompt.contains("还差23字"))
+        XCTAssertEqual(AutoContinueMerger.visibleCharacterCount("正文<update><json_patch>[]</json_patch></update><style>css</style>"), 2)
+        let story = String(repeating: "文", count: 49998) + "结尾"
+        let tail = AutoContinueMerger.storyTail(story, contextLimit: 8192)
+        XCTAssertTrue(tail.hasSuffix("结尾"))
+        XCTAssertLessThan(tail.count, 3000)
+        XCTAssertEqual(AutoContinueMerger.visibleCharacterCount(story), 50000)
+    }
+
     func testMacroEngineCoreAndVariables() {
         var ctx = MacroContext(
             charName: "苏晚晴",

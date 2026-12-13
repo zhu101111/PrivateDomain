@@ -157,8 +157,8 @@ struct PresetDetailView: View {
                     Section {
                         Toggle("启用 Agent 目标字数自动多次续写", isOn: $store.workspace.presets[idx].autoContinueEnabled)
                         if preset.autoContinueEnabled {
-                            Stepper("目标最少输出字数：\(preset.targetMinWordCount) 字", value: $store.workspace.presets[idx].targetMinWordCount, in: 500...15000, step: 500)
-                            Stepper("最大连续请求轮数：\(preset.maxAutoContinueRounds) 轮", value: $store.workspace.presets[idx].maxAutoContinueRounds, in: 1...10)
+                            Stepper("目标最少输出字数：\(preset.targetMinWordCount) 字", value: $store.workspace.presets[idx].targetMinWordCount, in: 500...100000, step: 500)
+                            Stepper("最大连续请求轮数：\(preset.maxAutoContinueRounds) 轮", value: $store.workspace.presets[idx].maxAutoContinueRounds, in: 1...100)
                         }
                     } header: {
                         Text("长文多次请求（Agent 续写循环）")

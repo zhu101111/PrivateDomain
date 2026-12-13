@@ -181,7 +181,9 @@ struct RichMessageWebView: UIViewRepresentable {
                 } else {
                     return
                 }
-                let clamped = max(24, min(val, 14000))
+                // Long stories with embedded status cards routinely exceed 14,000 points.
+                guard val.isFinite else { return }
+                let clamped = max(24, min(val, 500000))
                 if !cacheKey.isEmpty {
                     WebViewHeightCache.shared.setHeight(clamped, forKey: cacheKey)
                 }

@@ -582,7 +582,7 @@ struct GlobalSessionDefaultsView: View {
                         get: { store.workspace.defaultSessionConfig.targetMinWordCountOverride ?? 0 },
                         set: { store.workspace.defaultSessionConfig.targetMinWordCountOverride = ($0 == 0 ? nil : $0) }
                     ),
-                    in: 0...15000,
+                    in: 0...100000,
                     step: 500
                 )
             } header: {

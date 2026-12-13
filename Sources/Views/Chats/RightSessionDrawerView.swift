@@ -1246,7 +1246,10 @@ private struct SessionLongOutputRenderSheet: View {
         ("1500 字", 1500),
         ("3000 字", 3000),
         ("5000 字", 5000),
-        ("8000 字", 8000)
+        ("8000 字", 8000),
+        ("1 万字", 10000),
+        ("5 万字", 50000),
+        ("10 万字", 100000)
     ]
 
     var body: some View {
@@ -1255,8 +1258,11 @@ private struct SessionLongOutputRenderSheet: View {
                 let preset = store.resolvedPreset(for: store.workspace.sessions[idx])
                 let effectiveTarget = store.workspace.sessions[idx].targetMinWordCountOverride
                     ?? (preset.autoContinueEnabled ? preset.targetMinWordCount : 0)
-                let effectiveRounds = store.workspace.sessions[idx].maxAutoContinueRoundsOverride
-                    ?? preset.maxAutoContinueRounds
+                let effectiveRounds = AutoContinueMerger.roundLimit(
+                    target: effectiveTarget, override: store.workspace.sessions[idx].maxAutoContinueRoundsOverride,
+                    presetLimit: preset.maxAutoContinueRounds,
+                    usePresetLimit: store.workspace.sessions[idx].targetMinWordCountOverride == nil
+                )
 
                 VStack(spacing: 0) {
                     Form {
@@ -1341,7 +1347,7 @@ private struct SessionLongOutputRenderSheet: View {
                                     get: { effectiveTarget },
                                     set: { store.workspace.sessions[idx].targetMinWordCountOverride = $0 }
                                 ),
-                                in: 0...15000,
+                                in: 0...100000,
                                 step: 500
                             )
 
@@ -1351,12 +1357,17 @@ private struct SessionLongOutputRenderSheet: View {
                                     get: { effectiveRounds },
                                     set: { store.workspace.sessions[idx].maxAutoContinueRoundsOverride = $0 }
                                 ),
-                                in: 1...10
+                                in: 1...100
                             )
+                            if store.workspace.sessions[idx].maxAutoContinueRoundsOverride != nil {
+                                Button("恢复自动分配轮数") {
+                                    store.workspace.sessions[idx].maxAutoContinueRoundsOverride = nil
+                                }
+                            }
                         } header: {
                             Text("Agent 式多次请求长文续写")
                         } footer: {
-                            Text("设定目标字数后，若单次输出未达到目标，应用将像 Agent 一样丝滑自动发起后续请求并自动去重拼接，直至满足目标字数或达到最大轮数；生成期间可随时点击停止。")
+                            Text("在聊天中输入“输出5万字”可单次指定目标，优先于默认字数。按正文进度自动续写，最多 100 轮。手动设置的会话轮数优先。每次请求可能产生费用，可随时停止。")
                         }
                     }
 
