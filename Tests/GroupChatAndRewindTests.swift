@@ -1077,7 +1077,7 @@ final class GroupChatAndRewindTests: XCTestCase {
         updated.appendTreeMessage(afterJoinMsg)
 
         let persona = UserPersona(name: "旅人")
-        let preset = ChatPreset.defaultRP()
+        let preset = SampleDataFactory.makeInitialWorkspace().presets[0]
         let projectedForLateJoiner = ContextProjector.project(
             session: updated,
             targetCharacter: lateJoiner,
