@@ -90,7 +90,7 @@ final class StudioResearchTests: XCTestCase {
         let msg: [String:Any] = [
             "content": "found",
             "server_tool_calls": [["calls": [["kind": "search", "status": "completed", "sources": [
-                ["url": "https://a.example/1"],
+                ["url": "https://a.example/hero"],
                 ["url": "https://b.example/2", "summary": "bio"]
             ]]]]]
         ]
