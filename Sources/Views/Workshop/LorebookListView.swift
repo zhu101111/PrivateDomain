@@ -34,6 +34,15 @@ struct LorebookListView: View {
                                             .foregroundColor(.accentColor)
                                             .clipShape(Capsule())
                                     }
+                                    if let owner = store.workspace.characters.first(where: { $0.allBoundLorebookIds.contains(book.id) }) {
+                                        Text("专属 · \(owner.displayName)")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(TavoPalette.champagne.opacity(0.14))
+                                            .foregroundColor(TavoPalette.champagne)
+                                            .clipShape(Capsule())
+                                    }
                                 }
                                 Text("\(book.entries.count) 条条目 · 扫描深度 \(book.scanDepth) · 预算 \(book.tokenBudget) tok")
                                     .font(.caption)

@@ -52,12 +52,18 @@ struct ChatRoomView: View {
                         ScrollViewReader { proxy in
                             ScrollView(showsIndicators: false) {
                                 LazyVStack(spacing: session.useListStyle ? 12 : 16) {
-                                    ForEach(branchMessages) { msg in
+                                    let totalBranchCount = branchMessages.count
+                                    ForEach(Array(branchMessages.enumerated()), id: \.element.id) { index, msg in
                                         let isLastAssistant = (msg.id == branchMessages.last?.id && msg.role == .assistant)
+                                        let depthFromBottom = max(0, totalBranchCount - 1 - index)
                                         let speakerCard = store.character(for: msg.speakerCharacterId ?? session.primaryCharacterId)
                                         let siblingIds = session.siblingBranches(of: msg.id).map(\.id)
+                                        let displayText = (isGenerating && isLastAssistant)
+                                            ? msg.content
+                                            : store.renderedDisplayContent(for: msg, in: session, depthFromBottom: depthFromBottom)
                                         MessageBubbleView(
                                             message: msg,
+                                            renderedDisplayContent: displayText,
                                             avatarFileName: msg.role == .user ? store.resolvedPersona(for: session).avatarFileName : speakerCard?.avatarFileName,
                                             theme: theme,
                                             fontScale: fontScale,

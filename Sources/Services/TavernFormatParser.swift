@@ -407,21 +407,25 @@ enum TavernFormatParser {
         var collected: [RegexScript] = []
 
         func appendStandardList(_ raw: Any?) {
+            let groupLabel = "\(characterName) · 专属正则"
             if let arr = raw as? [[String: Any]] {
                 for item in arr {
                     if var script = parseRegexDict(item) {
                         script.ownerCharacterId = ownerCharacterId
+                        if script.groupName.isEmpty { script.groupName = groupLabel }
                         collected.append(script)
                     }
                 }
             } else if let dict = raw as? [String: Any] {
                 if var single = parseRegexDict(dict) {
                     single.ownerCharacterId = ownerCharacterId
+                    if single.groupName.isEmpty { single.groupName = groupLabel }
                     collected.append(single)
                 } else {
                     for (_, val) in dict {
                         if let item = val as? [String: Any], var script = parseRegexDict(item) {
                             script.ownerCharacterId = ownerCharacterId
+                            if script.groupName.isEmpty { script.groupName = groupLabel }
                             collected.append(script)
                         }
                     }

@@ -7,19 +7,26 @@ enum RegexEngine {
         let visibleContent: String
     }
 
-    /// Applies enabled regex scripts matching the placement and display/prompt scope.
+    /// Applies enabled regex scripts matching the placement, depth bounds, and display/prompt scope.
+    /// Uses match-by-match substitution so HTML/CSS/JS replacement templates (containing `$` / `\`) never break,
+    /// and supports SillyTavern `{{match}}`, `$0`..`$9`, and `trimStrings`.
     static func apply(
         _ scripts: [RegexScript],
         to text: String,
         placement: RegexPlacement,
         forPrompt: Bool,
-        macroContext: inout MacroContext
+        macroContext: inout MacroContext,
+        messageDepth: Int? = nil
     ) -> String {
         var current = text
         for script in scripts where !script.disabled {
             guard script.placement.contains(placement) else { continue }
             if forPrompt && script.markdownOnly && !script.promptOnly { continue }
             if !forPrompt && script.promptOnly && !script.markdownOnly { continue }
+            if let depth = messageDepth {
+                if let minD = script.minDepth, depth < minD { continue }
+                if let maxD = script.maxDepth, depth > maxD { continue }
+            }
             guard !script.findRegex.isEmpty else { continue }
 
             let renderedPattern = MacroEngine.render(script.findRegex, context: &macroContext)
@@ -27,15 +34,91 @@ enum RegexEngine {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { continue }
 
             let renderedReplace = MacroEngine.render(script.replaceString, context: &macroContext)
-            let range = NSRange(location: 0, length: (current as NSString).length)
-            var replaced = regex.stringByReplacingMatches(in: current, options: [], range: range, withTemplate: renderedReplace)
-
-            for trim in script.trimStrings where !trim.isEmpty {
-                replaced = replaced.replacingOccurrences(of: trim, with: "")
-            }
-            current = replaced
+            current = replaceMatchesSafely(
+                regex: regex,
+                in: current,
+                replacement: renderedReplace,
+                trimStrings: script.trimStrings
+            )
         }
         return current
+    }
+
+    private static func replaceMatchesSafely(
+        regex: NSRegularExpression,
+        in source: String,
+        replacement: String,
+        trimStrings: [String]
+    ) -> String {
+        let ns = source as NSString
+        let matches = regex.matches(in: source, options: [], range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return source }
+
+        let mutable = NSMutableString(string: source)
+        for match in matches.reversed() {
+            var fullMatch = ns.substring(with: match.range)
+            for trim in trimStrings where !trim.isEmpty {
+                fullMatch = fullMatch.replacingOccurrences(of: trim, with: "")
+            }
+
+            var piece = replacement
+            // Replace SillyTavern {{match}} token (case-insensitive)
+            if piece.localizedCaseInsensitiveContains("{{match}}") {
+                piece = piece.replacingOccurrences(of: "\\{\\{match\\}\\}", with: NSRegularExpression.escapedTemplate(for: fullMatch), options: [.regularExpression, .caseInsensitive])
+            }
+
+            // Safely substitute $0..$9 capture groups WITHOUT interpreting JS `${var}`, `$(...)`, or backslashes
+            piece = substituteCaptureGroups(in: piece, match: match, fullMatch: fullMatch, sourceNS: ns, trimStrings: trimStrings)
+            mutable.replaceCharacters(in: match.range, with: piece)
+        }
+        return mutable as String
+    }
+
+    private static func substituteCaptureGroups(
+        in template: String,
+        match: NSTextCheckingResult,
+        fullMatch: String,
+        sourceNS: NSString,
+        trimStrings: [String]
+    ) -> String {
+        guard template.contains("$") else { return template }
+        let chars = Array(template)
+        var out = ""
+        out.reserveCapacity(template.count)
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "$" && i + 1 < chars.count {
+                let next = chars[i + 1]
+                if next == "$" {
+                    out.append("$")
+                    i += 2
+                    continue
+                }
+                if let digit = next.wholeNumberValue, digit >= 0, digit <= 9 {
+                    let nextAfterDigit: Character? = (i + 2 < chars.count) ? chars[i + 2] : nil
+                    // Only substitute single-digit $0..$9 when not followed by another digit
+                    if nextAfterDigit?.isNumber != true && digit < match.numberOfRanges {
+                        if digit == 0 {
+                            out.append(fullMatch)
+                        } else {
+                            let r = match.range(at: digit)
+                            if r.location != NSNotFound {
+                                var cap = sourceNS.substring(with: r)
+                                for trim in trimStrings where !trim.isEmpty {
+                                    cap = cap.replacingOccurrences(of: trim, with: "")
+                                }
+                                out.append(cap)
+                            }
+                        }
+                        i += 2
+                        continue
+                    }
+                }
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        return out
     }
 
     /// Extracts `<think>/<thinking>` (reasoning model CoT) separately from `<thought>/<inner_thought>` (in-character private monologue).

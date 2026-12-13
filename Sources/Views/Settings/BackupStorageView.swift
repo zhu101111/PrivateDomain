@@ -22,6 +22,11 @@ struct BackupStorageView: View {
                 } label: {
                     Label("扫描专属文件夹导入新文件", systemImage: "arrow.triangle.2.circlepath")
                 }
+                Button {
+                    _ = store.scanDedicatedFolders(forceRescan: true)
+                } label: {
+                    Label("强制重新扫描并更新已有角色卡（补齐正则/世界书）", systemImage: "arrow.clockwise.circle")
+                }
             } header: {
                 Text("iPhone「文件」App 专属文件夹")
             } footer: {

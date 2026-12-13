@@ -559,34 +559,35 @@ private struct SessionLorebookMultiPickerSheet: View {
     var body: some View {
         NavigationStack {
             let session = store.workspace.sessions.first(where: { $0.id == sessionId })
+            let sessionCharIds = Set(session?.characterIds ?? [])
             let boundLoreIds: Set<UUID> = {
                 guard let s = session else { return [] }
                 return Set(store.characters(for: s).flatMap(\.allBoundLorebookIds))
             }()
-            List {
-                if !boundLoreIds.isEmpty {
-                    Section {
-                        Text("标有「角色专属」的世界书已随角色自动绑定生效，无需手动勾选；在群聊中仅对该角色本人独立生效，互不干扰。")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+            let otherCharExclusiveLoreIds: Set<UUID> = {
+                var otherIds = Set<UUID>()
+                for card in store.workspace.characters where !sessionCharIds.contains(card.id) {
+                    for lid in card.allBoundLorebookIds where !boundLoreIds.contains(lid) {
+                        otherIds.insert(lid)
                     }
                 }
-                ForEach(filteredBooks) { book in
-                    let checked = selectedIds.contains(book.id)
-                    let isCharBound = boundLoreIds.contains(book.id)
-                    Button {
-                        if checked { selectedIds.remove(book.id) } else { selectedIds.insert(book.id) }
-                        Haptics.selection()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: (checked || isCharBound) ? "checkmark.square.fill" : "square")
-                                .foregroundColor((checked || isCharBound) ? TavoPalette.champagne : TavoPalette.textTertiary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(book.name)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundColor(TavoPalette.textPrimary)
-                                    if isCharBound {
+                return otherIds
+            }()
+            let sessionBoundBooks = filteredBooks.filter { boundLoreIds.contains($0.id) }
+            let sharedBooks = filteredBooks.filter { !boundLoreIds.contains($0.id) && ($0.isGlobalActive || !otherCharExclusiveLoreIds.contains($0.id)) }
+
+            List {
+                if !sessionBoundBooks.isEmpty {
+                    Section {
+                        ForEach(sessionBoundBooks) { book in
+                            HStack(spacing: 10) {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .foregroundColor(TavoPalette.champagne)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(book.name)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundColor(TavoPalette.textPrimary)
                                         Text("角色专属·自动生效")
                                             .font(.caption2.weight(.semibold))
                                             .foregroundColor(TavoPalette.champagne)
@@ -595,13 +596,46 @@ private struct SessionLorebookMultiPickerSheet: View {
                                             .background(TavoPalette.champagne.opacity(0.14))
                                             .clipShape(Capsule())
                                     }
+                                    Text("\(book.entries.count) 条条目 · 随当前角色自动加载，群聊按角色独立隔离")
+                                        .font(.caption2)
+                                        .foregroundColor(TavoPalette.textSecondary)
                                 }
-                                Text("\(book.entries.count) 条条目\(book.isGlobalActive ? " · 全局生效" : "")")
-                                    .font(.caption2)
-                                    .foregroundColor(TavoPalette.textSecondary)
+                            }
+                        }
+                    } header: {
+                        Text("当前角色专属世界书（\(sessionBoundBooks.count) 本）")
+                    }
+                }
+
+                Section {
+                    if sharedBooks.isEmpty {
+                        Text("暂无额外的公共世界书（其他无关角色的专属世界书已自动隔离隐藏）。")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(sharedBooks) { book in
+                            let checked = selectedIds.contains(book.id)
+                            Button {
+                                if checked { selectedIds.remove(book.id) } else { selectedIds.insert(book.id) }
+                                Haptics.selection()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                        .foregroundColor(checked ? TavoPalette.champagne : TavoPalette.textTertiary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(book.name)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundColor(TavoPalette.textPrimary)
+                                        Text("\(book.entries.count) 条条目\(book.isGlobalActive ? " · 全局生效" : "")")
+                                            .font(.caption2)
+                                            .foregroundColor(TavoPalette.textSecondary)
+                                    }
+                                }
                             }
                         }
                     }
+                } header: {
+                    Text("公共 / 会话附加世界书")
                 }
             }
             .searchable(text: $query, prompt: "搜索世界书")
@@ -649,53 +683,94 @@ private struct SessionRegexMultiPickerSheet: View {
         NavigationStack {
             let session = store.workspace.sessions.first(where: { $0.id == sessionId })
             let charIds = Set(session?.characterIds ?? [])
-            List {
-                Section {
-                    Text("标有「角色专属」的正则已自动绑定角色并在其发言时独立生效（群聊互不干扰）；下方勾选仅控制全局共享正则。")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+            let allBoundToAnyChar: Set<UUID> = {
+                var set = Set<UUID>()
+                for c in store.workspace.characters {
+                    for rid in c.embeddedRegexIds { set.insert(rid) }
                 }
-                ForEach(filteredScripts) { script in
-                    let isCharOwned = (script.ownerCharacterId != nil && charIds.contains(script.ownerCharacterId!))
-                        || store.workspace.characters.contains(where: { charIds.contains($0.id) && $0.embeddedRegexIds.contains(script.id) })
-                    let checked = selectedIds.contains(script.id)
-                    Button {
-                        if checked { selectedIds.remove(script.id) } else { selectedIds.insert(script.id) }
-                        Haptics.selection()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: (checked || isCharOwned) ? "checkmark.square.fill" : "square")
-                                .foregroundColor((checked || isCharOwned) ? TavoPalette.champagne : TavoPalette.textTertiary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(script.scriptName)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundColor(TavoPalette.textPrimary)
-                                    if let oid = script.ownerCharacterId, let owner = store.character(for: oid) {
-                                        Text("专属 · \(owner.displayName)")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundColor(TavoPalette.champagne)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(TavoPalette.champagne.opacity(0.14))
-                                            .clipShape(Capsule())
-                                    } else if isCharOwned {
-                                        Text("角色专属·自动生效")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundColor(TavoPalette.champagne)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(TavoPalette.champagne.opacity(0.14))
-                                            .clipShape(Capsule())
+                return set
+            }()
+            let sessionCharScripts = filteredScripts.filter { script in
+                if let oid = script.ownerCharacterId, charIds.contains(oid) { return true }
+                return store.workspace.characters.contains(where: { charIds.contains($0.id) && $0.embeddedRegexIds.contains(script.id) })
+            }
+            let globalOnlyScripts = filteredScripts.filter { script in
+                script.ownerCharacterId == nil && !allBoundToAnyChar.contains(script.id)
+            }
+
+            List {
+                if !sessionCharScripts.isEmpty {
+                    Section {
+                        ForEach(sessionCharScripts) { script in
+                            HStack(spacing: 10) {
+                                Toggle("", isOn: Binding(
+                                    get: { !script.disabled },
+                                    set: { enabled in
+                                        var copy = script
+                                        copy.disabled = !enabled
+                                        store.upsertRegex(copy)
+                                    }
+                                ))
+                                .labelsHidden()
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(script.scriptName)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundColor(script.disabled ? TavoPalette.textTertiary : TavoPalette.textPrimary)
+                                        if let oid = script.ownerCharacterId, let owner = store.character(for: oid) {
+                                            Text("专属 · \(owner.displayName)")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundColor(TavoPalette.champagne)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(TavoPalette.champagne.opacity(0.14))
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                    Text(script.findRegex)
+                                        .font(.caption2.monospaced())
+                                        .foregroundColor(TavoPalette.textSecondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("当前角色专属正则（\(sessionCharScripts.count) 条 · 自动隔离生效）")
+                    } footer: {
+                        Text("仅展示当前对话角色的专属正则，其他无关角色的专属正则已完全隔离隐藏。")
+                    }
+                }
+
+                Section {
+                    if globalOnlyScripts.isEmpty {
+                        Text("暂无全局共享正则（其他角色的专属正则不会串入当前对话）。")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(globalOnlyScripts) { script in
+                            let checked = selectedIds.contains(script.id)
+                            Button {
+                                if checked { selectedIds.remove(script.id) } else { selectedIds.insert(script.id) }
+                                Haptics.selection()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                        .foregroundColor(checked ? TavoPalette.champagne : TavoPalette.textTertiary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(script.scriptName)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundColor(TavoPalette.textPrimary)
+                                        Text(script.findRegex)
+                                            .font(.caption2.monospaced())
+                                            .foregroundColor(TavoPalette.textSecondary)
+                                            .lineLimit(1)
                                     }
                                 }
-                                Text(script.findRegex)
-                                    .font(.caption2.monospaced())
-                                    .foregroundColor(TavoPalette.textSecondary)
-                                    .lineLimit(1)
                             }
                         }
                     }
+                } header: {
+                    Text("全局共享正则")
                 }
             }
             .searchable(text: $query, prompt: "搜索正则")
@@ -708,7 +783,7 @@ private struct SessionRegexMultiPickerSheet: View {
                             store.workspace.sessions[idx].attachedRegexIds = Array(selectedIds)
                             store.scheduleSave()
                         }
-                        store.showToast("已为当前对话应用 \(selectedIds.count) 条正则")
+                        store.showToast("已保存当前对话的全局正则设置")
                         dismiss()
                     }
                     .fontWeight(.semibold)
@@ -716,10 +791,16 @@ private struct SessionRegexMultiPickerSheet: View {
             }
             .onAppear {
                 if let s = store.workspace.sessions.first(where: { $0.id == sessionId }) {
+                    let globalIds = Set(store.activeGlobalRegexScripts(for: s).map(\.id))
                     if let existing = s.attachedRegexIds {
-                        selectedIds = Set(existing)
+                        let anyCharOwned = Set(store.workspace.characters.flatMap(\.embeddedRegexIds))
+                        let cleaned = existing.filter { id in
+                            guard let sc = store.workspace.regexScripts.first(where: { $0.id == id }) else { return false }
+                            return sc.ownerCharacterId == nil && !anyCharOwned.contains(id)
+                        }
+                        selectedIds = Set(cleaned)
                     } else {
-                        selectedIds = Set(store.workspace.regexScripts.filter { !$0.disabled }.map(\.id))
+                        selectedIds = globalIds
                     }
                 }
             }

@@ -166,10 +166,12 @@ enum AutoContinueMerger {
     static func requiresRichHTMLRendering(_ text: String) -> Bool {
         let lower = text.lowercased()
         let htmlSignals = [
+            "<!doctype", "<html", "<head", "<body", "<script", "<iframe", "<canvas",
             "<div", "<span", "<style", "<table", "<details", "<summary",
             "<svg", "<section", "<article", "<header", "<footer", "<hr",
             "<br", "<img", "<progress", "<meter", "<blockquote", "<h1", "<h2", "<h3",
             "<ul", "<ol", "<li", "<p ", "<p>", "<b", "<i", "<u", "<font",
+            "<button", "<form", "<input",
             "```html", "```svg", "```css", "```"
         ]
         for sig in htmlSignals {

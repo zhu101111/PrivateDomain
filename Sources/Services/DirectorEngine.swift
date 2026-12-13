@@ -282,4 +282,140 @@ enum DirectorEngine {
             return nil
         }
     }
+
+    // MARK: - Pre-Story HTML Intent Analyzer & User Input Sanitizer
+
+    struct HTMLInputAnalysis: Codable, Equatable, Sendable {
+        var shouldTriggerHTML: Bool
+        var htmlTask: String
+        var cleanedStoryInput: String
+        var isPureHTMLRequest: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case shouldTriggerHTML = "should_trigger_html"
+            case htmlTask = "html_task"
+            case cleanedStoryInput = "cleaned_story_input"
+            case isPureHTMLRequest = "is_pure_html_request"
+        }
+
+        init(
+            shouldTriggerHTML: Bool = false,
+            htmlTask: String = "",
+            cleanedStoryInput: String = "",
+            isPureHTMLRequest: Bool = false
+        ) {
+            self.shouldTriggerHTML = shouldTriggerHTML
+            self.htmlTask = htmlTask
+            self.cleanedStoryInput = cleanedStoryInput
+            self.isPureHTMLRequest = isPureHTMLRequest
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.shouldTriggerHTML = try c.decodeIfPresent(Bool.self, forKey: .shouldTriggerHTML) ?? false
+            self.htmlTask = try c.decodeIfPresent(String.self, forKey: .htmlTask) ?? ""
+            self.cleanedStoryInput = try c.decodeIfPresent(String.self, forKey: .cleanedStoryInput) ?? ""
+            self.isPureHTMLRequest = try c.decodeIfPresent(Bool.self, forKey: .isPureHTMLRequest) ?? false
+        }
+    }
+
+    static let htmlPreFilterSystemPrompt = """
+    你是角色扮演应用的「前置导演 · HTML 意图审查与输入净化器」。
+    你只关注用户输入中是否包含「HTML / 渲染卡片 / 面板 / 表盘 / 房间缩略图 / 纯文字菜单 / 位置图示」相关的请求或客观视觉线索，负责两件事：
+    1. 判定是否需要激发独立 HTML 视觉渲染模型（`should_trigger_html`）并提炼极简任务说明（`html_task`）。
+       - 注意：仅在用户显式要求 HTML 渲染测试，或涉及看时间/钟表、房间布局缩略图、方位位置、菜单/酒单/票据等客观视觉元素时设为 true；普通日常对话或亲密大尺度描写一律设 false。
+    2. **彻底过滤掉用户输入中所有关于 HTML / 渲染 / 画卡片 / 测试面板的元指令**，只保留纯粹的剧情对话与动作（`cleaned_story_input`），发给剧情生成模型——确保剧情模型完全看不到“HTML”等系统元指令词，避免出戏或抢着输出 HTML。
+       - 如果整条输入**完全只是**要求测试/生成 HTML 卡片而没有任何剧情互动，请将 `cleaned_story_input` 设为空字符串 `""` 并将 `is_pure_html_request` 设为 `true`。
+
+    严格输出合法 JSON 对象：
+    {
+      "should_trigger_html": true,
+      "html_task": "给 HTML 模型的具体客观绘制指令（不触发时为空）",
+      "cleaned_story_input": "过滤掉 HTML 元指令后的纯剧情用户输入（纯 HTML 请求时为空）",
+      "is_pure_html_request": false
+    }
+    """
+
+    static func parseHTMLInputAnalysis(from rawJSON: String, fallbackOriginalInput: String) -> HTMLInputAnalysis? {
+        let extracted = LLMClient.extractJSONObjectString(from: rawJSON)
+        guard let data = extracted.data(using: .utf8),
+              var decoded = try? JSONDecoder().decode(HTMLInputAnalysis.self, from: data) else {
+            return nil
+        }
+        // Double-ensure no stray raw "html" meta-instruction leaks into cleanedStoryInput
+        if decoded.shouldTriggerHTML {
+            let trimmedClean = decoded.cleanedStoryInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedClean.isEmpty {
+                decoded.isPureHTMLRequest = true
+            } else if trimmedClean.localizedCaseInsensitiveContains("html") {
+                decoded.cleanedStoryInput = sanitizeHTMLInstructionsLocally(trimmedClean)
+                if decoded.cleanedStoryInput.isEmpty {
+                    decoded.isPureHTMLRequest = true
+                }
+            }
+        } else if decoded.cleanedStoryInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !decoded.isPureHTMLRequest {
+            decoded.cleanedStoryInput = fallbackOriginalInput
+        }
+        return decoded
+    }
+
+    /// Zero-latency local fallback that strips explicit HTML meta-instruction clauses while preserving story prose.
+    static func sanitizeHTMLInstructionsLocally(_ input: String) -> String {
+        var working = input
+        let patterns = [
+            "(?:[，,。；;、\\s]*)(?:请|麻烦|顺便|帮我|给我|测试一下|测试用)?[^，,。；;\\n]*?(?:用|使用|输出|生成|渲染|画一个|画个|来个|做个)[^，,。；;\\n]*?html[^，,。；;\\n]*",
+            "(?:[，,。；;、\\s]*)[^，,。；;\\n]*?html(?:渲染|卡片|面板|界面|表格|菜单|表盘|测试)?[^，,。；;\\n]*"
+        ]
+        for pat in patterns {
+            working = working.replacingOccurrences(of: pat, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        working = working
+            .replacingOccurrences(of: "^[，,。；;、\\s]+", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "[，,；;、\\s]+$", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return working
+    }
+
+    static func evaluateUserInputForHTML(
+        connection: APIConnection,
+        userInput: String,
+        recentContext: String,
+        currentScene: String
+    ) async -> HTMLInputAnalysis {
+        let userPrompt = """
+        当前场景：\(currentScene)
+        近期上下文（仅供参考）：
+        \(recentContext.isEmpty ? "无" : recentContext)
+
+        【玩家最新原始输入】
+        \(userInput)
+
+        请仅针对 HTML 视觉需求进行审查与净化过滤，返回严格 JSON。
+        """
+        do {
+            let raw = try await LLMClient.sendStructuredJSON(
+                connection: connection,
+                systemPrompt: htmlPreFilterSystemPrompt,
+                userPrompt: userPrompt,
+                maxTokens: 320
+            )
+            if let parsed = parseHTMLInputAnalysis(from: raw, fallbackOriginalInput: userInput) {
+                return parsed
+            }
+        } catch {
+            // Fall through to deterministic local fallback
+        }
+
+        let explicitHTMLMention = userInput.localizedCaseInsensitiveContains("html")
+            || userInput.contains("渲染面板")
+            || userInput.contains("可视化卡片")
+        let sanitized = explicitHTMLMention ? sanitizeHTMLInstructionsLocally(userInput) : userInput
+        let shouldTrigger = explicitHTMLMention || AutoContinueMerger.shouldTriggerObjectiveVisualScene("", userPromptText: userInput)
+        return HTMLInputAnalysis(
+            shouldTriggerHTML: shouldTrigger,
+            htmlTask: shouldTrigger ? userInput : "",
+            cleanedStoryInput: sanitized,
+            isPureHTMLRequest: explicitHTMLMention && sanitized.isEmpty
+        )
+    }
 }

@@ -192,6 +192,8 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     var stateDigestSwipes: [String]
     var visibleTo: [String]
     var stateSnapshotSwipes: [SessionStateSnapshot?]
+    /// Optional Director-sanitized text sent to the story model (strips HTML meta-instructions while keeping original UI `content` intact).
+    var promptContentOverride: String?
     var imageFileNames: [String]
     var createdAt: Date
     var isHiddenFromPrompt: Bool
@@ -213,6 +215,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         stateDigest: String = "",
         visibleTo: [String] = [],
         stateSnapshot: SessionStateSnapshot? = nil,
+        promptContentOverride: String? = nil,
         imageFileNames: [String] = [],
         createdAt: Date = Date(),
         isHiddenFromPrompt: Bool = false
@@ -254,6 +257,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         self.stateDigestSwipes = digests
         self.visibleTo = visibleTo
         self.stateSnapshotSwipes = snaps
+        self.promptContentOverride = promptContentOverride
         self.imageFileNames = imageFileNames
         self.createdAt = createdAt
         self.isHiddenFromPrompt = isHiddenFromPrompt
@@ -305,6 +309,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         var snaps = (try? c.decodeIfPresent([SessionStateSnapshot?].self, forKey: .stateSnapshotSwipes)) ?? []
         while snaps.count < self.swipes.count { snaps.append(nil) }
         self.stateSnapshotSwipes = snaps
+        self.promptContentOverride = try c.decodeIfPresent(String.self, forKey: .promptContentOverride)
 
         self.imageFileNames = try c.decodeIfPresent([String].self, forKey: .imageFileNames) ?? []
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()

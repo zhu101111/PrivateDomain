@@ -234,8 +234,10 @@ enum ContextProjector {
 
         let resolvedGlobalRegex = globalRegexScripts ?? regexScripts.filter { $0.ownerCharacterId == nil }
 
-        for msg in physicallyVisibleHistory.reversed() {
-            var body = msg.content
+        for (depthFromBottom, msg) in physicallyVisibleHistory.reversed().enumerated() {
+            // Use Director-sanitized `promptContentOverride` when available so HTML meta-instructions never reach the story model
+            let effectiveRawContent = msg.promptContentOverride ?? msg.content
+            var body = effectiveRawContent
             if session.stripHTMLFromStoryContext {
                 body = AutoContinueMerger.stripHTMLForStoryContext(body)
             }
@@ -244,10 +246,17 @@ enum ContextProjector {
             // Per-character regex isolation: apply targetCharacter's scoped regexes ONLY to targetCharacter's own messages (or in single chat);
             // other characters' / user's messages in group chat use ONLY global regex scripts so characters never pollute each other!
             let scriptsForMsg = (isSelf || !isGroup) ? regexScripts : resolvedGlobalRegex
-            body = RegexEngine.apply(scriptsForMsg, to: body, placement: placement, forPrompt: true, macroContext: &macroCtx)
+            body = RegexEngine.apply(
+                scriptsForMsg,
+                to: body,
+                placement: placement,
+                forPrompt: true,
+                macroContext: &macroCtx,
+                messageDepth: depthFromBottom
+            )
 
-            if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                body = AutoContinueMerger.stripHTMLForStoryContext(msg.content)
+            if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !effectiveRawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                body = AutoContinueMerger.stripHTMLForStoryContext(effectiveRawContent)
             }
             if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && msg.imageFileNames.isEmpty {
                 continue

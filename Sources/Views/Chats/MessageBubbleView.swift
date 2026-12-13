@@ -3,6 +3,7 @@ import UIKit
 
 struct MessageBubbleView: View {
     let message: ChatMessage
+    var renderedDisplayContent: String? = nil
     let avatarFileName: String?
     let theme: ChatTheme
     var fontScale: CGFloat = 1.0
@@ -35,6 +36,7 @@ struct MessageBubbleView: View {
     @State private var dedicatedHTMLHeight: CGFloat = 60
 
     private var isUser: Bool { message.role == .user }
+    private var displayedText: String { renderedDisplayContent ?? message.content }
     private var resolvedFontSize: CGFloat { CGFloat(theme.fontSize) * fontScale }
     private var bubbleColor: Color {
         Color(hex: isUser ? theme.userBubbleHex : theme.assistantBubbleHex)
@@ -115,7 +117,7 @@ struct MessageBubbleView: View {
                         imageStrip
                     }
 
-                    if message.content.isEmpty && isGenerating && isLastAssistant {
+                    if displayedText.isEmpty && isGenerating && isLastAssistant {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .scaleEffect(0.75)
@@ -124,9 +126,9 @@ struct MessageBubbleView: View {
                                 .font(.footnote)
                                 .foregroundColor(textColor.opacity(0.68))
                         }
-                    } else if enableRichHTMLRendering && !(isGenerating && isLastAssistant) && AutoContinueMerger.requiresRichHTMLRendering(message.content) {
+                    } else if enableRichHTMLRendering && !(isGenerating && isLastAssistant) && AutoContinueMerger.requiresRichHTMLRendering(displayedText) {
                         RichMessageWebView(
-                            content: message.content,
+                            content: displayedText,
                             textHex: isUser ? theme.userTextHex : theme.assistantTextHex,
                             accentHex: theme.accentHex,
                             fontSize: resolvedFontSize,
@@ -136,7 +138,7 @@ struct MessageBubbleView: View {
                         )
                         .frame(height: webViewHeight)
                     } else {
-                        markdownContentView(message.content)
+                        markdownContentView(displayedText)
                     }
 
                     if isGenerating && isLastAssistant, let progress = autoContinueProgress {

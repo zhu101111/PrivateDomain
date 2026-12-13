@@ -255,8 +255,14 @@ struct RichMessageWebView: UIViewRepresentable {
               return '\\n' + token + '\\n';
             });
 
-            // Protect standalone HTML/style/svg blocks from paragraph wrapping
-            const htmlBlockTags = ['style', 'div', 'table', 'details', 'section', 'article', 'svg', 'blockquote', 'header', 'footer'];
+            // Normalize embedded full HTML documents (from SillyTavern/Tavo status-bar regexes) into embeddable fragments
+            processed = processed.replace(/<!DOCTYPE[^>]*>/gi, '');
+            processed = processed.replace(/<html[^>]*>([\\s\\S]*?)<\\/html>/gi, (_, inner) => {
+              return inner.replace(/<\\/?(?:head|body)[^>]*>/gi, '');
+            });
+
+            // Protect standalone HTML/style/script/svg blocks from paragraph wrapping
+            const htmlBlockTags = ['script', 'style', 'div', 'table', 'details', 'section', 'article', 'svg', 'blockquote', 'header', 'footer', 'iframe', 'main', 'nav', 'form'];
             const htmlTokens = [];
             for (const tag of htmlBlockTags) {
               const re = new RegExp('<' + tag + '(?:\\\\s[^>]*)?>[\\\\s\\\\S]*?<\\\\/' + tag + '>', 'gi');
@@ -330,7 +336,23 @@ struct RichMessageWebView: UIViewRepresentable {
             return html;
           }
 
-          document.getElementById('root').innerHTML = renderMixed(raw);
+          const rootEl = document.getElementById('root');
+          rootEl.innerHTML = renderMixed(raw);
+
+          // Safely execute inline <script> tags produced by status-bar regexes (innerHTML alone skips scripts)
+          const inlineScripts = Array.from(rootEl.querySelectorAll('script'));
+          for (const oldScript of inlineScripts) {
+            try {
+              const newScript = document.createElement('script');
+              for (const attr of oldScript.attributes) {
+                newScript.setAttribute(attr.name, attr.value);
+              }
+              if (oldScript.textContent) {
+                newScript.textContent = 'try {\\n' + oldScript.textContent + '\\n} catch(e) {}';
+              }
+              oldScript.parentNode.replaceChild(newScript, oldScript);
+            } catch (e) {}
+          }
 
           function reportHeight() {
             const root = document.getElementById('root');

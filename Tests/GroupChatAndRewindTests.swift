@@ -698,4 +698,174 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertTrue(tailText.contains("此刻在你眼前同处一室的人：\(persona.name)、\(bob.displayName)"))
         XCTAssertTrue(tailText.hasSuffix("不要输出名字前缀。]"))
     }
+
+    func testRegexEngineSafelyReplacesStatusPlaceholderWithHTMLAndJSWithoutCorruptingDollarSigns() {
+        let statusRegex = RegexScript(
+            scriptName: "状态栏美化",
+            findRegex: "/(.*)<StatusPlaceHolderImpl\\/>/s",
+            replaceString: "$1\n<div class=\"bar\"><script>const v = `${name}`; console.log('\\n' + v);</script>状态：雨夜</div>",
+            placement: [.aiOutput],
+            markdownOnly: true,
+            minDepth: 0,
+            maxDepth: 2
+        )
+        var ctx = MacroContext(charName: "毛利兰", userName: "用户")
+        let greeting = "她站在雨中的站台。\n<StatusPlaceHolderImpl/>"
+
+        // At depth 0 (within 0...2), status placeholder MUST be transformed cleanly & JS `${name}` / `\n` preserved verbatim!
+        let rendered = RegexEngine.apply([statusRegex], to: greeting, placement: .aiOutput, forPrompt: false, macroContext: &ctx, messageDepth: 0)
+        XCTAssertFalse(rendered.contains("<StatusPlaceHolderImpl/>"))
+        XCTAssertTrue(rendered.contains("她站在雨中的站台。"))
+        XCTAssertTrue(rendered.contains("const v = `${name}`;"))
+        XCTAssertTrue(rendered.contains("console.log('\\n' + v);"))
+        XCTAssertTrue(AutoContinueMerger.requiresRichHTMLRendering(rendered))
+
+        // At depth 5 (outside maxDepth: 2), regex must NOT fire
+        let deepRendered = RegexEngine.apply([statusRegex], to: greeting, placement: .aiOutput, forPrompt: false, macroContext: &ctx, messageDepth: 5)
+        XCTAssertTrue(deepRendered.contains("<StatusPlaceHolderImpl/>"))
+    }
+
+    @MainActor
+    func testLiveDisplayRegexRendersOpeningGreetingWithoutMutatingRawMessage() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = TavernStore(storage: StorageService(customRoot: tempDir))
+
+        var ran = CharacterCard(name: "毛利兰", firstMessage: "雨越下越大了。\n<StatusPlaceHolderImpl/>")
+        let regex = RegexScript(
+            scriptName: "状态栏替换",
+            findRegex: "<StatusPlaceHolderImpl/>",
+            replaceString: "<div class=\"status\">好感度 50</div>",
+            placement: [.aiOutput],
+            markdownOnly: true,
+            ownerCharacterId: ran.id
+        )
+        ran.embeddedRegexIds = [regex.id]
+        store.workspace.characters = [ran]
+        store.workspace.regexScripts = [regex]
+
+        let session = store.createSession(for: ran)
+        guard let greetingMsg = session.activeBranchMessages().first else {
+            XCTFail("Expected opening greeting")
+            return
+        }
+        // Raw message keeps original placeholder non-destructively
+        XCTAssertTrue(greetingMsg.content.contains("<StatusPlaceHolderImpl/>"))
+        // Live display rendering transforms it into HTML card immediately!
+        let displayed = store.renderedDisplayContent(for: greetingMsg, in: session, depthFromBottom: 0)
+        XCTAssertFalse(displayed.contains("<StatusPlaceHolderImpl/>"))
+        XCTAssertTrue(displayed.contains("<div class=\"status\">好感度 50</div>"))
+    }
+
+    @MainActor
+    func testForceRescanSmartUpdatesExistingCharacterCardWithoutDuplicating() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let storage = StorageService(customRoot: tempDir)
+        let store = TavernStore(storage: storage)
+
+        // Simulate an older v2.0.0 character imported WITHOUT embedded regex/lorebook yet
+        let oldRan = CharacterCard(name: "毛利兰", description: "空手道部主将", firstMessage: "你好<StatusPlaceHolderImpl/>")
+        store.workspace.characters = [oldRan]
+        store.workspace.lorebooks = []
+        store.workspace.regexScripts = []
+
+        // Drop full card with embedded lorebook + embedded regex into dedicated folder
+        let fullCardJSON = """
+        {
+          "spec": "chara_card_v3",
+          "data": {
+            "name": "毛利兰",
+            "description": "空手道部主将",
+            "first_mes": "你好<StatusPlaceHolderImpl/>",
+            "character_book": {
+              "name": "毛利兰世界书",
+              "entries": { "0": { "keys": ["帝丹"], "content": "帝丹高中", "enabled": true } }
+            },
+            "extensions": {
+              "regex_scripts": [
+                {
+                  "scriptName": "毛利兰状态栏",
+                  "findRegex": "<StatusPlaceHolderImpl/>",
+                  "replaceString": "<div>状态栏</div>",
+                  "placement": [2],
+                  "markdownOnly": true
+                }
+              ]
+            }
+          }
+        }
+        """
+        let dropFile = storage.subfolderURL(.characters).appendingPathComponent("ran.json")
+        try Data(fullCardJSON.utf8).write(to: dropFile)
+
+        // Mark fingerprint as already scanned once, then force-rescan!
+        let candidates = storage.listDropFolderCandidates()
+        store.workspace.importedFolderFingerprints = candidates.map(\.fingerprint)
+
+        let skippedRun = store.scanDedicatedFolders(forceRescan: false)
+        XCTAssertEqual(skippedRun.skipped, 1)
+        XCTAssertEqual(store.workspace.characters.count, 1)
+        XCTAssertTrue(store.workspace.regexScripts.isEmpty)
+
+        let rescanRun = store.scanDedicatedFolders(forceRescan: true)
+        XCTAssertEqual(rescanRun.imported, 1)
+        // Must NOT duplicate character; must enrich existing character in-place!
+        XCTAssertEqual(store.workspace.characters.count, 1)
+        XCTAssertEqual(store.workspace.characters[0].id, oldRan.id)
+        XCTAssertNotNil(store.workspace.characters[0].embeddedLorebookId)
+        XCTAssertEqual(store.regexScripts(ownedBy: oldRan.id).count, 1)
+    }
+
+    func testDirectorPreHTMLAnalysisFiltersUserInputAndHidesHTMLFromStoryContext() {
+        let rawDirectorJSON = """
+        {
+          "should_trigger_html": true,
+          "html_task": "根据当前雨夜车站画一个复古怀表表盘显示23:10",
+          "cleaned_story_input": "我低头看了眼手表，撑着伞向她走去，轻声问她还在等谁。",
+          "is_pure_html_request": false
+        }
+        """
+        let analysis = DirectorEngine.parseHTMLInputAnalysis(
+            from: rawDirectorJSON,
+            fallbackOriginalInput: "我低头看了眼手表，用html画个复古表盘，撑着伞向她走去，轻声问她还在等谁。"
+        )
+        XCTAssertNotNil(analysis)
+        XCTAssertTrue(analysis?.shouldTriggerHTML == true)
+        XCTAssertFalse(analysis?.isPureHTMLRequest == true)
+        XCTAssertEqual(analysis?.cleanedStoryInput, "我低头看了眼手表，撑着伞向她走去，轻声问她还在等谁。")
+
+        // Verify local fallback strips explicit HTML clauses cleanly
+        let localClean = DirectorEngine.sanitizeHTMLInstructionsLocally("我走进酒馆，请用html给我画一个菜单，然后问她推荐哪杯酒。")
+        XCTAssertFalse(localClean.localizedCaseInsensitiveContains("html"))
+        XCTAssertTrue(localClean.contains("我走进酒馆"))
+        XCTAssertTrue(localClean.contains("推荐哪杯酒"))
+
+        // Verify ContextProjector uses `promptContentOverride` so the story model NEVER sees HTML instructions while UI keeps original content
+        let ws = SampleDataFactory.makeInitialWorkspace()
+        let userMsg = ChatMessage(
+            role: .user,
+            senderName: ws.personas[0].name,
+            content: "我走进酒馆，用html画个酒单，问她推荐什么。",
+            stateDigest: "酒单：琥珀蜂蜜酒、烟熏雪松",
+            promptContentOverride: "我走进酒馆，问她推荐什么。"
+        )
+        let session = ChatSession(title: "前置净化测试", characterIds: [ws.characters[0].id], messages: [userMsg])
+        let proj = ContextProjector.project(
+            session: session,
+            targetCharacter: ws.characters[0],
+            groupCharacters: [ws.characters[0]],
+            persona: ws.personas[0],
+            preset: ws.presets[0],
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+        let sentText = proj.messages.map(\.content).joined(separator: "\n")
+        XCTAssertFalse(sentText.contains("用html画个酒单"))
+        XCTAssertTrue(sentText.contains("我走进酒馆，问她推荐什么。"))
+        XCTAssertTrue(sentText.contains("酒单：琥珀蜂蜜酒、烟熏雪松"))
+        // Original UI content remains completely untouched!
+        XCTAssertEqual(userMsg.content, "我走进酒馆，用html画个酒单，问她推荐什么。")
+    }
 }

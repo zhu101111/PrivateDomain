@@ -361,6 +361,86 @@ final class TavernStore: ObservableObject {
         return workspace.regexScripts.filter { $0.ownerCharacterId == characterId || embeddedSet.contains($0.id) }
     }
 
+    /// Renders a message's display text by applying live display-scope regexes (`forPrompt: false`) without mutating raw stored content.
+    /// Ensures opening greetings (`<StatusPlaceHolderImpl/>`), historical messages, and newly toggled regexes take effect immediately.
+    func renderedDisplayContent(for message: ChatMessage, in session: ChatSession, depthFromBottom: Int = 0) -> String {
+        let isGroup = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
+        let speakerId: UUID? = (message.role == .user)
+            ? (isGroup ? nil : session.primaryCharacterId)
+            : (message.speakerCharacterId ?? session.primaryCharacterId)
+
+        let scripts = activeRegexScripts(for: session, speakerCharacterId: speakerId)
+        guard !scripts.isEmpty else { return message.content }
+
+        let speakerName = character(for: speakerId)?.displayName ?? message.senderName
+        let persona = resolvedPersona(for: session)
+        var ctx = MacroContext(
+            charName: speakerName,
+            userName: persona.name,
+            chatVariables: session.chatVariables,
+            globalVariables: workspace.globalVariables
+        )
+        let placement: RegexPlacement = (message.role == .user) ? .userInput : .aiOutput
+        return RegexEngine.apply(
+            scripts,
+            to: message.content,
+            placement: placement,
+            forPrompt: false,
+            macroContext: &ctx,
+            messageDepth: depthFromBottom
+        )
+    }
+
+    func createRegexGroup(name: String, ownerCharacterId: UUID? = nil) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let starter = RegexScript(
+            scriptName: "新规则 1",
+            findRegex: "",
+            replaceString: "",
+            placement: [.aiOutput],
+            disabled: false,
+            markdownOnly: true,
+            ownerCharacterId: ownerCharacterId,
+            groupName: clean
+        )
+        workspace.regexScripts.insert(starter, at: 0)
+        if let cid = ownerCharacterId, let cIdx = workspace.characters.firstIndex(where: { $0.id == cid }) {
+            if !workspace.characters[cIdx].embeddedRegexIds.contains(starter.id) {
+                workspace.characters[cIdx].embeddedRegexIds.append(starter.id)
+            }
+        }
+        scheduleSave()
+        showToast("已创建正则合集「\(clean)」")
+    }
+
+    func setRegexGroupEnabled(groupKey: String, enabled: Bool) {
+        for idx in workspace.regexScripts.indices {
+            if resolvedRegexGroupKey(for: workspace.regexScripts[idx]) == groupKey {
+                workspace.regexScripts[idx].disabled = !enabled
+            }
+        }
+        scheduleSave()
+    }
+
+    func deleteRegexGroup(groupKey: String) {
+        let removedIds = Set(workspace.regexScripts.filter { resolvedRegexGroupKey(for: $0) == groupKey }.map(\.id))
+        workspace.regexScripts.removeAll { removedIds.contains($0.id) }
+        for cIdx in workspace.characters.indices {
+            workspace.characters[cIdx].embeddedRegexIds.removeAll { removedIds.contains($0) }
+        }
+        scheduleSave()
+    }
+
+    func resolvedRegexGroupKey(for script: RegexScript) -> String {
+        let explicit = script.groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !explicit.isEmpty { return explicit }
+        if let oid = script.ownerCharacterId, let owner = character(for: oid) {
+            return "\(owner.displayName) · 专属正则"
+        }
+        return "全局默认正则合集"
+    }
+
     func updateCharacterBoundLorebooks(characterId: UUID, lorebookIds: [UUID]) {
         guard let idx = workspace.characters.firstIndex(where: { $0.id == characterId }) else { return }
         workspace.characters[idx].boundLorebookIds = lorebookIds
@@ -426,11 +506,12 @@ final class TavernStore: ObservableObject {
         let candidates = storage.listDropFolderCandidates()
         var known = forceRescan ? Set<String>() : Set(workspace.importedFolderFingerprints)
         var imported = 0
+        var updated = 0
         var skipped = 0
         var failed = 0
 
         for item in candidates {
-            if known.contains(item.fingerprint) {
+            if !forceRescan && known.contains(item.fingerprint) {
                 skipped += 1
                 continue
             }
@@ -440,9 +521,13 @@ final class TavernStore: ObservableObject {
             }
             do {
                 let payload = try TavernFormatParser.parseFile(data: data, fileName: item.fileName)
-                applyImportPayload(payload, targetSessionId: nil, silent: true)
+                let wasMerged = applyImportPayload(payload, targetSessionId: nil, silent: true, mergeExisting: forceRescan)
                 known.insert(item.fingerprint)
-                imported += 1
+                if wasMerged {
+                    updated += 1
+                } else {
+                    imported += 1
+                }
             } catch {
                 failed += 1
             }
@@ -453,20 +538,90 @@ final class TavernStore: ObservableObject {
         refreshPendingFolderCount()
         scheduleSave()
 
-        if imported > 0 {
-            let failNote = failed > 0 ? "，\(failed) 个跳过/不支持" : ""
-            showToast("已从专属文件夹导入 \(imported) 个新文件\(failNote)")
+        if imported > 0 || updated > 0 {
+            var parts: [String] = []
+            if imported > 0 { parts.append("新增 \(imported) 个") }
+            if updated > 0 { parts.append("更新/补齐 \(updated) 个已有项目") }
+            if failed > 0 { parts.append("\(failed) 个跳过/不支持") }
+            showToast("专属文件夹扫描完成：" + parts.joined(separator: "，"))
         } else if failed > 0 {
             showToast("扫描完成：\(failed) 个文件无法解析，请确认格式", isError: true)
         } else {
             showToast("专属文件夹已是最新状态（共 \(candidates.count) 个文件）")
         }
-        return (imported, skipped, failed)
+        return (imported + updated, skipped, failed)
     }
 
-    private func applyImportPayload(_ payload: TavernImportPayload, targetSessionId: UUID?, silent: Bool = false) {
+    @discardableResult
+    private func applyImportPayload(
+        _ payload: TavernImportPayload,
+        targetSessionId: UUID?,
+        silent: Bool = false,
+        mergeExisting: Bool = false
+    ) -> Bool {
         switch payload {
         case .character(var parsed):
+            // On force-rescan, smart-merge embedded lorebooks, regexes & depth prompt into an existing matching character instead of duplicating
+            if mergeExisting,
+               let existingIdx = workspace.characters.firstIndex(where: {
+                   $0.name.caseInsensitiveCompare(parsed.character.name) == .orderedSame
+               }) {
+                let existingId = workspace.characters[existingIdx].id
+                if workspace.characters[existingIdx].avatarFileName == nil, let avatarData = parsed.avatarData {
+                    let ext = PNGChunkCodec.isPNG(avatarData) ? "png" : "jpg"
+                    workspace.characters[existingIdx].avatarFileName = storage.saveMedia(avatarData, preferredExtension: ext)
+                }
+                if workspace.characters[existingIdx].assets.isEmpty && !parsed.extraAssets.isEmpty {
+                    var savedAssets: [CharacterAssetReference] = []
+                    for asset in parsed.extraAssets {
+                        if let savedName = storage.saveMedia(asset.data, preferredExtension: asset.ext) {
+                            savedAssets.append(CharacterAssetReference(type: asset.type, name: asset.name, ext: asset.ext, localFileName: savedName))
+                        }
+                    }
+                    workspace.characters[existingIdx].assets = savedAssets
+                }
+                if var embedded = parsed.embeddedLorebook {
+                    embedded.isGlobalActive = false
+                    if let oldLoreId = workspace.characters[existingIdx].embeddedLorebookId,
+                       let lIdx = workspace.lorebooks.firstIndex(where: { $0.id == oldLoreId }) {
+                        if workspace.lorebooks[lIdx].entries.count < embedded.entries.count {
+                            workspace.lorebooks[lIdx].entries = embedded.entries
+                        }
+                    } else {
+                        workspace.lorebooks.insert(embedded, at: 0)
+                        workspace.characters[existingIdx].embeddedLorebookId = embedded.id
+                        if !workspace.characters[existingIdx].boundLorebookIds.contains(embedded.id) {
+                            workspace.characters[existingIdx].boundLorebookIds.append(embedded.id)
+                        }
+                    }
+                }
+                if !parsed.embeddedRegexScripts.isEmpty {
+                    let existingOwned = regexScripts(ownedBy: existingId)
+                    let existingKeys = Set(existingOwned.map { "\($0.findRegex)|\($0.replaceString)" })
+                    let groupLabel = "\(workspace.characters[existingIdx].displayName) · 专属正则"
+                    var addedIds: [UUID] = []
+                    for script in parsed.embeddedRegexScripts {
+                        let key = "\(script.findRegex)|\(script.replaceString)"
+                        guard !existingKeys.contains(key) else { continue }
+                        var copy = script
+                        copy.ownerCharacterId = existingId
+                        if copy.groupName.isEmpty { copy.groupName = groupLabel }
+                        workspace.regexScripts.insert(copy, at: 0)
+                        addedIds.append(copy.id)
+                    }
+                    for rid in addedIds where !workspace.characters[existingIdx].embeddedRegexIds.contains(rid) {
+                        workspace.characters[existingIdx].embeddedRegexIds.append(rid)
+                    }
+                }
+                if workspace.characters[existingIdx].depthPrompt.isEmpty && !parsed.character.depthPrompt.isEmpty {
+                    workspace.characters[existingIdx].depthPrompt = parsed.character.depthPrompt
+                    workspace.characters[existingIdx].depthPromptDepth = parsed.character.depthPromptDepth
+                }
+                workspace.characters[existingIdx].updatedAt = Date()
+                scheduleSave()
+                return true
+            }
+
             if let avatarData = parsed.avatarData {
                 let ext = PNGChunkCodec.isPNG(avatarData) ? "png" : "jpg"
                 parsed.character.avatarFileName = storage.saveMedia(avatarData, preferredExtension: ext)
@@ -495,9 +650,11 @@ final class TavernStore: ObservableObject {
                 importExtras.append("\(embedded.entries.count) 条专属世界书")
             }
             if !parsed.embeddedRegexScripts.isEmpty {
+                let groupLabel = "\(parsed.character.displayName) · 专属正则"
                 let boundScripts = parsed.embeddedRegexScripts.map { script -> RegexScript in
                     var copy = script
                     copy.ownerCharacterId = parsed.character.id
+                    if copy.groupName.isEmpty { copy.groupName = groupLabel }
                     return copy
                 }
                 workspace.regexScripts.insert(contentsOf: boundScripts, at: 0)
@@ -514,28 +671,47 @@ final class TavernStore: ObservableObject {
                 let extraNote = importExtras.isEmpty ? "" : "（含 " + importExtras.joined(separator: "、") + "）"
                 showToast("已导入角色「\(parsed.character.displayName)」[\(parsed.character.sourceSpec.displayLabel)]\(extraNote)")
             }
+            return false
 
         case .lorebook(let book):
+            if mergeExisting,
+               let lIdx = workspace.lorebooks.firstIndex(where: { $0.name.caseInsensitiveCompare(book.name) == .orderedSame }) {
+                if workspace.lorebooks[lIdx].entries.count < book.entries.count {
+                    workspace.lorebooks[lIdx].entries = book.entries
+                    scheduleSave()
+                }
+                return true
+            }
             workspace.lorebooks.insert(book, at: 0)
             scheduleSave()
             if !silent {
                 showToast("已导入世界书「\(book.name)」（\(book.entries.count) 条条目）")
             }
+            return false
 
         case .preset(let preset):
+            if mergeExisting, workspace.presets.contains(where: { $0.name.caseInsensitiveCompare(preset.name) == .orderedSame }) {
+                return true
+            }
             workspace.presets.insert(preset, at: 0)
             workspace.activePresetId = preset.id
             scheduleSave()
             if !silent {
                 showToast("已导入并启用预设「\(preset.name)」")
             }
+            return false
 
         case .regexScripts(let scripts):
-            workspace.regexScripts.insert(contentsOf: scripts, at: 0)
-            scheduleSave()
-            if !silent {
-                showToast("已导入 \(scripts.count) 条正则脚本")
+            let existingKeys = Set(workspace.regexScripts.map { "\($0.findRegex)|\($0.replaceString)|\($0.ownerCharacterId?.uuidString ?? "")" })
+            let filtered = mergeExisting ? scripts.filter { !existingKeys.contains("\($0.findRegex)|\($0.replaceString)|\($0.ownerCharacterId?.uuidString ?? "")") } : scripts
+            if !filtered.isEmpty {
+                workspace.regexScripts.insert(contentsOf: filtered, at: 0)
+                scheduleSave()
             }
+            if !silent {
+                showToast("已导入 \(filtered.count) 条正则脚本")
+            }
+            return mergeExisting && filtered.isEmpty
 
         case .chatHistory(let history):
             if let sid = targetSessionId, let idx = workspace.sessions.firstIndex(where: { $0.id == sid }) {
@@ -570,14 +746,19 @@ final class TavernStore: ObservableObject {
                     showToast("已导入 \(history.messages.count) 条聊天记录为新会话")
                 }
             }
+            return false
 
         case .theme(let theme):
+            if mergeExisting, workspace.themes.contains(where: { $0.name.caseInsensitiveCompare(theme.name) == .orderedSame }) {
+                return true
+            }
             workspace.themes.insert(theme, at: 0)
             workspace.activeThemeId = theme.id
             scheduleSave()
             if !silent {
                 showToast("已导入并应用主题「\(theme.name)」")
             }
+            return false
 
         case .backup(let bundle):
             storage.restoreMedia(from: bundle)
@@ -589,6 +770,7 @@ final class TavernStore: ObservableObject {
             if !silent {
                 showToast("已从备份恢复数据（\(workspace.characters.count) 个角色，\(workspace.sessions.count) 个会话）")
             }
+            return false
         }
     }
 
@@ -884,18 +1066,7 @@ final class TavernStore: ObservableObject {
             chatVariables: workspace.sessions[idx].chatVariables,
             globalVariables: workspace.globalVariables
         )
-        // In group chat, apply ONLY global regexes to user input so no single character's private regex alters shared user messages
-        let activeRegex = activeRegexScripts(
-            for: workspace.sessions[idx],
-            speakerCharacterId: isGroup ? nil : activeChar?.id
-        )
-        let processedUserText = RegexEngine.apply(
-            activeRegex,
-            to: MacroEngine.render(trimmed, context: &macroCtx),
-            placement: .userInput,
-            forPrompt: false,
-            macroContext: &macroCtx
-        )
+        let processedUserText = MacroEngine.render(trimmed, context: &macroCtx)
 
         workspace.sessions[idx].chatVariables = macroCtx.chatVariables
         workspace.globalVariables = macroCtx.globalVariables
@@ -917,6 +1088,165 @@ final class TavernStore: ObservableObject {
         scheduleSave()
         Haptics.light()
 
+        // Pre-Story Director HTML Gate (0ms skipped on ordinary chat; runs ONLY when dedicated HTML model is set AND input has HTML/visual cues)
+        let sessionNow = workspace.sessions[idx]
+        let htmlConn = sessionNow.htmlRendererConnectionId.flatMap { cid in
+            workspace.apiConnections.first(where: { $0.id == cid })
+        }
+        let shouldRunPreHTMLDirector = htmlConn != nil && (
+            !sessionNow.htmlAutoPreFilterEnabled
+            || AutoContinueMerger.shouldTriggerObjectiveVisualScene("", userPromptText: trimmed)
+        )
+
+        if let htmlConn = htmlConn, shouldRunPreHTMLDirector,
+           let directorConn = resolvedDirectorConnection(for: sessionNow) ?? htmlConn as APIConnection? {
+            stopGeneration(for: sessionId)
+            isGeneratingSessionIds.insert(sessionId)
+            directorStatusBySession[sessionId] = "导演正在分析用户输入中的 HTML 需求…"
+
+            let userMsgId = userMsg.id
+            let htmlPrompt = sessionNow.htmlRendererPrompt
+            let triggersContinue = sessionNow.htmlTriggersStoryContinue
+            let previousStateDigest = sessionNow.activeBranchMessages().reversed().first(where: { !$0.stateDigest.isEmpty })?.stateDigest ?? ""
+            let recentContext = sessionNow.activeBranchMessages().dropLast().suffix(4).compactMap { msg -> String? in
+                let clean = AutoContinueMerger.stripHTMLForStoryContext(msg.promptContentOverride ?? msg.content)
+                guard !clean.isEmpty else { return nil }
+                return "\(msg.senderName): \(String(clean.prefix(400)))"
+            }.joined(separator: "\n")
+            let speakerDisplayName = activeChar?.displayName ?? sessionNow.title
+            let personaName = persona.name
+
+            let task = Task { [weak self] in
+                guard let self = self else { return }
+                let analysis = await DirectorEngine.evaluateUserInputForHTML(
+                    connection: directorConn,
+                    userInput: processedUserText,
+                    recentContext: recentContext,
+                    currentScene: activeScene
+                )
+                if Task.isCancelled { return }
+
+                // Store Director-purified story input in `promptContentOverride` so the story model NEVER sees raw HTML meta-instructions,
+                // while the UI bubble keeps the user's original text intact!
+                if let liveIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                   let mIdx = self.workspace.sessions[liveIdx].messages.firstIndex(where: { $0.id == userMsgId }) {
+                    let cleanText = analysis.cleanedStoryInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if cleanText != processedUserText {
+                        self.workspace.sessions[liveIdx].messages[mIdx].promptContentOverride = cleanText
+                        self.scheduleSave()
+                    }
+                }
+
+                var preHTML = ""
+                var preFacts = ""
+                var htmlHandled = false
+
+                if analysis.shouldTriggerHTML {
+                    self.directorStatusBySession[sessionId] = "正在按导演指令生成客观 HTML 视觉卡片…"
+                    let taskDesc = analysis.htmlTask.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? processedUserText
+                        : analysis.htmlTask
+                    let rendered = await self.invokeDedicatedHTMLRenderer(
+                        connection: htmlConn,
+                        systemInstruction: htmlPrompt,
+                        characterName: speakerDisplayName,
+                        userName: personaName,
+                        previousStateDigest: previousStateDigest,
+                        recentContext: recentContext,
+                        userPromptText: taskDesc,
+                        latestStoryText: analysis.cleanedStoryInput
+                    )
+                    if Task.isCancelled { return }
+
+                    if let rendered = rendered, !rendered.skipped, !rendered.html.isEmpty {
+                        preHTML = rendered.html
+                        preFacts = rendered.visualFacts
+                        htmlHandled = true
+                        // Attach visual facts onto the user node so ContextProjector feeds them to the story model BEFORE word #1!
+                        if let liveIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                           let mIdx = self.workspace.sessions[liveIdx].messages.firstIndex(where: { $0.id == userMsgId }) {
+                            self.workspace.sessions[liveIdx].messages[mIdx].stateDigest = rendered.visualFacts
+                            self.scheduleSave()
+                        }
+                    }
+                }
+
+                self.directorStatusBySession.removeValue(forKey: sessionId)
+                self.isGeneratingSessionIds.remove(sessionId)
+                self.generationTasks[sessionId] = nil
+
+                // Pure HTML test input (nothing left after stripping HTML meta-instruction)
+                if analysis.isPureHTMLRequest && htmlHandled {
+                    if let liveIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
+                        let speakerCard = self.resolveSpeaker(
+                            in: self.workspace.sessions[liveIdx],
+                            preferredId: designatedSpeakerId,
+                            activeScene: isGroup ? self.workspace.sessions[liveIdx].userCurrentScene : nil
+                        ) ?? CharacterCard(name: self.workspace.sessions[liveIdx].title)
+                        let cardMsg = ChatMessage(
+                            role: .assistant,
+                            senderId: speakerCard.id.uuidString,
+                            senderName: speakerCard.displayName,
+                            speakerCharacterId: speakerCard.id,
+                            sceneId: self.workspace.sessions[liveIdx].userCurrentScene,
+                            content: "",
+                            renderedHTML: preHTML,
+                            stateDigest: preFacts,
+                            visibleTo: visibleIds
+                        )
+                        self.workspace.sessions[liveIdx].appendTreeMessage(cardMsg)
+                        self.scheduleSave()
+
+                        if triggersContinue {
+                            self.generateAssistantReply(
+                                in: sessionId,
+                                mode: .continueMessage(messageId: cardMsg.id),
+                                designatedSpeakerId: speakerCard.id,
+                                autoTurnDepth: 0,
+                                userPromptText: "",
+                                skipPostHTML: true
+                            )
+                        }
+                    }
+                    return
+                }
+
+                self.dispatchPostUserMessageTurn(
+                    sessionId: sessionId,
+                    userMsgId: userMsgId,
+                    originalUserText: analysis.cleanedStoryInput.isEmpty ? processedUserText : analysis.cleanedStoryInput,
+                    designatedSpeakerId: designatedSpeakerId,
+                    preRenderedHTML: preHTML,
+                    preRenderedVisualFacts: preFacts,
+                    skipPostHTML: htmlHandled
+                )
+            }
+            generationTasks[sessionId] = task
+            return
+        }
+
+        dispatchPostUserMessageTurn(
+            sessionId: sessionId,
+            userMsgId: userMsg.id,
+            originalUserText: trimmed,
+            designatedSpeakerId: designatedSpeakerId
+        )
+    }
+
+    private func dispatchPostUserMessageTurn(
+        sessionId: UUID,
+        userMsgId: UUID,
+        originalUserText: String,
+        designatedSpeakerId: UUID?,
+        preRenderedHTML: String = "",
+        preRenderedVisualFacts: String = "",
+        skipPostHTML: Bool = false
+    ) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        let isGroup = workspace.sessions[idx].chatMode == .group || workspace.sessions[idx].isGroupChat || workspace.sessions[idx].characterIds.count > 1
+        let activeScene = workspace.sessions[idx].userCurrentScene
+        let persona = resolvedPersona(for: workspace.sessions[idx])
+
         // Single chat: always trigger immediate assistant reply
         if !isGroup {
             generateAssistantReply(
@@ -924,7 +1254,10 @@ final class TavernStore: ObservableObject {
                 mode: .newMessage,
                 designatedSpeakerId: designatedSpeakerId,
                 autoTurnDepth: 0,
-                userPromptText: trimmed
+                userPromptText: originalUserText,
+                preRenderedHTML: preRenderedHTML,
+                preRenderedVisualFacts: preRenderedVisualFacts,
+                skipPostHTML: skipPostHTML
             )
             return
         }
@@ -947,7 +1280,10 @@ final class TavernStore: ObservableObject {
                 mode: .newMessage,
                 designatedSpeakerId: explicitSpeaker,
                 autoTurnDepth: 0,
-                userPromptText: trimmed
+                userPromptText: originalUserText,
+                preRenderedHTML: preRenderedHTML,
+                preRenderedVisualFacts: preRenderedVisualFacts,
+                skipPostHTML: skipPostHTML
             )
             return
         }
@@ -968,7 +1304,10 @@ final class TavernStore: ObservableObject {
                 mode: .newMessage,
                 designatedSpeakerId: nextChar.id,
                 autoTurnDepth: 0,
-                userPromptText: trimmed
+                userPromptText: originalUserText,
+                preRenderedHTML: preRenderedHTML,
+                preRenderedVisualFacts: preRenderedVisualFacts,
+                skipPostHTML: skipPostHTML
             )
 
         case .directorAuto:
@@ -981,7 +1320,10 @@ final class TavernStore: ObservableObject {
                         mode: .newMessage,
                         designatedSpeakerId: fallbackChar.id,
                         autoTurnDepth: 0,
-                        userPromptText: trimmed
+                        userPromptText: originalUserText,
+                        preRenderedHTML: preRenderedHTML,
+                        preRenderedVisualFacts: preRenderedVisualFacts,
+                        skipPostHTML: skipPostHTML
                     )
                 } else {
                     showToast("当前场景「\(activeScene)」暂无可发言的存活角色", isError: true)
@@ -994,7 +1336,6 @@ final class TavernStore: ObservableObject {
             isGeneratingSessionIds.insert(sessionId)
             directorStatusBySession[sessionId] = "导演正在判定场景与状态…"
 
-            let userMsgId = userMsg.id
             let personaName = persona.name
             let task = Task { [weak self] in
                 guard let self = self else { return }
@@ -1026,7 +1367,6 @@ final class TavernStore: ObservableObject {
                     self.scheduleSave()
                     self.notifyDirectorStateChanges(decision, characters: groupChars)
 
-                    // If director explicitly stopped turn (e.g. user moved into an empty room or killed everyone)
                     if decision.stopTurn && chosenSpeakerId == nil {
                         return
                     }
@@ -1046,7 +1386,10 @@ final class TavernStore: ObservableObject {
                     mode: .newMessage,
                     designatedSpeakerId: speakerToRun,
                     autoTurnDepth: 0,
-                    userPromptText: trimmed
+                    userPromptText: originalUserText,
+                    preRenderedHTML: preRenderedHTML,
+                    preRenderedVisualFacts: preRenderedVisualFacts,
+                    skipPostHTML: skipPostHTML
                 )
             }
             generationTasks[sessionId] = task
@@ -1307,7 +1650,10 @@ final class TavernStore: ObservableObject {
         mode: GenerationMode,
         designatedSpeakerId: UUID?,
         autoTurnDepth: Int = 0,
-        userPromptText: String = ""
+        userPromptText: String = "",
+        preRenderedHTML: String = "",
+        preRenderedVisualFacts: String = "",
+        skipPostHTML: Bool = false
     ) {
         stopGeneration(for: sessionId)
 
@@ -1374,6 +1720,8 @@ final class TavernStore: ObservableObject {
                 speakerCharacterId: speaker.id,
                 sceneId: speakerScene,
                 content: "",
+                renderedHTML: preRenderedHTML,
+                stateDigest: preRenderedVisualFacts,
                 visibleTo: visibleIds
             )
             targetMessageId = placeholder.id
@@ -1591,13 +1939,9 @@ final class TavernStore: ObservableObject {
                         chatVariables: self.workspace.sessions[liveSIdx].chatVariables,
                         globalVariables: self.workspace.globalVariables
                     )
-                    let finalVisible = RegexEngine.apply(
-                        activeRegex,
-                        to: accumulatedVisible,
-                        placement: .aiOutput,
-                        forPrompt: false,
-                        macroContext: &macroCtx
-                    )
+                    // Keep raw message content clean for non-destructive live display regexes (like <StatusPlaceHolderImpl/> status bars),
+                    // while executing any Macro updates on the final text.
+                    let finalVisible = MacroEngine.render(accumulatedVisible, context: &macroCtx)
                     self.workspace.sessions[liveSIdx].chatVariables = macroCtx.chatVariables
                     self.workspace.globalVariables = macroCtx.globalVariables
                     self.workspace.sessions[liveSIdx].messages[liveMIdx].content = finalVisible
@@ -1607,10 +1951,10 @@ final class TavernStore: ObservableObject {
                     self.workspace.sessions[liveSIdx].updatedAt = Date()
                     self.scheduleSave()
 
-                    // Stage 2 (Optional): Dedicated HTML Renderer Model (per-session opt-in + local pre-filter + <skip/> gate)
+                    // Stage 2 (Optional): Post-story fallback HTML Renderer (skipped when Pre-Director already rendered HTML for this turn!)
                     let passesLocalGate = !htmlAutoPreFilterEnabled
                         || AutoContinueMerger.shouldTriggerObjectiveVisualScene(finalVisible, userPromptText: latestUserTextForHTML)
-                    if let htmlConn = htmlRendererConn, passesLocalGate, !Task.isCancelled, !finalVisible.isEmpty {
+                    if !skipPostHTML, let htmlConn = htmlRendererConn, passesLocalGate, !Task.isCancelled, !finalVisible.isEmpty {
                         self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
                             currentRound: 1,
                             maxRounds: htmlTriggersStoryContinue ? 2 : 1,
