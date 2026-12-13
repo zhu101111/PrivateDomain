@@ -328,7 +328,7 @@ private struct LeftDrawerView: View {
                     Text("私人邻域")
                         .font(.system(size: 20, weight: .semibold, design: .serif))
                         .foregroundStyle(TavoPalette.brandTextGradient)
-                    Text("v1.2 · 本地私密酒馆")
+                    Text("v2.0 · 本地私密酒馆")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundColor(TavoPalette.textTertiary)
                 }
@@ -589,6 +589,13 @@ private struct DrawerPickCharacterSheet: View {
                                 .font(.caption)
                                 .foregroundColor(TavoPalette.textSecondary)
                                 .lineLimit(2)
+                            let loreCount = card.allBoundLorebookIds.count
+                            let regexCount = store.regexScripts(ownedBy: card.id).count
+                            if loreCount > 0 || regexCount > 0 {
+                                Text("自动绑定：\(loreCount > 0 ? "\(loreCount) 本世界书" : "")\(loreCount > 0 && regexCount > 0 ? " · " : "")\(regexCount > 0 ? "\(regexCount) 条专属正则" : "")")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundColor(TavoPalette.champagne)
+                            }
                         }
                     }
                 }
@@ -618,23 +625,36 @@ private struct DrawerCreateGroupSheet: View {
                 Section("群聊名称") {
                     TextField("例如：雾港酒馆夜谈（留空自动命名）", text: $groupTitle)
                 }
-                Section("选择参与角色（至少 2 位）") {
+                Section {
                     ForEach(store.workspace.characters) { card in
                         let isSelected = selectedIds.contains(card.id)
+                        let loreCount = card.allBoundLorebookIds.count
+                        let regexCount = store.regexScripts(ownedBy: card.id).count
                         Button {
                             if isSelected { selectedIds.remove(card.id) } else { selectedIds.insert(card.id) }
                             Haptics.selection()
                         } label: {
                             HStack(spacing: 12) {
                                 AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 38, shape: .circle)
-                                Text(card.displayName)
-                                    .foregroundColor(TavoPalette.textPrimary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(card.displayName)
+                                        .foregroundColor(TavoPalette.textPrimary)
+                                    if loreCount > 0 || regexCount > 0 {
+                                        Text("自动绑定并隔离：\(loreCount) 本世界书 · \(regexCount) 条正则")
+                                            .font(.caption2)
+                                            .foregroundColor(TavoPalette.champagne)
+                                    }
+                                }
                                 Spacer()
                                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                                     .foregroundColor(isSelected ? TavoPalette.champagne : TavoPalette.textTertiary)
                             }
                         }
                     }
+                } header: {
+                    Text("选择参与角色（至少 2 位）")
+                } footer: {
+                    Text("各角色绑定的专属世界书与正则将在开聊后自动生效，并在群聊中按发言角色严格隔离、互不干扰。")
                 }
             }
             .navigationTitle("新建多角色群聊")

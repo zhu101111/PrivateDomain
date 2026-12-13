@@ -558,20 +558,44 @@ private struct SessionLorebookMultiPickerSheet: View {
 
     var body: some View {
         NavigationStack {
+            let session = store.workspace.sessions.first(where: { $0.id == sessionId })
+            let boundLoreIds: Set<UUID> = {
+                guard let s = session else { return [] }
+                return Set(store.characters(for: s).flatMap(\.allBoundLorebookIds))
+            }()
             List {
+                if !boundLoreIds.isEmpty {
+                    Section {
+                        Text("标有「角色专属」的世界书已随角色自动绑定生效，无需手动勾选；在群聊中仅对该角色本人独立生效，互不干扰。")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
                 ForEach(filteredBooks) { book in
                     let checked = selectedIds.contains(book.id)
+                    let isCharBound = boundLoreIds.contains(book.id)
                     Button {
                         if checked { selectedIds.remove(book.id) } else { selectedIds.insert(book.id) }
                         Haptics.selection()
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                .foregroundColor(checked ? TavoPalette.champagne : TavoPalette.textTertiary)
+                            Image(systemName: (checked || isCharBound) ? "checkmark.square.fill" : "square")
+                                .foregroundColor((checked || isCharBound) ? TavoPalette.champagne : TavoPalette.textTertiary)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(book.name)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundColor(TavoPalette.textPrimary)
+                                HStack(spacing: 6) {
+                                    Text(book.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(TavoPalette.textPrimary)
+                                    if isCharBound {
+                                        Text("角色专属·自动生效")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundColor(TavoPalette.champagne)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(TavoPalette.champagne.opacity(0.14))
+                                            .clipShape(Capsule())
+                                    }
+                                }
                                 Text("\(book.entries.count) 条条目\(book.isGlobalActive ? " · 全局生效" : "")")
                                     .font(.caption2)
                                     .foregroundColor(TavoPalette.textSecondary)
@@ -623,20 +647,48 @@ private struct SessionRegexMultiPickerSheet: View {
 
     var body: some View {
         NavigationStack {
+            let session = store.workspace.sessions.first(where: { $0.id == sessionId })
+            let charIds = Set(session?.characterIds ?? [])
             List {
+                Section {
+                    Text("标有「角色专属」的正则已自动绑定角色并在其发言时独立生效（群聊互不干扰）；下方勾选仅控制全局共享正则。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
                 ForEach(filteredScripts) { script in
+                    let isCharOwned = (script.ownerCharacterId != nil && charIds.contains(script.ownerCharacterId!))
+                        || store.workspace.characters.contains(where: { charIds.contains($0.id) && $0.embeddedRegexIds.contains(script.id) })
                     let checked = selectedIds.contains(script.id)
                     Button {
                         if checked { selectedIds.remove(script.id) } else { selectedIds.insert(script.id) }
                         Haptics.selection()
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                .foregroundColor(checked ? TavoPalette.champagne : TavoPalette.textTertiary)
+                            Image(systemName: (checked || isCharOwned) ? "checkmark.square.fill" : "square")
+                                .foregroundColor((checked || isCharOwned) ? TavoPalette.champagne : TavoPalette.textTertiary)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(script.scriptName)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundColor(TavoPalette.textPrimary)
+                                HStack(spacing: 6) {
+                                    Text(script.scriptName)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(TavoPalette.textPrimary)
+                                    if let oid = script.ownerCharacterId, let owner = store.character(for: oid) {
+                                        Text("专属 · \(owner.displayName)")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundColor(TavoPalette.champagne)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(TavoPalette.champagne.opacity(0.14))
+                                            .clipShape(Capsule())
+                                    } else if isCharOwned {
+                                        Text("角色专属·自动生效")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundColor(TavoPalette.champagne)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(TavoPalette.champagne.opacity(0.14))
+                                            .clipShape(Capsule())
+                                    }
+                                }
                                 Text(script.findRegex)
                                     .font(.caption2.monospaced())
                                     .foregroundColor(TavoPalette.textSecondary)

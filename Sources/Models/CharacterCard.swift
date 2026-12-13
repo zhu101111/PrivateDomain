@@ -66,6 +66,10 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
     var avatarFileName: String?
     var assets: [CharacterAssetReference]
     var embeddedLorebookId: UUID?
+    var boundLorebookIds: [UUID]
+    var embeddedRegexIds: [UUID]
+    var depthPrompt: String
+    var depthPromptDepth: Int
     var defaultPresetId: UUID?
     var defaultThemeId: UUID?
     var sourceSpec: CharacterCardSpecVersion
@@ -93,6 +97,10 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         avatarFileName: String? = nil,
         assets: [CharacterAssetReference] = [],
         embeddedLorebookId: UUID? = nil,
+        boundLorebookIds: [UUID] = [],
+        embeddedRegexIds: [UUID] = [],
+        depthPrompt: String = "",
+        depthPromptDepth: Int = 4,
         defaultPresetId: UUID? = nil,
         defaultThemeId: UUID? = nil,
         sourceSpec: CharacterCardSpecVersion = .v2,
@@ -119,6 +127,10 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         self.avatarFileName = avatarFileName
         self.assets = assets
         self.embeddedLorebookId = embeddedLorebookId
+        self.boundLorebookIds = boundLorebookIds
+        self.embeddedRegexIds = embeddedRegexIds
+        self.depthPrompt = depthPrompt
+        self.depthPromptDepth = depthPromptDepth
         self.defaultPresetId = defaultPresetId
         self.defaultThemeId = defaultThemeId
         self.sourceSpec = sourceSpec
@@ -148,6 +160,10 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         self.avatarFileName = try c.decodeIfPresent(String.self, forKey: .avatarFileName)
         self.assets = try c.decodeIfPresent([CharacterAssetReference].self, forKey: .assets) ?? []
         self.embeddedLorebookId = try c.decodeIfPresent(UUID.self, forKey: .embeddedLorebookId)
+        self.boundLorebookIds = try c.decodeIfPresent([UUID].self, forKey: .boundLorebookIds) ?? []
+        self.embeddedRegexIds = try c.decodeIfPresent([UUID].self, forKey: .embeddedRegexIds) ?? []
+        self.depthPrompt = try c.decodeIfPresent(String.self, forKey: .depthPrompt) ?? ""
+        self.depthPromptDepth = try c.decodeIfPresent(Int.self, forKey: .depthPromptDepth) ?? 4
         self.defaultPresetId = try c.decodeIfPresent(UUID.self, forKey: .defaultPresetId)
         self.defaultThemeId = try c.decodeIfPresent(UUID.self, forKey: .defaultThemeId)
         self.sourceSpec = try c.decodeIfPresent(CharacterCardSpecVersion.self, forKey: .sourceSpec) ?? .v2
@@ -170,5 +186,17 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
 
     var displayName: String {
         nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? name : nickname
+    }
+
+    /// Unified list of all Lorebooks persistently bound to this character (embedded + user-bound, deduplicated).
+    var allBoundLorebookIds: [UUID] {
+        var result: [UUID] = []
+        if let embedded = embeddedLorebookId {
+            result.append(embedded)
+        }
+        for lid in boundLorebookIds where !result.contains(lid) {
+            result.append(lid)
+        }
+        return result
     }
 }

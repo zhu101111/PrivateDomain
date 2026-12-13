@@ -31,6 +31,8 @@ struct RegexScript: Identifiable, Codable, Hashable, Sendable {
     var runOnEdit: Bool
     var minDepth: Int?
     var maxDepth: Int?
+    /// Non-nil means this regex is scoped exclusively to one character (never bleeds into other characters in group chat).
+    var ownerCharacterId: UUID?
 
     init(
         id: UUID = UUID(),
@@ -44,7 +46,8 @@ struct RegexScript: Identifiable, Codable, Hashable, Sendable {
         promptOnly: Bool = false,
         runOnEdit: Bool = true,
         minDepth: Int? = nil,
-        maxDepth: Int? = nil
+        maxDepth: Int? = nil,
+        ownerCharacterId: UUID? = nil
     ) {
         self.id = id
         self.scriptName = scriptName
@@ -58,6 +61,7 @@ struct RegexScript: Identifiable, Codable, Hashable, Sendable {
         self.runOnEdit = runOnEdit
         self.minDepth = minDepth
         self.maxDepth = maxDepth
+        self.ownerCharacterId = ownerCharacterId
     }
 
     init(from decoder: Decoder) throws {
@@ -74,5 +78,6 @@ struct RegexScript: Identifiable, Codable, Hashable, Sendable {
         self.runOnEdit = try c.decodeIfPresent(Bool.self, forKey: .runOnEdit) ?? true
         self.minDepth = try c.decodeIfPresent(Int.self, forKey: .minDepth)
         self.maxDepth = try c.decodeIfPresent(Int.self, forKey: .maxDepth)
+        self.ownerCharacterId = try c.decodeIfPresent(UUID.self, forKey: .ownerCharacterId)
     }
 }

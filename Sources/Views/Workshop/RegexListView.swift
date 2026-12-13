@@ -32,9 +32,21 @@ struct RegexListView: View {
                             editingScript = script
                         } label: {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(script.scriptName)
-                                    .font(.headline)
-                                    .foregroundColor(script.disabled ? .secondary : .primary)
+                                HStack(spacing: 6) {
+                                    Text(script.scriptName)
+                                        .font(.headline)
+                                        .foregroundColor(script.disabled ? .secondary : .primary)
+                                    if let ownerId = script.ownerCharacterId,
+                                       let owner = store.character(for: ownerId) {
+                                        Text("专属 · \(owner.displayName)")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundColor(TavoPalette.champagne)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(TavoPalette.champagne.opacity(0.14))
+                                            .clipShape(Capsule())
+                                    }
+                                }
                                 Text(script.findRegex)
                                     .font(.caption.monospaced())
                                     .foregroundColor(.accentColor)
@@ -108,6 +120,7 @@ struct RegexListView: View {
 }
 
 private struct RegexEditorSheet: View {
+    @EnvironmentObject private var store: TavernStore
     @Environment(\.dismiss) private var dismiss
     @State var script: RegexScript
     @State private var sampleInput: String = ""
@@ -132,6 +145,12 @@ private struct RegexEditorSheet: View {
                     Toggle("仅影响界面显示（不修改发给模型的历史）", isOn: $script.markdownOnly)
                     Toggle("仅影响发给模型的提示词", isOn: $script.promptOnly)
                     Toggle("禁用此脚本", isOn: $script.disabled)
+                    Picker("归属范围", selection: $script.ownerCharacterId) {
+                        Text("全局通用").tag(UUID?.none)
+                        ForEach(store.workspace.characters) { card in
+                            Text("仅限角色：\(card.displayName)").tag(Optional(card.id))
+                        }
+                    }
                 }
 
                 Section("生效位置") {

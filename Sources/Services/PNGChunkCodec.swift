@@ -102,9 +102,11 @@ enum PNGChunkCodec {
         return result
     }
 
-    /// Extracts raw JSON Data from a character card PNG (`ccv3` preferred, falling back to `chara`).
-    static func extractCharacterJSON(from pngData: Data) throws -> (jsonData: Data, chunkKey: String) {
+    /// Extracts all valid character JSON payloads from a PNG (`ccv3` first, then `chara` fallback) so callers can merge metadata if one chunk omits extensions.
+    static func extractAllCharacterJSONs(from pngData: Data) throws -> [(jsonData: Data, chunkKey: String)] {
         let chunks = try extractTextChunks(from: pngData)
+        var results: [(jsonData: Data, chunkKey: String)] = []
+        var sawInvalidBase64 = false
 
         let preferredKeys = ["ccv3", "chara"]
         for key in preferredKeys {
@@ -112,18 +114,32 @@ enum PNGChunkCodec {
                 let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
                     if let directData = trimmed.data(using: .utf8) {
-                        return (directData, key)
+                        results.append((directData, key))
+                        continue
                     }
                 }
                 let cleaned = trimmed.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
                 if let decoded = Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters) {
-                    return (decoded, key)
+                    results.append((decoded, key))
+                } else {
+                    sawInvalidBase64 = true
                 }
-                throw PNGCodecError.invalidBase64Payload
             }
         }
 
+        if !results.isEmpty {
+            return results
+        }
+        if sawInvalidBase64 {
+            throw PNGCodecError.invalidBase64Payload
+        }
         throw PNGCodecError.missingCharacterChunk
+    }
+
+    /// Extracts raw JSON Data from a character card PNG (`ccv3` preferred, falling back to `chara`).
+    static func extractCharacterJSON(from pngData: Data) throws -> (jsonData: Data, chunkKey: String) {
+        let all = try extractAllCharacterJSONs(from: pngData)
+        return all[0]
     }
 
     /// Embeds `chara` and `ccv3` Base64 JSON chunks into a PNG image (stripping previous character chunks).

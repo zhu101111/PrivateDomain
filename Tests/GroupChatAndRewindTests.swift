@@ -502,4 +502,200 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertTrue(proj.messages.first?.content.contains("[职责分工]") == true)
         XCTAssertTrue(proj.messages.first?.content.contains("严禁自己输出 HTML/CSS") == true)
     }
+
+    func testCharacterCardImportRecognizesEmbeddedRegexLorebookAndDepthPrompt() throws {
+        // SillyTavern / Tavo CCv2/CCv3 card with embedded character_book, extensions.regex_scripts, and extensions.depth_prompt
+        let cardJSON = """
+        {
+          "spec": "chara_card_v3",
+          "spec_version": "3.0",
+          "data": {
+            "name": "林知微",
+            "description": "雾港古董钟表师",
+            "first_mes": "你好，旅人。",
+            "character_book": {
+              "name": "林知微专属世界书",
+              "entries": {
+                "0": {
+                  "keys": ["发条"],
+                  "content": "黄铜发条是林知微家传信物。",
+                  "enabled": true
+                }
+              }
+            },
+            "extensions": {
+              "regex_scripts": [
+                {
+                  "scriptName": "隐藏状态标签",
+                  "findRegex": "/\\\\[HP:\\\\d+\\\\]/g",
+                  "replaceString": "",
+                  "placement": [2],
+                  "disabled": false,
+                  "markdownOnly": true
+                }
+              ],
+              "depth_prompt": {
+                "prompt": "保持克制冷静的钟表师口吻。",
+                "depth": 4,
+                "role": "system"
+              }
+            }
+          }
+        }
+        """
+
+        let payload = try TavernFormatParser.parseFile(data: Data(cardJSON.utf8), fileName: "linzhiwei.json")
+        guard case .character(let parsed) = payload else {
+            XCTFail("Expected character payload")
+            return
+        }
+
+        XCTAssertEqual(parsed.character.name, "林知微")
+        XCTAssertNotNil(parsed.embeddedLorebook)
+        XCTAssertEqual(parsed.embeddedLorebook?.entries.count, 1)
+        XCTAssertFalse(parsed.embeddedLorebook?.isGlobalActive ?? true)
+        XCTAssertEqual(parsed.embeddedRegexScripts.count, 1)
+        XCTAssertEqual(parsed.embeddedRegexScripts[0].scriptName, "隐藏状态标签")
+        XCTAssertEqual(parsed.embeddedRegexScripts[0].ownerCharacterId, parsed.character.id)
+        XCTAssertEqual(parsed.character.embeddedRegexIds, [parsed.embeddedRegexScripts[0].id])
+        XCTAssertEqual(parsed.character.depthPrompt, "保持克制冷静的钟表师口吻。")
+
+        // Verify PNG export -> re-import preserves embedded lorebook, regex scripts, and depth prompt losslessly!
+        let exportedPNG = try TavernFormatParser.exportCharacterPNG(
+            parsed.character,
+            avatarPNGData: nil,
+            embeddedLorebook: parsed.embeddedLorebook,
+            embeddedRegexScripts: parsed.embeddedRegexScripts
+        )
+        let reimportedPayload = try TavernFormatParser.parseFile(data: exportedPNG, fileName: "linzhiwei.png")
+        guard case .character(let reimported) = reimportedPayload else {
+            XCTFail("Expected reimported character payload")
+            return
+        }
+        XCTAssertEqual(reimported.embeddedLorebook?.entries.count, 1)
+        XCTAssertEqual(reimported.embeddedRegexScripts.count, 1)
+        XCTAssertEqual(reimported.character.depthPrompt, "保持克制冷静的钟表师口吻。")
+    }
+
+    @MainActor
+    func testGroupChatStrictlyIsolatesPerCharacterLorebooksAndRegexAndAutoBindsOnNewChat() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = TavernStore(storage: StorageService(customRoot: tempDir))
+
+        let aliceBook = Lorebook(
+            name: "爱丽丝专属世界书",
+            isGlobalActive: false,
+            entries: [LorebookEntry(comment: "爱丽丝秘密", keys: ["暗号"], content: "爱丽丝专属情报：红蔷薇。", isConstant: true)]
+        )
+        let bobBook = Lorebook(
+            name: "鲍勃专属世界书",
+            isGlobalActive: false,
+            entries: [LorebookEntry(comment: "鲍勃秘密", keys: ["暗号"], content: "鲍勃专属情报：蓝锚链。", isConstant: true)]
+        )
+        let sharedBook = Lorebook(
+            name: "全局公共世界书",
+            isGlobalActive: true,
+            entries: [LorebookEntry(comment: "公共设定", keys: [], content: "公共世界观：雾港常年多雨。", isConstant: true)]
+        )
+
+        var alice = CharacterCard(name: "爱丽丝", description: "侦探", embeddedLorebookId: aliceBook.id, boundLorebookIds: [aliceBook.id])
+        var bob = CharacterCard(name: "鲍勃", description: "水手", embeddedLorebookId: bobBook.id, boundLorebookIds: [bobBook.id])
+
+        let aliceRegex = RegexScript(
+            scriptName: "爱丽丝专属替换",
+            findRegex: "ALICE_TAG",
+            replaceString: "ALICE_REPLACED",
+            placement: [.aiOutput],
+            ownerCharacterId: alice.id
+        )
+        let bobRegex = RegexScript(
+            scriptName: "鲍勃专属替换",
+            findRegex: "BOB_TAG",
+            replaceString: "BOB_REPLACED",
+            placement: [.aiOutput],
+            ownerCharacterId: bob.id
+        )
+        alice.embeddedRegexIds = [aliceRegex.id]
+        bob.embeddedRegexIds = [bobRegex.id]
+
+        store.workspace.lorebooks = [aliceBook, bobBook, sharedBook]
+        store.workspace.regexScripts = [aliceRegex, bobRegex]
+        store.workspace.characters = [alice, bob]
+
+        // 1. Single chat auto-binds Alice's lorebook & regex with ZERO manual picking!
+        let singleSession = store.createSession(for: alice)
+        let singleLores = store.activeLorebooks(for: singleSession, speakerCharacterId: alice.id)
+        let singleRegexes = store.activeRegexScripts(for: singleSession, speakerCharacterId: alice.id)
+        XCTAssertTrue(singleLores.contains(where: { $0.id == aliceBook.id }))
+        XCTAssertFalse(singleLores.contains(where: { $0.id == bobBook.id }))
+        XCTAssertEqual(singleRegexes.map(\.id), [aliceRegex.id])
+
+        // 2. Group chat auto-binds AND strictly isolates Alice vs Bob!
+        let groupSession = store.createGroupSession(title: "隔离测试群", characters: [alice, bob])
+        let aliceLores = store.activeLorebooks(for: groupSession, speakerCharacterId: alice.id)
+        let bobLores = store.activeLorebooks(for: groupSession, speakerCharacterId: bob.id)
+
+        XCTAssertTrue(aliceLores.contains(where: { $0.id == aliceBook.id }))
+        XCTAssertTrue(aliceLores.contains(where: { $0.id == sharedBook.id }))
+        XCTAssertFalse(aliceLores.contains(where: { $0.id == bobBook.id }))
+
+        XCTAssertTrue(bobLores.contains(where: { $0.id == bobBook.id }))
+        XCTAssertTrue(bobLores.contains(where: { $0.id == sharedBook.id }))
+        XCTAssertFalse(bobLores.contains(where: { $0.id == aliceBook.id }))
+
+        let aliceRegexes = store.activeRegexScripts(for: groupSession, speakerCharacterId: alice.id)
+        let bobRegexes = store.activeRegexScripts(for: groupSession, speakerCharacterId: bob.id)
+        XCTAssertEqual(aliceRegexes.map(\.id), [aliceRegex.id])
+        XCTAssertEqual(bobRegexes.map(\.id), [bobRegex.id])
+    }
+
+    func testSingleAndGroupChatEnforceSubjectiveActorLockAgainstGodView() {
+        let ws = SampleDataFactory.makeInitialWorkspace()
+        let alice = ws.characters[0]
+        let bob = ws.characters[1]
+        let persona = ws.personas[0]
+        let preset = ws.presets[0]
+
+        // Single chat check
+        var singleSession = ChatSession(title: "单聊防上帝视角", characterIds: [alice.id], isGroupChat: false, chatMode: .single)
+        singleSession.appendTreeMessage(ChatMessage(role: .user, senderName: persona.name, content: "你好！"))
+        let singleProj = ContextProjector.project(
+            session: singleSession,
+            targetCharacter: alice,
+            groupCharacters: [alice],
+            persona: persona,
+            preset: preset,
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+        XCTAssertTrue(singleProj.messages.first?.content.hasPrefix("【强制角色身份锁定 · 严禁上帝视角】") == true)
+        XCTAssertTrue(singleProj.messages.last?.content.contains("轮到你（\(alice.displayName)）本人回应") == true)
+
+        // Group chat check: self is excluded from "此刻在你眼前同处一室的人" & actor cue is at the very end
+        var groupSession = ChatSession(title: "群聊防上帝视角", characterIds: [alice.id, bob.id], isGroupChat: true, chatMode: .group)
+        groupSession.appendTreeMessage(ChatMessage(
+            role: .user,
+            senderName: persona.name,
+            content: "大家好！",
+            visibleTo: ["user", alice.id.uuidString, bob.id.uuidString]
+        ))
+        let groupProj = ContextProjector.project(
+            session: groupSession,
+            targetCharacter: alice,
+            groupCharacters: [alice, bob],
+            persona: persona,
+            preset: preset,
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+        let sysText = groupProj.messages.first?.content ?? ""
+        let tailText = groupProj.messages.last?.content ?? ""
+        XCTAssertTrue(sysText.contains("强制角色身份锁定"))
+        XCTAssertTrue(sysText.contains("绝不是旁白、故事叙述者或上帝视角导演"))
+        XCTAssertTrue(tailText.contains("此刻在你眼前同处一室的人：\(persona.name)、\(bob.displayName)"))
+        XCTAssertTrue(tailText.hasSuffix("不要输出名字前缀。]"))
+    }
 }

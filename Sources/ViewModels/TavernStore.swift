@@ -227,37 +227,165 @@ final class TavernStore: ObservableObject {
         return workspace.themes.first ?? ChatTheme(name: "午夜酒馆")
     }
 
-    func activeLorebooks(for session: ChatSession) -> [Lorebook] {
+    /// Resolves lorebooks scoped strictly to `speakerCharacterId` so:
+    /// - Single chat automatically activates ALL lorebooks bound to the character (embedded + user-bound) without manual selection.
+    /// - Group chat activates ONLY global/shared lorebooks + the speaking character's own bound lorebooks, NEVER leaking another character's exclusive lorebooks!
+    func activeLorebooks(for session: ChatSession, speakerCharacterId: UUID? = nil) -> [Lorebook] {
         var ids = Set<UUID>()
         var result: [Lorebook] = []
 
-        func appendIfPresent(_ id: UUID?) {
+        // Collect all character-bound lorebook IDs across the workspace
+        var allCharacterBoundLoreIds = Set<UUID>()
+        for card in workspace.characters {
+            for lid in card.allBoundLorebookIds {
+                allCharacterBoundLoreIds.insert(lid)
+            }
+        }
+
+        let isGroup = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
+        let allowedSpeakerLoreIds: Set<UUID> = {
+            if let sid = speakerCharacterId, let card = character(for: sid) {
+                return Set(card.allBoundLorebookIds)
+            }
+            if !isGroup, let primaryId = session.primaryCharacterId, let card = character(for: primaryId) {
+                return Set(card.allBoundLorebookIds)
+            }
+            return []
+        }()
+
+        func appendIfAllowed(_ id: UUID?, bypassOwnerFilter: Bool = false) {
             guard let id = id, !ids.contains(id),
                   let book = workspace.lorebooks.first(where: { $0.id == id }) else { return }
+            if !bypassOwnerFilter && isGroup && speakerCharacterId != nil {
+                // In group chat for a specific speaker, block any other character's non-global exclusive lorebook
+                if !book.isGlobalActive && allCharacterBoundLoreIds.contains(id) && !allowedSpeakerLoreIds.contains(id) {
+                    return
+                }
+            }
             ids.insert(id)
             result.append(book)
         }
 
+        // 1. Global active lorebooks
         for book in workspace.lorebooks where book.isGlobalActive {
-            appendIfPresent(book.id)
+            appendIfAllowed(book.id)
         }
-        for cid in session.characterIds {
-            if let card = character(for: cid) {
-                appendIfPresent(card.embeddedLorebookId)
+
+        // 2. Speaking character's persistently bound lorebooks (embedded + user-bound) — automatic zero-click activation!
+        if let speakerId = speakerCharacterId, let card = character(for: speakerId) {
+            for lid in card.allBoundLorebookIds {
+                appendIfAllowed(lid, bypassOwnerFilter: true)
+            }
+        } else if !isGroup {
+            for cid in session.characterIds {
+                if let card = character(for: cid) {
+                    for lid in card.allBoundLorebookIds {
+                        appendIfAllowed(lid, bypassOwnerFilter: true)
+                    }
+                }
+            }
+        } else {
+            // Drawer summary display (no single speaker specified): show union count cleanly
+            for cid in session.characterIds {
+                if let card = character(for: cid) {
+                    for lid in card.allBoundLorebookIds {
+                        appendIfAllowed(lid, bypassOwnerFilter: true)
+                    }
+                }
             }
         }
+
+        // 3. Session-level shared lorebooks (automatically filtering out other characters' exclusive books when projecting for a speaker)
         for lid in session.attachedLorebookIds {
-            appendIfPresent(lid)
+            appendIfAllowed(lid)
         }
         return result
     }
 
-    func activeRegexScripts(for session: ChatSession) -> [RegexScript] {
-        if let selectedIds = session.attachedRegexIds {
-            let idSet = Set(selectedIds)
-            return workspace.regexScripts.filter { idSet.contains($0.id) && !$0.disabled }
+    /// Resolves regex scripts scoped strictly to `speakerCharacterId`:
+    /// - Global/session scripts (not owned by/bound to any character) apply based on `session.attachedRegexIds`.
+    /// - Character-bound scripts (`ownerCharacterId != nil` or listed in any character's `embeddedRegexIds`) apply
+    ///   ONLY when that character is the active speaker — automatic zero-click activation in both single & group chat with zero cross-bleed!
+    func activeRegexScripts(for session: ChatSession, speakerCharacterId: UUID? = nil) -> [RegexScript] {
+        let globalSelectedSet: Set<UUID>? = session.attachedRegexIds.map(Set.init)
+        let isGroup = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
+        let effectiveSpeakerId = speakerCharacterId ?? (!isGroup ? session.primaryCharacterId : nil)
+        let speakerCard = effectiveSpeakerId.flatMap { character(for: $0) }
+        let speakerBoundSet = Set(speakerCard?.embeddedRegexIds ?? [])
+
+        var anyCharacterBoundRegexIds = Set<UUID>()
+        for card in workspace.characters {
+            for rid in card.embeddedRegexIds {
+                anyCharacterBoundRegexIds.insert(rid)
+            }
         }
-        return workspace.regexScripts.filter { !$0.disabled }
+
+        return workspace.regexScripts.filter { script in
+            guard !script.disabled else { return false }
+
+            let isCharacterScoped = (script.ownerCharacterId != nil) || anyCharacterBoundRegexIds.contains(script.id)
+            if isCharacterScoped {
+                guard let targetId = effectiveSpeakerId else { return false }
+                return script.ownerCharacterId == targetId || speakerBoundSet.contains(script.id)
+            }
+
+            if let allowedGlobals = globalSelectedSet {
+                return allowedGlobals.contains(script.id)
+            }
+            return true
+        }
+    }
+
+    func activeGlobalRegexScripts(for session: ChatSession) -> [RegexScript] {
+        let globalSelectedSet: Set<UUID>? = session.attachedRegexIds.map(Set.init)
+        var anyCharacterBoundRegexIds = Set<UUID>()
+        for card in workspace.characters {
+            for rid in card.embeddedRegexIds {
+                anyCharacterBoundRegexIds.insert(rid)
+            }
+        }
+        return workspace.regexScripts.filter { script in
+            guard !script.disabled else { return false }
+            if script.ownerCharacterId != nil || anyCharacterBoundRegexIds.contains(script.id) {
+                return false
+            }
+            if let allowedGlobals = globalSelectedSet {
+                return allowedGlobals.contains(script.id)
+            }
+            return true
+        }
+    }
+
+    func regexScripts(ownedBy characterId: UUID) -> [RegexScript] {
+        let embeddedSet = Set(character(for: characterId)?.embeddedRegexIds ?? [])
+        return workspace.regexScripts.filter { $0.ownerCharacterId == characterId || embeddedSet.contains($0.id) }
+    }
+
+    func updateCharacterBoundLorebooks(characterId: UUID, lorebookIds: [UUID]) {
+        guard let idx = workspace.characters.firstIndex(where: { $0.id == characterId }) else { return }
+        workspace.characters[idx].boundLorebookIds = lorebookIds
+        if let embedded = workspace.characters[idx].embeddedLorebookId, !lorebookIds.contains(embedded) {
+            workspace.characters[idx].embeddedLorebookId = nil
+        }
+        workspace.characters[idx].updatedAt = Date()
+        scheduleSave()
+        showToast("已更新「\(workspace.characters[idx].displayName)」的专属世界书绑定（新对话将自动生效）")
+    }
+
+    func updateCharacterBoundRegexScripts(characterId: UUID, regexIds: [UUID]) {
+        guard let idx = workspace.characters.firstIndex(where: { $0.id == characterId }) else { return }
+        let newSet = Set(regexIds)
+        workspace.characters[idx].embeddedRegexIds = regexIds
+        // Keep ownerCharacterId in sync for scripts exclusively owned by this character
+        for rIdx in workspace.regexScripts.indices {
+            let sid = workspace.regexScripts[rIdx].id
+            if workspace.regexScripts[rIdx].ownerCharacterId == characterId && !newSet.contains(sid) {
+                workspace.regexScripts[rIdx].ownerCharacterId = nil
+            }
+        }
+        workspace.characters[idx].updatedAt = Date()
+        scheduleSave()
+        showToast("已更新「\(workspace.characters[idx].displayName)」的专属正则绑定（新对话将自动生效）")
     }
 
     // MARK: - Unified Import Handlers
@@ -356,17 +484,35 @@ final class TavernStore: ObservableObject {
             }
             parsed.character.assets = savedAssets
 
-            var loreNote = ""
-            if let embedded = parsed.embeddedLorebook {
+            var importExtras: [String] = []
+            if var embedded = parsed.embeddedLorebook {
+                embedded.isGlobalActive = false
                 workspace.lorebooks.insert(embedded, at: 0)
                 parsed.character.embeddedLorebookId = embedded.id
-                loreNote = "（含 \(embedded.entries.count) 条世界书）"
+                if !parsed.character.boundLorebookIds.contains(embedded.id) {
+                    parsed.character.boundLorebookIds.append(embedded.id)
+                }
+                importExtras.append("\(embedded.entries.count) 条专属世界书")
+            }
+            if !parsed.embeddedRegexScripts.isEmpty {
+                let boundScripts = parsed.embeddedRegexScripts.map { script -> RegexScript in
+                    var copy = script
+                    copy.ownerCharacterId = parsed.character.id
+                    return copy
+                }
+                workspace.regexScripts.insert(contentsOf: boundScripts, at: 0)
+                parsed.character.embeddedRegexIds = boundScripts.map(\.id)
+                importExtras.append("\(boundScripts.count) 条专属正则")
+            }
+            if !parsed.character.depthPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                importExtras.append("深度设定")
             }
 
             workspace.characters.insert(parsed.character, at: 0)
             scheduleSave()
             if !silent {
-                showToast("已导入角色「\(parsed.character.displayName)」[\(parsed.character.sourceSpec.displayLabel)]\(loreNote)")
+                let extraNote = importExtras.isEmpty ? "" : "（含 " + importExtras.joined(separator: "、") + "）"
+                showToast("已导入角色「\(parsed.character.displayName)」[\(parsed.character.sourceSpec.displayLabel)]\(extraNote)")
             }
 
         case .lorebook(let book):
@@ -490,7 +636,7 @@ final class TavernStore: ObservableObject {
             apiRouteId: workspace.activeRouteId,
             personaId: workspace.activePersonaId,
             themeId: character.defaultThemeId ?? workspace.activeThemeId,
-            attachedLorebookIds: character.embeddedLorebookId.map { [$0] } ?? []
+            attachedLorebookIds: character.allBoundLorebookIds
         )
         if !session.messages.isEmpty, let initSnap = session.initialStateSnapshot {
             session.messages[0].stateSnapshot = initSnap
@@ -520,10 +666,11 @@ final class TavernStore: ObservableObject {
             ))
         }
 
-        let loreIds = characters.compactMap { $0.embeddedLorebookId }
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedTitle = cleanTitle.isEmpty ? characters.map { $0.displayName }.joined(separator: " · ") : cleanTitle
 
+        // Note: Do NOT dump individual characters' embeddedLorebookId into session.attachedLorebookIds;
+        // each character's own embedded lorebook is isolated dynamically per speaker in `activeLorebooks(for:speakerCharacterId:)`.
         var session = ChatSession(
             title: resolvedTitle,
             characterIds: characters.map { $0.id },
@@ -537,7 +684,7 @@ final class TavernStore: ObservableObject {
             apiRouteId: workspace.activeRouteId,
             personaId: workspace.activePersonaId,
             themeId: workspace.activeThemeId,
-            attachedLorebookIds: loreIds
+            attachedLorebookIds: []
         )
         if !session.messages.isEmpty, let initSnap = session.initialStateSnapshot {
             session.messages[0].stateSnapshot = initSnap
@@ -572,12 +719,8 @@ final class TavernStore: ObservableObject {
             workspace.sessions[idx].isGroupChat = workspace.sessions[idx].characterIds.count > 1
             workspace.sessions[idx].chatMode = workspace.sessions[idx].isGroupChat ? .group : .single
             workspace.sessions[idx].ensureTreeAndStatesInitialized()
-            if let loreId = character.embeddedLorebookId,
-               !workspace.sessions[idx].attachedLorebookIds.contains(loreId) {
-                workspace.sessions[idx].attachedLorebookIds.append(loreId)
-            }
             scheduleSave()
-            showToast("已邀请「\(character.displayName)」加入当前群聊")
+            showToast("已邀请「\(character.displayName)」加入当前群聊（其专属世界书与正则已自动隔离生效）")
         }
     }
 
@@ -741,7 +884,11 @@ final class TavernStore: ObservableObject {
             chatVariables: workspace.sessions[idx].chatVariables,
             globalVariables: workspace.globalVariables
         )
-        let activeRegex = activeRegexScripts(for: workspace.sessions[idx])
+        // In group chat, apply ONLY global regexes to user input so no single character's private regex alters shared user messages
+        let activeRegex = activeRegexScripts(
+            for: workspace.sessions[idx],
+            speakerCharacterId: isGroup ? nil : activeChar?.id
+        )
         let processedUserText = RegexEngine.apply(
             activeRegex,
             to: MacroEngine.render(trimmed, context: &macroCtx),
@@ -1202,8 +1349,10 @@ final class TavernStore: ObservableObject {
 
         let persona = resolvedPersona(for: workspace.sessions[sIdx])
         let preset = resolvedPreset(for: workspace.sessions[sIdx])
-        let lorebooks = activeLorebooks(for: workspace.sessions[sIdx])
-        let activeRegex = activeRegexScripts(for: workspace.sessions[sIdx])
+        // Strictly scope lorebooks & regex scripts to THIS speaking character so group members never pollute each other!
+        let lorebooks = activeLorebooks(for: workspace.sessions[sIdx], speakerCharacterId: speaker.id)
+        let activeRegex = activeRegexScripts(for: workspace.sessions[sIdx], speakerCharacterId: speaker.id)
+        let globalRegex = activeGlobalRegexScripts(for: workspace.sessions[sIdx])
 
         let speakerState = workspace.sessions[sIdx].characterState(for: speaker.id)
         let speakerScene = isGroup ? speakerState.currentScene : activeScene
@@ -1259,6 +1408,7 @@ final class TavernStore: ObservableObject {
             preset: preset,
             lorebooks: lorebooks,
             regexScripts: activeRegex,
+            globalRegexScripts: globalRegex,
             globalVariables: workspace.globalVariables,
             isContinueMode: {
                 if case .continueMessage = mode { return true }
@@ -1337,6 +1487,7 @@ final class TavernStore: ObservableObject {
                         preset: preset,
                         lorebooks: lorebooks,
                         regexScripts: activeRegex,
+                        globalRegexScripts: globalRegex,
                         globalVariables: self.workspace.globalVariables,
                         isContinueMode: false
                     )
@@ -1522,6 +1673,7 @@ final class TavernStore: ObservableObject {
                                     preset: preset,
                                     lorebooks: lorebooks,
                                     regexScripts: activeRegex,
+                                    globalRegexScripts: globalRegex,
                                     globalVariables: self.workspace.globalVariables,
                                     isContinueMode: false
                                 )
@@ -1651,8 +1803,9 @@ final class TavernStore: ObservableObject {
             ?? CharacterCard(name: session.title)
         let persona = resolvedPersona(for: session)
         let preset = resolvedPreset(for: session)
-        let lorebooks = activeLorebooks(for: session)
-        let activeRegex = activeRegexScripts(for: session)
+        let lorebooks = activeLorebooks(for: session, speakerCharacterId: speaker.id)
+        let activeRegex = activeRegexScripts(for: session, speakerCharacterId: speaker.id)
+        let globalRegex = activeGlobalRegexScripts(for: session)
 
         return ContextProjector.project(
             session: session,
@@ -1662,6 +1815,7 @@ final class TavernStore: ObservableObject {
             preset: preset,
             lorebooks: lorebooks,
             regexScripts: activeRegex,
+            globalRegexScripts: globalRegex,
             globalVariables: workspace.globalVariables,
             isContinueMode: false
         )

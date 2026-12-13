@@ -15,6 +15,7 @@ enum ContextProjector {
         preset: ChatPreset,
         lorebooks: [Lorebook],
         regexScripts: [RegexScript],
+        globalRegexScripts: [RegexScript]? = nil,
         globalVariables: [String: String],
         isContinueMode: Bool = false
     ) -> AssembledPromptResult {
@@ -115,14 +116,31 @@ enum ContextProjector {
             }
         }
 
+        // Strong subjective actor identity lock placed at the VERY TOP of static prefix for BOTH Single Chat and Group Chat!
+        // Prevents LLMs from slipping into omniscient narrator / God's-eye view even under verbose community presets.
+        if isGroup {
+            let identityLock = """
+            [群聊模式]
+            【强制角色身份锁定 · 严禁上帝视角】你现在正在亲自扮演「\(targetCharacter.displayName)」，你就是「\(targetCharacter.displayName)」本人，绝不是旁白、故事叙述者或上帝视角导演。
+            1. 你只能从「\(targetCharacter.displayName)」一个人的有限感官、记忆与主观立场出发体验并回应眼前发生的事。
+            2. 严禁使用全知上帝视角总结全场，严禁描写或猜透其他角色脑海中的想法。
+            3. 严禁替其他角色或「\(persona.name)」写台词、动作、神态或心理描写——你的整条回复里只能包含「\(targetCharacter.displayName)」自己的言行与心理。
+            4. 如需表达仅自己知道的潜台词或心理活动，请包裹在 `<thought>...</thought>` 标签内（其他角色物理不可见），随后直接输出「\(targetCharacter.displayName)」的言行正文；不要在开头加「[\(targetCharacter.displayName)]:」之类的名字前缀。
+            """
+            staticSystemSections.insert(identityLock, at: 0)
+        } else {
+            let singleIdentityLock = """
+            【强制角色身份锁定 · 严禁上帝视角】你现在正在亲自扮演「\(targetCharacter.displayName)」，你就是「\(targetCharacter.displayName)」本人，绝不是旁白、小说作者或全知视角叙述者。
+            1. 始终以「\(targetCharacter.displayName)」本人的主观感官、性格、口吻与当下认知与「\(persona.name)」直接互动。
+            2. 严禁使用上帝视角总结剧情，严禁替「\(persona.name)」决定行动、替「\(persona.name)」说台词或描写「\(persona.name)」的内心想法。
+            3. 如需表达未说出口的内心潜台词，可用 `<thought>...</thought>` 包裹，随后直接写出「\(targetCharacter.displayName)」的言行与回应。
+            """
+            staticSystemSections.insert(singleIdentityLock, at: 0)
+        }
+
         // Role division hint when a dedicated HTML renderer model is attached (prevents story model from outputting raw HTML)
         if session.htmlRendererConnectionId != nil {
             staticSystemSections.append("[职责分工] 本会话已配置独立的视觉渲染模型负责 HTML 界面卡片；你只需专注高质量的纯文学剧情与对话描写，严禁自己输出 HTML/CSS 代码块。")
-        }
-
-        // Private monologue formatting convention for multi-character sessions
-        if isGroup {
-            staticSystemSections.append("[群聊模式] 你正在扮演「\(targetCharacter.displayName)」。如需表达仅自己知道的潜台词或心理活动，请包裹在 `<thought>...</thought>` 标签内（其他角色物理不可见），随后写出对外可见的言行正文。严禁替其他角色或 \(persona.name) 发言。")
         }
 
         var prefixMessages: [AssembledPromptMessage] = []
@@ -137,15 +155,19 @@ enum ContextProjector {
 
         if isGroup {
             let sceneName = targetState.currentScene
-            let presentCharacters = groupCharacters.filter { card in
+            let sceneLabel = (sceneName == "default") ? "默认场景" : sceneName
+            // Subjective 2nd-person sensory perception: list ONLY OTHER people in front of targetCharacter (never list self like a GM table)
+            let otherPresentCharacters = groupCharacters.filter { card in
+                guard card.id != targetCharacter.id else { return false }
                 let st = session.characterState(for: card.id)
                 return st.isActive && st.status == .alive && st.currentScene == sceneName
             }
-            var rosterNames = presentCharacters.map(\.displayName)
+            var othersInView = otherPresentCharacters.map(\.displayName)
             if session.userCurrentScene == sceneName {
-                rosterNames.insert(persona.name, at: 0)
+                othersInView.insert(persona.name, at: 0)
             }
             let absentNote = groupCharacters.compactMap { card -> String? in
+                guard card.id != targetCharacter.id else { return nil }
                 let st = session.characterState(for: card.id)
                 if st.status == .unconscious && st.currentScene == sceneName {
                     return "\(card.displayName)（昏迷）"
@@ -155,12 +177,18 @@ enum ContextProjector {
                 }
                 return nil
             }
-            var sceneBrief = "[当前场景状态]\n所在位置：\(sceneName)\n当前在场可互动人员：\(rosterNames.joined(separator: "、"))"
+            let othersText = othersInView.isEmpty ? "此刻房间里只有你自己" : othersInView.joined(separator: "、")
+            var sceneBrief = "[你的当前主观感知]\n你（\(targetCharacter.displayName)）当前所在位置：\(sceneLabel)\n此刻在你眼前同处一室的人：\(othersText)"
             if !absentNote.isEmpty {
-                sceneBrief += "\n同场景失去行动能力：\(absentNote.joined(separator: "、"))"
+                sceneBrief += "\n同场景失去行动能力的人：\(absentNote.joined(separator: "、"))"
             }
-            sceneBrief += "\n（你只能感知上述在场人员的言行，绝不知道其他房间发生的事或他人的内心想法。）"
+            sceneBrief += "\n（你只能听见和看见眼前这些人的言行，对其他房间发生的事以及他人的内心想法一无所知。）"
             dynamicSections.append(sceneBrief)
+        }
+
+        let trimmedCharDepthPrompt = MacroEngine.render(targetCharacter.depthPrompt, context: &macroCtx).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedCharDepthPrompt.isEmpty {
+            dynamicSections.append("[角色专属深度设定（\(targetCharacter.displayName)）]\n\(trimmedCharDepthPrompt)")
         }
 
         if !dynamicLoreText.isEmpty {
@@ -204,13 +232,19 @@ enum ContextProjector {
         var selectedHistory: [AssembledPromptMessage] = []
         var historyTokens = 0
 
+        let resolvedGlobalRegex = globalRegexScripts ?? regexScripts.filter { $0.ownerCharacterId == nil }
+
         for msg in physicallyVisibleHistory.reversed() {
             var body = msg.content
             if session.stripHTMLFromStoryContext {
                 body = AutoContinueMerger.stripHTMLForStoryContext(body)
             }
+            let isSelf = (msg.senderId == targetCharId) || (!isGroup && msg.role == .assistant)
             let placement: RegexPlacement = (msg.role == .user) ? .userInput : .aiOutput
-            body = RegexEngine.apply(regexScripts, to: body, placement: placement, forPrompt: true, macroContext: &macroCtx)
+            // Per-character regex isolation: apply targetCharacter's scoped regexes ONLY to targetCharacter's own messages (or in single chat);
+            // other characters' / user's messages in group chat use ONLY global regex scripts so characters never pollute each other!
+            let scriptsForMsg = (isSelf || !isGroup) ? regexScripts : resolvedGlobalRegex
+            body = RegexEngine.apply(scriptsForMsg, to: body, placement: placement, forPrompt: true, macroContext: &macroCtx)
 
             if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 body = AutoContinueMerger.stripHTMLForStoryContext(msg.content)
@@ -220,7 +254,6 @@ enum ContextProjector {
             }
 
             // Role remapping & private_thought isolation
-            let isSelf = (msg.senderId == targetCharId) || (!isGroup && msg.role == .assistant)
             let projectedRole: MessageRole
             let projectedContent: String
 
@@ -255,12 +288,23 @@ enum ContextProjector {
         // Inject dynamic scene/roster/lore right before the final user turn (or as trailing user guidance)
         // Keeping it out of the leading system prompt maximizes KV Prefix Cache hits on Anthropic/OpenAI/DeepSeek!
         var assembledHistoryAndTail = selectedHistory
-        if !dynamicTailText.isEmpty {
-            let dynamicBlock = "[\(targetCharacter.displayName) · 实时场景与指令]\n\(dynamicTailText)"
+        let actorTakeoverCue: String = isGroup
+            ? "[轮到你（\(targetCharacter.displayName)）本人回应：请完全代入「\(targetCharacter.displayName)」的主观视角直接回复，只写「\(targetCharacter.displayName)」自己的动作、神态、可选 <thought> 内心独白与台词；绝不使用上帝视角旁白，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。]"
+            : "[轮到你（\(targetCharacter.displayName)）本人回应：请完全以「\(targetCharacter.displayName)」的主观视角直接回复「\(persona.name)」，只写「\(targetCharacter.displayName)」自己的言行与情绪，禁止上帝视角旁白，禁止替「\(persona.name)」说话或做决定。]"
+
+        if !dynamicTailText.isEmpty || !actorTakeoverCue.isEmpty {
+            let dynamicBlock = dynamicTailText.isEmpty ? "" : "[\(targetCharacter.displayName) · 实时场景与指令]\n\(dynamicTailText)"
             if let lastIdx = assembledHistoryAndTail.indices.last, assembledHistoryAndTail[lastIdx].role == .user {
-                assembledHistoryAndTail[lastIdx].content = "\(dynamicBlock)\n\n\(assembledHistoryAndTail[lastIdx].content)"
+                var parts: [String] = []
+                if !dynamicBlock.isEmpty { parts.append(dynamicBlock) }
+                parts.append(assembledHistoryAndTail[lastIdx].content)
+                if !actorTakeoverCue.isEmpty { parts.append(actorTakeoverCue) }
+                assembledHistoryAndTail[lastIdx].content = parts.joined(separator: "\n\n")
             } else {
-                assembledHistoryAndTail.append(AssembledPromptMessage(role: .user, content: dynamicBlock))
+                let combined = [dynamicBlock, actorTakeoverCue].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                if !combined.isEmpty {
+                    assembledHistoryAndTail.append(AssembledPromptMessage(role: .user, content: combined))
+                }
             }
         }
 

@@ -9,6 +9,8 @@ struct CharacterDetailView: View {
 
     @State private var selectedGreetingIndex: Int = 0
     @State private var showingEditor: Bool = false
+    @State private var showingLorebookBinder: Bool = false
+    @State private var showingRegexBinder: Bool = false
     @State private var showingAvatarPreview: Bool = false
     @State private var exportURL: IdentifiableExportURL?
     @State private var confirmDelete: Bool = false
@@ -27,30 +29,12 @@ struct CharacterDetailView: View {
                         infoBlock(title: "角色设定 (Description)", content: card.description)
                         infoBlock(title: "角色性格 (Personality)", content: card.personality)
                         infoBlock(title: "情景背景 (Scenario)", content: card.scenario)
+                        infoBlock(title: "角色深度设定 (Depth Prompt)", content: card.depthPrompt)
                         infoBlock(title: "对话示例 (Examples)", content: card.messageExample)
                         infoBlock(title: "创作者备注", content: card.creatorNotes)
 
-                        if let loreId = card.embeddedLorebookId,
-                           let book = store.workspace.lorebooks.first(where: { $0.id == loreId }) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("关联专属世界书")
-                                    .font(.headline)
-                                HStack {
-                                    GradientIconBadge(systemName: "book.closed.fill", colors: [Color(hex: "#6C5CE7"), Color(hex: "#A29BFE")], size: 32)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(book.name)
-                                            .font(.subheadline.weight(.semibold))
-                                        Text("\(book.entries.count) 条条目 · 会在该角色对话中自动生效")
-                                            .font(.caption)
-                                            .foregroundColor(.secondary)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(12)
-                                .background(Color(UIColor.secondarySystemGroupedBackground))
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            }
-                        }
+                        // Persistent character bindings: auto-activated on every new single/group chat & isolated per character in group mode!
+                        characterBindingSection(card: card)
 
                         if !card.assets.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
@@ -116,6 +100,14 @@ struct CharacterDetailView: View {
                 }
                 .sheet(isPresented: $showingEditor) {
                     CharacterEditorView(existingCard: card)
+                }
+                .sheet(isPresented: $showingLorebookBinder) {
+                    CharacterLorebookBinderSheet(characterId: card.id)
+                        .presentationDetents([.medium, .large])
+                }
+                .sheet(isPresented: $showingRegexBinder) {
+                    CharacterRegexBinderSheet(characterId: card.id)
+                        .presentationDetents([.medium, .large])
                 }
                 .sheet(item: $exportURL) { item in
                     ShareFileSheet(url: item.url)
@@ -243,23 +235,138 @@ struct CharacterDetailView: View {
         }
     }
 
+    @ViewBuilder
+    private func characterBindingSection(card: CharacterCard) -> some View {
+        let boundBooks = card.allBoundLorebookIds.compactMap { lid in
+            store.workspace.lorebooks.first(where: { $0.id == lid })
+        }
+        let boundRegexes = store.regexScripts(ownedBy: card.id)
+
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("角色专属绑定（世界书与正则）")
+                    .font(.headline)
+                Text("绑定后，新开单聊/群聊自动生效无需逐个勾选；群聊中仅对该角色本人独立生效，互不干扰。")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            // Bound Lorebooks Card
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("专属世界书（\(boundBooks.count) 本）", systemImage: "book.closed.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(TavoPalette.champagne)
+                    Spacer()
+                    Button("绑定 / 管理") {
+                        showingLorebookBinder = true
+                        Haptics.selection()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(TavoPalette.champagne)
+                }
+
+                if boundBooks.isEmpty {
+                    Text("尚未绑定专属世界书，点右上角可一键绑定")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(boundBooks) { book in
+                        HStack(spacing: 10) {
+                            GradientIconBadge(systemName: "book.closed.fill", colors: [Color(hex: "#6C5CE7"), Color(hex: "#A29BFE")], size: 28)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(book.name)
+                                    .font(.subheadline.weight(.medium))
+                                Text("\(book.entries.count) 条条目\(book.id == card.embeddedLorebookId ? " · 卡内自带" : " · 手动绑定")")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(Color(UIColor.secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            // Bound Regex Scripts Card
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("专属正则脚本（\(boundRegexes.count) 条）", systemImage: "chevron.left.forwardslash.chevron.right")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(TavoPalette.champagne)
+                    Spacer()
+                    Button("绑定 / 管理") {
+                        showingRegexBinder = true
+                        Haptics.selection()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(TavoPalette.champagne)
+                }
+
+                if boundRegexes.isEmpty {
+                    Text("尚未绑定专属正则，导入自带正则的角色卡会自动识别并绑定")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(boundRegexes) { script in
+                        HStack(spacing: 8) {
+                            Image(systemName: script.disabled ? "pause.circle" : "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundColor(script.disabled ? .secondary : TavoPalette.champagne)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(script.scriptName)
+                                    .font(.subheadline.weight(.medium))
+                                Text(script.findRegex)
+                                    .font(.caption2.monospaced())
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(Color(UIColor.secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
     private func exportCard(_ card: CharacterCard, format: String) {
         let lorebook = card.embeddedLorebookId.flatMap { id in
             store.workspace.lorebooks.first(where: { $0.id == id })
         }
+        let regexScripts = store.regexScripts(ownedBy: card.id)
         let avatarData = store.storage.loadMediaData(fileName: card.avatarFileName)
         do {
             let data: Data
             let fileName: String
             switch format {
             case "png":
-                data = try TavernFormatParser.exportCharacterPNG(card, avatarPNGData: avatarData, embeddedLorebook: lorebook)
+                data = try TavernFormatParser.exportCharacterPNG(
+                    card,
+                    avatarPNGData: avatarData,
+                    embeddedLorebook: lorebook,
+                    embeddedRegexScripts: regexScripts
+                )
                 fileName = "\(card.displayName).png"
             case "charx":
-                data = try TavernFormatParser.exportCharacterCharX(card, avatarPNGData: avatarData, embeddedLorebook: lorebook)
+                data = try TavernFormatParser.exportCharacterCharX(
+                    card,
+                    avatarPNGData: avatarData,
+                    embeddedLorebook: lorebook,
+                    embeddedRegexScripts: regexScripts
+                )
                 fileName = "\(card.displayName).charx"
             default:
-                data = try TavernFormatParser.exportCharacterJSONData(card, embeddedLorebook: lorebook, asV3: true)
+                data = try TavernFormatParser.exportCharacterJSONData(
+                    card,
+                    embeddedLorebook: lorebook,
+                    embeddedRegexScripts: regexScripts,
+                    asV3: true
+                )
                 fileName = "\(card.displayName).json"
             }
             let url = try store.storage.saveExportFile(data: data, fileName: fileName, subfolder: .characters)
@@ -267,6 +374,137 @@ struct CharacterDetailView: View {
             exportURL = IdentifiableExportURL(url: url)
         } catch {
             store.showToast("导出失败：\(error.localizedDescription)", isError: true)
+        }
+    }
+}
+
+private struct CharacterLorebookBinderSheet: View {
+    @EnvironmentObject private var store: TavernStore
+    @Environment(\.dismiss) private var dismiss
+    let characterId: UUID
+    @State private var selectedIds: Set<UUID> = []
+    @State private var query: String = ""
+
+    private var filteredBooks: [Lorebook] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return store.workspace.lorebooks }
+        return store.workspace.lorebooks.filter { $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if filteredBooks.isEmpty {
+                    Text("暂无可选世界书，请先在「工坊」导入或创建。")
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(filteredBooks) { book in
+                        let checked = selectedIds.contains(book.id)
+                        Button {
+                            if checked { selectedIds.remove(book.id) } else { selectedIds.insert(book.id) }
+                            Haptics.selection()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                    .foregroundColor(checked ? TavoPalette.champagne : TavoPalette.textTertiary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(book.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(TavoPalette.textPrimary)
+                                    Text("\(book.entries.count) 条条目\(book.isGlobalActive ? " · 全局生效" : "")")
+                                        .font(.caption2)
+                                        .foregroundColor(TavoPalette.textSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $query, prompt: "搜索世界书")
+            .navigationTitle("绑定专属世界书")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("保存") {
+                        store.updateCharacterBoundLorebooks(characterId: characterId, lorebookIds: Array(selectedIds))
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .onAppear {
+                if let card = store.character(for: characterId) {
+                    selectedIds = Set(card.allBoundLorebookIds)
+                }
+            }
+        }
+    }
+}
+
+private struct CharacterRegexBinderSheet: View {
+    @EnvironmentObject private var store: TavernStore
+    @Environment(\.dismiss) private var dismiss
+    let characterId: UUID
+    @State private var selectedIds: Set<UUID> = []
+    @State private var query: String = ""
+
+    private var filteredScripts: [RegexScript] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return store.workspace.regexScripts }
+        return store.workspace.regexScripts.filter { $0.scriptName.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if filteredScripts.isEmpty {
+                    Text("暂无可选正则脚本，请先在「工坊」导入或创建。")
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(filteredScripts) { script in
+                        let checked = selectedIds.contains(script.id)
+                        Button {
+                            if checked { selectedIds.remove(script.id) } else { selectedIds.insert(script.id) }
+                            Haptics.selection()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                    .foregroundColor(checked ? TavoPalette.champagne : TavoPalette.textTertiary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(script.scriptName)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(TavoPalette.textPrimary)
+                                    Text(script.findRegex)
+                                        .font(.caption2.monospaced())
+                                        .foregroundColor(TavoPalette.textSecondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $query, prompt: "搜索正则脚本")
+            .navigationTitle("绑定专属正则脚本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("保存") {
+                        store.updateCharacterBoundRegexScripts(characterId: characterId, regexIds: Array(selectedIds))
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .onAppear {
+                selectedIds = Set(store.regexScripts(ownedBy: characterId).map(\.id))
+            }
         }
     }
 }

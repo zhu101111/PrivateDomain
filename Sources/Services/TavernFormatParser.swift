@@ -28,6 +28,21 @@ struct ParsedCharacterImport: Sendable {
     var avatarData: Data?
     var extraAssets: [(name: String, ext: String, type: String, data: Data)]
     var embeddedLorebook: Lorebook?
+    var embeddedRegexScripts: [RegexScript]
+
+    init(
+        character: CharacterCard,
+        avatarData: Data? = nil,
+        extraAssets: [(name: String, ext: String, type: String, data: Data)] = [],
+        embeddedLorebook: Lorebook? = nil,
+        embeddedRegexScripts: [RegexScript] = []
+    ) {
+        self.character = character
+        self.avatarData = avatarData
+        self.extraAssets = extraAssets
+        self.embeddedLorebook = embeddedLorebook
+        self.embeddedRegexScripts = embeddedRegexScripts
+    }
 }
 
 struct ParsedChatHistoryImport: Sendable {
@@ -55,12 +70,38 @@ enum TavernFormatParser {
         let baseName = (fileName as NSString).deletingPathExtension
 
         if lowerName.hasSuffix(".png") || PNGChunkCodec.isPNG(data) {
-            let extracted = try PNGChunkCodec.extractCharacterJSON(from: data)
+            let chunks = try PNGChunkCodec.extractAllCharacterJSONs(from: data)
+            let primary = chunks[0]
             var parsed = try parseCharacterCardJSON(
-                extracted.jsonData,
+                primary.jsonData,
                 fallbackName: baseName,
-                sourceFormat: "png(\(extracted.chunkKey))"
+                sourceFormat: "png(\(primary.chunkKey))"
             )
+            // If both `ccv3` and `chara` chunks exist, backfill missing lorebook/regex/depthPrompt from the secondary chunk
+            if chunks.count > 1,
+               let secondary = try? parseCharacterCardJSON(
+                   chunks[1].jsonData,
+                   fallbackName: baseName,
+                   sourceFormat: "png(\(chunks[1].chunkKey))"
+               ) {
+                if parsed.embeddedLorebook == nil, let secBook = secondary.embeddedLorebook {
+                    parsed.embeddedLorebook = secBook
+                    parsed.character.embeddedLorebookId = secBook.id
+                }
+                if parsed.embeddedRegexScripts.isEmpty, !secondary.embeddedRegexScripts.isEmpty {
+                    let rebound = secondary.embeddedRegexScripts.map { script -> RegexScript in
+                        var copy = script
+                        copy.ownerCharacterId = parsed.character.id
+                        return copy
+                    }
+                    parsed.embeddedRegexScripts = rebound
+                    parsed.character.embeddedRegexIds = rebound.map(\.id)
+                }
+                if parsed.character.depthPrompt.isEmpty && !secondary.character.depthPrompt.isEmpty {
+                    parsed.character.depthPrompt = secondary.character.depthPrompt
+                    parsed.character.depthPromptDepth = secondary.character.depthPromptDepth
+                }
+            }
             parsed.avatarData = data
             return .character(parsed)
         }
@@ -256,15 +297,74 @@ enum TavernFormatParser {
         let charVersion = stringValue(payload["character_version"]) ?? "1.0"
         let tags = stringArray(payload["tags"])
 
+        let cardId = UUID()
+        let payloadExt = payload["extensions"] as? [String: Any] ?? [:]
+        let rootExt = root["extensions"] as? [String: Any] ?? [:]
+
+        // 1. Embedded Lorebook: check all standard CCv2/CCv3 & community paths
         var embeddedLorebook: Lorebook?
-        if let bookDict = payload["character_book"] as? [String: Any] {
-            let lbName = firstNonEmpty(stringValue(bookDict["name"]), "\(name) · 专属世界书") ?? "\(name) 世界书"
-            if let parsedBook = try? parseLorebookDict(bookDict, fallbackName: lbName), !parsedBook.entries.isEmpty {
-                embeddedLorebook = parsedBook
+        let loreCandidates: [Any?] = [
+            payload["character_book"],
+            root["character_book"],
+            payloadExt["character_book"],
+            rootExt["character_book"],
+            payloadExt["world_info"],
+            payloadExt["lorebook"],
+            payload["world_info"],
+            payload["lorebook"],
+            root["world_info"],
+            root["lorebook"]
+        ]
+        for candidate in loreCandidates {
+            if let bookDict = candidate as? [String: Any] {
+                let lbName = firstNonEmpty(stringValue(bookDict["name"]), "\(name) · 专属世界书") ?? "\(name) · 专属世界书"
+                if var parsedBook = try? parseLorebookDict(bookDict, fallbackName: lbName), !parsedBook.entries.isEmpty {
+                    parsedBook.isGlobalActive = false
+                    embeddedLorebook = parsedBook
+                    break
+                }
+            } else if let bookArr = candidate as? [[String: Any]], !bookArr.isEmpty {
+                let entries = bookArr.compactMap(parseLorebookEntry(from:))
+                if !entries.isEmpty {
+                    embeddedLorebook = Lorebook(
+                        name: "\(name) · 专属世界书",
+                        isGlobalActive: false,
+                        entries: entries
+                    )
+                    break
+                }
             }
         }
 
+        // 2. Embedded Regex Scripts: SillyTavern/Tavo `extensions.regex_scripts`, RisuAI `extensions.risuai.customScripts`, TavernHelper, etc.
+        var embeddedRegexScripts = extractEmbeddedRegexScripts(
+            payload: payload,
+            root: root,
+            payloadExt: payloadExt,
+            rootExt: rootExt,
+            ownerCharacterId: cardId,
+            characterName: name
+        )
+
+        // Deduplicate extracted regex scripts by (findRegex, replaceString, placement)
+        var seenRegexKeys = Set<String>()
+        embeddedRegexScripts = embeddedRegexScripts.filter { script in
+            let key = "\(script.findRegex)|\(script.replaceString)|\(script.placement.map(\.rawValue))"
+            if seenRegexKeys.contains(key) { return false }
+            seenRegexKeys.insert(key)
+            return true
+        }
+
+        // 3. Embedded Depth Prompt (`extensions.depth_prompt`)
+        var depthPrompt = ""
+        var depthPromptDepth = 4
+        if let dp = (payloadExt["depth_prompt"] as? [String: Any]) ?? (rootExt["depth_prompt"] as? [String: Any]) {
+            depthPrompt = stringValue(dp["prompt"]) ?? ""
+            depthPromptDepth = intValue(dp["depth"]) ?? 4
+        }
+
         let card = CharacterCard(
+            id: cardId,
             name: name,
             nickname: nickname,
             description: description,
@@ -280,6 +380,9 @@ enum TavernFormatParser {
             characterVersion: charVersion,
             tags: tags,
             embeddedLorebookId: embeddedLorebook?.id,
+            embeddedRegexIds: embeddedRegexScripts.map(\.id),
+            depthPrompt: depthPrompt,
+            depthPromptDepth: depthPromptDepth,
             sourceSpec: specVersion,
             sourceFormat: sourceFormat
         )
@@ -288,8 +391,104 @@ enum TavernFormatParser {
             character: card,
             avatarData: nil,
             extraAssets: [],
-            embeddedLorebook: embeddedLorebook
+            embeddedLorebook: embeddedLorebook,
+            embeddedRegexScripts: embeddedRegexScripts
         )
+    }
+
+    private static func extractEmbeddedRegexScripts(
+        payload: [String: Any],
+        root: [String: Any],
+        payloadExt: [String: Any],
+        rootExt: [String: Any],
+        ownerCharacterId: UUID,
+        characterName: String
+    ) -> [RegexScript] {
+        var collected: [RegexScript] = []
+
+        func appendStandardList(_ raw: Any?) {
+            if let arr = raw as? [[String: Any]] {
+                for item in arr {
+                    if var script = parseRegexDict(item) {
+                        script.ownerCharacterId = ownerCharacterId
+                        collected.append(script)
+                    }
+                }
+            } else if let dict = raw as? [String: Any] {
+                if var single = parseRegexDict(dict) {
+                    single.ownerCharacterId = ownerCharacterId
+                    collected.append(single)
+                } else {
+                    for (_, val) in dict {
+                        if let item = val as? [String: Any], var script = parseRegexDict(item) {
+                            script.ownerCharacterId = ownerCharacterId
+                            collected.append(script)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Standard SillyTavern / Tavo paths
+        appendStandardList(payloadExt["regex_scripts"])
+        appendStandardList(rootExt["regex_scripts"])
+        appendStandardList(payloadExt["regexScripts"])
+        appendStandardList(rootExt["regexScripts"])
+        appendStandardList(payloadExt["regex"])
+        appendStandardList(rootExt["regex"])
+        appendStandardList(payload["regex_scripts"])
+        appendStandardList(root["regex_scripts"])
+
+        // TavernHelper / community wrapper extensions
+        for extDict in [payloadExt, rootExt] {
+            if let th = extDict["tavern_helper"] as? [String: Any] {
+                appendStandardList(th["regex_scripts"])
+                appendStandardList(th["scripts"])
+            }
+            if let stRegex = extDict["SillyTavern"] as? [String: Any] {
+                appendStandardList(stRegex["regex_scripts"])
+            }
+            // RisuAI `extensions.risuai.customScripts`
+            if let risu = extDict["risuai"] as? [String: Any],
+               let customScripts = risu["customScripts"] as? [[String: Any]] {
+                for item in customScripts {
+                    guard let pattern = stringValue(item["in"]), !pattern.isEmpty else { continue }
+                    let comment = firstNonEmpty(stringValue(item["comment"]), "\(characterName) · Risu正则") ?? "\(characterName) · Risu正则"
+                    let out = stringValue(item["out"]) ?? ""
+                    let typeStr = (stringValue(item["type"]) ?? "editoutput").lowercased()
+                    let placement: [RegexPlacement]
+                    var mdOnly = false
+                    var prOnly = false
+                    switch typeStr {
+                    case "editinput":
+                        placement = [.userInput]
+                    case "editdisplay":
+                        placement = [.aiOutput]
+                        mdOnly = true
+                    case "editprocess":
+                        placement = [.aiOutput]
+                        prOnly = true
+                    default:
+                        placement = [.aiOutput]
+                    }
+                    let flag = stringValue(item["flag"]) ?? "g"
+                    let formattedPattern = pattern.hasPrefix("/") ? pattern : "/\(pattern)/\(flag)"
+                    collected.append(RegexScript(
+                        scriptName: comment,
+                        findRegex: formattedPattern,
+                        replaceString: out,
+                        placement: placement,
+                        disabled: false,
+                        markdownOnly: mdOnly,
+                        promptOnly: prOnly,
+                        runOnEdit: true,
+                        ownerCharacterId: ownerCharacterId
+                    ))
+                }
+            }
+        }
+
+        return collected
     }
 
     // MARK: - CHARX (CCv3 ZIP Bundle)
@@ -355,6 +554,39 @@ enum TavernFormatParser {
         }
         parsed.extraAssets = extraAssets
 
+        // Also inspect any secondary .json files inside the .charx/.zip for bundled lorebooks or regex scripts
+        for entry in entries {
+            let lowerPath = entry.path.lowercased()
+            guard lowerPath.hasSuffix(".json"),
+                  lowerPath != cardFile.path.lowercased(),
+                  !lowerPath.contains("meta") else {
+                continue
+            }
+            let base = ((entry.path as NSString).lastPathComponent as NSString).deletingPathExtension
+            if let sidePayload = try? parseJSONAutoDetect(entry.data, fallbackName: base) {
+                switch sidePayload {
+                case .lorebook(var extraBook) where !extraBook.entries.isEmpty:
+                    extraBook.isGlobalActive = false
+                    if parsed.embeddedLorebook == nil {
+                        parsed.embeddedLorebook = extraBook
+                        parsed.character.embeddedLorebookId = extraBook.id
+                    } else {
+                        parsed.embeddedLorebook?.entries.append(contentsOf: extraBook.entries)
+                    }
+                case .regexScripts(let extraScripts) where !extraScripts.isEmpty:
+                    let owned = extraScripts.map { s -> RegexScript in
+                        var copy = s
+                        copy.ownerCharacterId = parsed.character.id
+                        return copy
+                    }
+                    parsed.embeddedRegexScripts.append(contentsOf: owned)
+                    parsed.character.embeddedRegexIds = parsed.embeddedRegexScripts.map(\.id)
+                default:
+                    break
+                }
+            }
+        }
+
         return .character(parsed)
     }
 
@@ -391,7 +623,7 @@ enum TavernFormatParser {
     }
 
     private static func parseLorebookEntry(from dict: [String: Any]) -> LorebookEntry? {
-        let content = stringValue(dict["content"]) ?? ""
+        let content = firstNonEmpty(stringValue(dict["content"]), stringValue(dict["entry"])) ?? ""
         let keys = stringArray(dict["keys"] ?? dict["key"])
         let secondaryKeys = stringArray(dict["secondary_keys"] ?? dict["keysecondary"])
         if content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && keys.isEmpty {
@@ -764,7 +996,37 @@ enum TavernFormatParser {
 
     // MARK: - Exporters (CCv2/CCv3 PNG / JSON / CHARX / Lorebook / Preset / Regex / JSONL / THM)
 
-    static func exportCharacterJSONData(_ card: CharacterCard, embeddedLorebook: Lorebook?, asV3: Bool = true) throws -> Data {
+    static func exportCharacterJSONData(
+        _ card: CharacterCard,
+        embeddedLorebook: Lorebook?,
+        embeddedRegexScripts: [RegexScript] = [],
+        asV3: Bool = true
+    ) throws -> Data {
+        var extensions: [String: Any] = [:]
+        if !embeddedRegexScripts.isEmpty {
+            extensions["regex_scripts"] = embeddedRegexScripts.map { s -> [String: Any] in
+                [
+                    "id": s.id.uuidString,
+                    "scriptName": s.scriptName,
+                    "findRegex": s.findRegex,
+                    "replaceString": s.replaceString,
+                    "trimStrings": s.trimStrings,
+                    "placement": s.placement.map(\.rawValue),
+                    "disabled": s.disabled,
+                    "markdownOnly": s.markdownOnly,
+                    "promptOnly": s.promptOnly,
+                    "runOnEdit": s.runOnEdit
+                ]
+            }
+        }
+        if !card.depthPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            extensions["depth_prompt"] = [
+                "prompt": card.depthPrompt,
+                "depth": card.depthPromptDepth,
+                "role": "system"
+            ]
+        }
+
         var dataSection: [String: Any] = [
             "name": card.name,
             "nickname": card.nickname,
@@ -780,7 +1042,7 @@ enum TavernFormatParser {
             "tags": card.tags,
             "creator": card.creator,
             "character_version": card.characterVersion,
-            "extensions": [String: Any]()
+            "extensions": extensions
         ]
 
         if let lorebook = embeddedLorebook {
@@ -805,20 +1067,30 @@ enum TavernFormatParser {
         return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
     }
 
-    static func exportCharacterPNG(_ card: CharacterCard, avatarPNGData: Data?, embeddedLorebook: Lorebook?) throws -> Data {
+    static func exportCharacterPNG(
+        _ card: CharacterCard,
+        avatarPNGData: Data?,
+        embeddedLorebook: Lorebook?,
+        embeddedRegexScripts: [RegexScript] = []
+    ) throws -> Data {
         let basePNG: Data
         if let existing = avatarPNGData, PNGChunkCodec.isPNG(existing) {
             basePNG = existing
         } else {
             basePNG = PNGChunkCodec.makePlaceholderAvatarPNG(title: card.name)
         }
-        let v2Data = try exportCharacterJSONData(card, embeddedLorebook: embeddedLorebook, asV3: false)
-        let v3Data = try exportCharacterJSONData(card, embeddedLorebook: embeddedLorebook, asV3: true)
+        let v2Data = try exportCharacterJSONData(card, embeddedLorebook: embeddedLorebook, embeddedRegexScripts: embeddedRegexScripts, asV3: false)
+        let v3Data = try exportCharacterJSONData(card, embeddedLorebook: embeddedLorebook, embeddedRegexScripts: embeddedRegexScripts, asV3: true)
         return try PNGChunkCodec.embedCharacterJSON(into: basePNG, v2JSONData: v2Data, v3JSONData: v3Data)
     }
 
-    static func exportCharacterCharX(_ card: CharacterCard, avatarPNGData: Data?, embeddedLorebook: Lorebook?) throws -> Data {
-        let v3Data = try exportCharacterJSONData(card, embeddedLorebook: embeddedLorebook, asV3: true)
+    static func exportCharacterCharX(
+        _ card: CharacterCard,
+        avatarPNGData: Data?,
+        embeddedLorebook: Lorebook?,
+        embeddedRegexScripts: [RegexScript] = []
+    ) throws -> Data {
+        let v3Data = try exportCharacterJSONData(card, embeddedLorebook: embeddedLorebook, embeddedRegexScripts: embeddedRegexScripts, asV3: true)
         var entries: [ZipEntry] = [ZipEntry(path: "card.json", data: v3Data)]
         let avatar = avatarPNGData ?? PNGChunkCodec.makePlaceholderAvatarPNG(title: card.name)
         entries.append(ZipEntry(path: "assets/icon/images/main.png", data: avatar))
@@ -1031,6 +1303,9 @@ enum TavernFormatParser {
     private static func stringArray(_ raw: Any?) -> [String] {
         if let arr = raw as? [String] {
             return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        if let anyArr = raw as? [Any] {
+            return anyArr.compactMap { stringValue($0)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         }
         if let str = raw as? String {
             return str.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
