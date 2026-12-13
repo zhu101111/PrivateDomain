@@ -18,9 +18,17 @@ enum MVUEngine {
         }
     }
 
+    // This display template wraps the raw MVU payload (including analysis and patches)
+    // in a second panel. Keep the independent status placeholder renderer.
+    static func isUpdateThoughtTemplate(_ rule: RegexScript) -> Bool {
+        guard rule.findRegex.localizedCaseInsensitiveContains("<update") else { return false }
+        return rule.replaceString.localizedCaseInsensitiveContains("night-sky-thinking")
+            || rule.replaceString.localizedCaseInsensitiveContains("night-sky-complete")
+    }
+
     static func hasDisplayStatusBar(in scripts: [RegexScript]) -> Bool {
         hasStatusPlaceholderDisplayRegex(in: scripts) || scripts.contains { rule in
-            guard !rule.disabled, rule.placement.contains(.aiOutput),
+            guard !rule.disabled, !isUpdateThoughtTemplate(rule), rule.placement.contains(.aiOutput),
                   !rule.promptOnly || rule.markdownOnly else { return false }
             let target = (rule.scriptName + " " + rule.findRegex).lowercased()
             return ["状态栏", "状态条", "statusbar", "status_bar", "status bar", "<status", "<update"].contains { target.contains($0) }
@@ -92,7 +100,10 @@ enum MVUEngine {
         guard hasStatusPlaceholderDisplayRegex(in: scripts),
               !input.localizedCaseInsensitiveContains("<StatusPlaceHolderImpl"),
               !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return input }
-        return input + "\n<StatusPlaceHolderImpl/>"
+        // An unfinished update would otherwise consume the status panel appended below.
+        let displayBody = scripts.contains(where: { !$0.disabled && isUpdateThoughtTemplate($0) })
+            ? RegexEngine.storyDisplay(input) : input
+        return displayBody + "\n<StatusPlaceHolderImpl/>"
     }
 
     // MARK: - [InitVar] Extraction from Lorebooks

@@ -2245,7 +2245,7 @@ final class TavernStore: ObservableObject {
                             lastUIUpdateTime = now
 
                             let extracted = RegexEngine.extractThinking(from: roundRawContent, externalReasoning: roundRawReasoning)
-                            let streamedBody = hasStatusBar ? MVUEngine.withoutThoughtPanels(extracted.visibleContent) : extracted.visibleContent
+                            let streamedBody = extracted.visibleContent
                             let mergedVisible = (round == 1 && prefixBeforeRound.isEmpty)
                                 ? streamedBody
                                 : AutoContinueMerger.merge(existing: prefixBeforeRound, continuation: streamedBody)
@@ -2278,7 +2278,7 @@ final class TavernStore: ObservableObject {
 
                         // Final exact flush after stream ends so not a single trailing character is missed
                         let finalExtracted = RegexEngine.extractThinking(from: roundRawContent, externalReasoning: roundRawReasoning)
-                        let storyBody = hasStatusBar ? MVUEngine.withoutThoughtPanels(finalExtracted.visibleContent) : finalExtracted.visibleContent
+                        let storyBody = finalExtracted.visibleContent
                         guard !RegexEngine.storyDisplay(storyBody).isEmpty else {
                             if !retryForEmptyStory && candidateConnections.count == 1 && !finalExtracted.thinking.isEmpty {
                                 retryForEmptyStory = true

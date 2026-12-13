@@ -106,6 +106,39 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(DirectorEngine.continuity(branch: chat.activeBranchMessages(), characters: cast), "")
     }
 
+    func testUpdateTemplateCannotCreateSecondPanelAfterDisplayPreparation() {
+        let status = RegexScript(scriptName: "status", findRegex: "<StatusPlaceHolderImpl/>",
+            replaceString: "<div>STATUS_OK</div>", placement: [.aiOutput], markdownOnly: true)
+        for tag in ["update", "UpdateVariable"] {
+            let progress = RegexScript(scriptName: "progress",
+                findRegex: #"/<\#(tag)(?:variable)?>(?!.*<\/\#(tag)(?:variable)?>)\s*(.*)\s*$/gsi"#,
+                replaceString: "<div class='night-sky-thinking'>$1</div>", placement: [.aiOutput], markdownOnly: true)
+            let complete = RegexScript(scriptName: "complete",
+                findRegex: #"/<\#(tag)(?:variable)?>\s*(.*)\s*<\/\#(tag)(?:variable)?>/gsi"#,
+                replaceString: "<details class='night-sky-complete'><summary>展开思绪</summary>$1</details>",
+                placement: [.aiOutput], markdownOnly: true)
+            for suffix in ["", "</\(tag)>"] {
+                let raw = "正文<\(tag)><Analysis>PRIVATE</Analysis><JSONPatch>[]</JSONPatch>" + suffix
+                let message = ChatMessage(role: .assistant, senderName: "A", content: raw)
+                var ctx = MacroContext(charName: "A", userName: "B")
+                let rules = [progress, complete, status]
+                let prepared = MVUEngine.prepareDisplayInput(for: message, scripts: rules)
+                let rendered = RegexEngine.apply(rules, to: prepared, placement: .aiOutput, forPrompt: false, macroContext: &ctx)
+                XCTAssertFalse(rendered.contains("night-sky"))
+                let display = RegexEngine.storyDisplay(rendered)
+                XCTAssertTrue(display.hasPrefix("正文"))
+                XCTAssertFalse(display.contains("PRIVATE"))
+                XCTAssertTrue(display.contains("STATUS_OK"))
+                let explicit = RegexEngine.apply(rules, to: "<StatusPlaceHolderImpl/>" + raw, placement: .aiOutput, forPrompt: false, macroContext: &ctx)
+                XCTAssertFalse(explicit.contains("night-sky"))
+                XCTAssertTrue(explicit.contains("STATUS_OK"))
+                let standalone = RegexEngine.apply([progress, complete], to: raw, placement: .aiOutput, forPrompt: false, macroContext: &ctx)
+                XCTAssertTrue(standalone.contains("night-sky"))
+                XCTAssertEqual(message.content, raw)
+            }
+        }
+    }
+
     func testInlineThoughtPanelIsRemovedBeforeStatusRegex() {
         let widget = "<details><summary>🌕 月圆思成，思路清晰 <span>展开思绪</span></summary><div>思绪内容</div></details>"
         let message = ChatMessage(role: .assistant, senderName: "角色", content: "正文" + widget + "<update>数据</update>")

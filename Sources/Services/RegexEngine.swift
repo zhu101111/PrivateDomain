@@ -40,7 +40,9 @@ enum RegexEngine {
         messageDepth: Int? = nil
     ) -> String {
         var current = text
+        let hasStatusPanel = !forPrompt && placement == .aiOutput && MVUEngine.hasStatusPlaceholderDisplayRegex(in: scripts)
         for script in scripts where !script.disabled {
+            if hasStatusPanel && MVUEngine.isUpdateThoughtTemplate(script) { continue }
             guard script.placement.contains(placement) else { continue }
             if forPrompt && script.markdownOnly && !script.promptOnly { continue }
             if !forPrompt && script.promptOnly && !script.markdownOnly { continue }
