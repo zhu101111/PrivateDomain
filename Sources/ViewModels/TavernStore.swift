@@ -129,15 +129,17 @@ final class TavernStore: ObservableObject {
 
     /// Lazily loads `[InitVar]` initial `stat_data` from the session's bound lorebooks and replays any `<UpdateVariable>` blocks
     /// so both brand-new chats and already-open chats populate MVU status bars immediately without requiring a restart.
-    func ensureMVUInitialized(forSessionId sessionId: UUID) {
+    func ensureMVUInitialized(forSessionId sessionId: UUID, forceRecompute: Bool = false) {
         guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
-        ensureMVUInitialized(in: sIdx)
+        ensureMVUInitialized(in: sIdx, forceRecompute: forceRecompute)
     }
 
-    private func ensureMVUInitialized(in sIdx: Int) {
+    private func ensureMVUInitialized(in sIdx: Int, forceRecompute: Bool = false) {
         guard workspace.sessions.indices.contains(sIdx) else { return }
-        if let existing = workspace.sessions[sIdx].chatVariables["stat_data"],
-           !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !forceRecompute,
+           let existing = workspace.sessions[sIdx].chatVariables["stat_data"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty,
+           existing != "{}" {
             return
         }
         let session = workspace.sessions[sIdx]
@@ -153,7 +155,7 @@ final class TavernStore: ObservableObject {
         var statData = MVUEngine.extractInitialStatData(from: allBooks) ?? [:]
         var changed = !statData.isEmpty
 
-        // Replay any <UpdateVariable> blocks already present in the active branch and backfill missing per-message snapshots
+        // Replay any <UpdateVariable> blocks already present in the active branch and backfill per-message snapshots
         let branchIds = session.activeBranchMessages().map(\.id)
         for msgId in branchIds {
             guard let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) else { continue }
@@ -165,7 +167,8 @@ final class TavernStore: ObservableObject {
             }
             if !statData.isEmpty, let serialized = MVUEngine.serializeStatData(statData) {
                 if workspace.sessions[sIdx].messages[mIdx].stateSnapshot != nil {
-                    if workspace.sessions[sIdx].messages[mIdx].stateSnapshot?.chatVariables["stat_data"] == nil {
+                    let curSnapStat = workspace.sessions[sIdx].messages[mIdx].stateSnapshot?.chatVariables["stat_data"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if forceRecompute || curSnapStat.isEmpty || curSnapStat == "{}" {
                         workspace.sessions[sIdx].messages[mIdx].stateSnapshot?.chatVariables["stat_data"] = serialized
                     }
                 }
@@ -175,10 +178,12 @@ final class TavernStore: ObservableObject {
         if changed, let serialized = MVUEngine.serializeStatData(statData) {
             workspace.sessions[sIdx].chatVariables["stat_data"] = serialized
             if workspace.sessions[sIdx].initialStateSnapshot != nil,
-               workspace.sessions[sIdx].initialStateSnapshot?.chatVariables["stat_data"] == nil,
                let initStat = MVUEngine.extractInitialStatData(from: allBooks),
                let initStr = MVUEngine.serializeStatData(initStat) {
-                workspace.sessions[sIdx].initialStateSnapshot?.chatVariables["stat_data"] = initStr
+                let curInit = workspace.sessions[sIdx].initialStateSnapshot?.chatVariables["stat_data"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if forceRecompute || curInit.isEmpty || curInit == "{}" {
+                    workspace.sessions[sIdx].initialStateSnapshot?.chatVariables["stat_data"] = initStr
+                }
             }
             displayCacheEpoch &+= 1
             displayRenderCache.removeAll(keepingCapacity: true)

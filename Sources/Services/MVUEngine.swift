@@ -53,13 +53,20 @@ enum MVUEngine {
 
     static func isInitVarEntry(_ entry: LorebookEntry) -> Bool {
         let title = entry.comment.lowercased()
-        if title.contains("[initvar]") || title.contains("initvar") || title.contains("变量初始化") || title.contains("初始变量") {
+        if title.contains("[initvar]") || title.contains("initvar") || title.contains("变量初始化") || title.contains("初始变量") || title.contains("初始化") || title.contains("变量表") || title.contains("stat_data") {
             return true
         }
-        return entry.keys.contains { key in
+        if entry.keys.contains(where: { key in
             let lower = key.lowercased()
             return lower.contains("[initvar]") || lower == "initvar" || lower == "stat_data"
+        }) {
+            return true
         }
+        let trimmed = entry.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("stat_data:") || trimmed.hasPrefix("{\"stat_data\"") || trimmed.hasPrefix("```yaml\nstat_data:") {
+            return true
+        }
+        return false
     }
 
     /// Scans all entries (including disabled ones) across the character's lorebooks for `[InitVar]` JSON/YAML.
@@ -125,8 +132,11 @@ enum MVUEngine {
         var changed = false
 
         for block in blocks {
+            // Strip CoT/analysis wrapper tags before inspecting payload
+            let payloadBlock = stripAnalysisTags(block)
+
             // 1. JSON Patch array support: [{"op": "replace"|"add"|"remove", "path": "/a/b", "value": ...}]
-            if let patchOps = parseJSONPatchArray(block) {
+            if let patchOps = parseJSONPatchArray(payloadBlock) {
                 if applyJSONPatch(patchOps, to: &working) {
                     changed = true
                 }
@@ -134,7 +144,7 @@ enum MVUEngine {
             }
 
             // 2. MVU Lodash-style commands: _.set(...), _.add(...), _.assign(...), _.insert(...), _.remove(...)
-            let commands = extractLodashCommands(from: block)
+            let commands = extractLodashCommands(from: payloadBlock)
             if !commands.isEmpty {
                 for cmd in commands {
                     if executeCommand(cmd, on: &working) {
@@ -145,7 +155,7 @@ enum MVUEngine {
             }
 
             // 3. Fallback: raw JSON or YAML object inside <UpdateVariable>
-            if let obj = parseObjectFromLooseJSONOrYAML(block), !obj.isEmpty {
+            if let obj = parseObjectFromLooseJSONOrYAML(payloadBlock), !obj.isEmpty {
                 let unwrapped = (obj["stat_data"] as? [String: Any]) ?? obj
                 working = deepMerge(base: working, overlay: unwrapped)
                 changed = true
@@ -155,18 +165,42 @@ enum MVUEngine {
         return (working, changed)
     }
 
+    private static func stripAnalysisTags(_ raw: String) -> String {
+        var s = raw
+        let patterns = [
+            "<(?:analysis|update_analysis|updateanalysis|thought|thinking)>([\\s\\S]*?)</(?:analysis|update_analysis|updateanalysis|thought|thinking)>",
+            "</?(?:JSONPatch|json_patch|jsonpatch)[^>]*>"
+        ]
+        for pat in patterns {
+            s = s.replacingOccurrences(of: pat, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private static func extractUpdateBlocks(from text: String) -> [String] {
-        let pattern = "<(?:UpdateVariable|update)>([\\s\\S]*?)</(?:UpdateVariable|update)>"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return []
+        var blocks: [String] = []
+        let closedPattern = "<(?:UpdateVariable|update_variable|update|JSONPatch|json_patch)>([\\s\\S]*?)</(?:UpdateVariable|update_variable|update|JSONPatch|json_patch)>"
+        if let regex = try? NSRegularExpression(pattern: closedPattern, options: [.caseInsensitive]) {
+            let ns = text as NSString
+            let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
+            for m in matches where m.numberOfRanges > 1 {
+                let inner = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !inner.isEmpty { blocks.append(inner) }
+            }
         }
-        let ns = text as NSString
-        let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
-        return matches.compactMap { m in
-            guard m.numberOfRanges > 1 else { return nil }
-            let inner = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-            return inner.isEmpty ? nil : inner
+        // Fallback for an unclosed trailing <UpdateVariable> block (when generation ended before closing tag)
+        if blocks.isEmpty {
+            let openPattern = "<(?:UpdateVariable|update_variable|update)>([\\s\\S]+)$"
+            if let regex = try? NSRegularExpression(pattern: openPattern, options: [.caseInsensitive]) {
+                let ns = text as NSString
+                if let m = regex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: ns.length)),
+                   m.numberOfRanges > 1 {
+                    let inner = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !inner.isEmpty { blocks.append(inner) }
+                }
+            }
         }
+        return blocks
     }
 
     private struct LodashCommand {
@@ -323,9 +357,14 @@ enum MVUEngine {
     // MARK: - JSON Patch Support
 
     private static func parseJSONPatchArray(_ raw: String) -> [[String: Any]]? {
-        let cleaned = stripCodeFences(stripJSComments(raw)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard cleaned.hasPrefix("["),
-              let data = removeTrailingCommas(cleaned).data(using: .utf8),
+        let cleaned = stripCodeFences(stripJSComments(stripAnalysisTags(raw))).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let firstBracket = cleaned.firstIndex(of: "["),
+              let lastBracket = cleaned.lastIndex(of: "]"),
+              firstBracket < lastBracket else {
+            return nil
+        }
+        let slice = removeTrailingCommas(String(cleaned[firstBracket...lastBracket]))
+        guard let data = slice.data(using: .utf8),
               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
               arr.first?["op"] is String,
               arr.first?["path"] is String else {
@@ -378,21 +417,37 @@ enum MVUEngine {
         let stripped = stripCodeFences(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !stripped.isEmpty else { return nil }
 
-        // 1. Try loose JSON (supports // comments, /* */ comments, trailing commas, and leading/trailing prose around { ... })
-        let noComments = stripJSComments(stripped)
+        // 1. Try loose JSON ONLY when it's actually a JSON document (or parses to a non-empty object),
+        //    so inline `{}` inside a YAML `[InitVar]` entry NEVER short-circuits the YAML parser!
+        let noComments = stripJSComments(stripped).trimmingCharacters(in: .whitespacesAndNewlines)
+        if noComments.hasPrefix("{"),
+           let lastBrace = noComments.lastIndex(of: "}") {
+            let candidate = removeTrailingCommas(String(noComments[noComments.startIndex...lastBrace]))
+            if let data = candidate.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               !obj.isEmpty {
+                return obj
+            }
+        }
+
+        // 2. Indented YAML key-value parser (common in 2025/2026 MVU [InitVar] entries)
+        let yamlResult = parseSimpleYAMLObject(stripped)
+        if !yamlResult.isEmpty {
+            return yamlResult
+        }
+
+        // 3. Final fallback: JSON object embedded inside surrounding prose
         if let firstBrace = noComments.firstIndex(of: "{"),
            let lastBrace = noComments.lastIndex(of: "}"),
            firstBrace < lastBrace {
             let candidate = removeTrailingCommas(String(noComments[firstBrace...lastBrace]))
             if let data = candidate.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               !obj.isEmpty {
                 return obj
             }
         }
-
-        // 2. Fallback: indented YAML key-value parser (common in 2025/2026 MVU [InitVar] entries)
-        let yamlResult = parseSimpleYAMLObject(stripped)
-        return yamlResult.isEmpty ? nil : yamlResult
+        return nil
     }
 
     private static func parseSimpleYAMLObject(_ text: String) -> [String: Any] {

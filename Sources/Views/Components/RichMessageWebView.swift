@@ -302,6 +302,7 @@ struct RichMessageWebView: UIViewRepresentable {
 
           // Full SillyTavern / TavernHelper / MVU / Lodash / jQuery read-only JS bridge so status-bar scripts populate cleanly
           const pdDeferredCallbacks = [];
+          let pdScriptsReady = false;
           (function initTavernBridge() {
             const statData = {};
             for (const k of Object.keys(pdChatVariables || {})) {
@@ -315,7 +316,36 @@ struct RichMessageWebView: UIViewRepresentable {
             } else if (pdChatVariables.stat_data && typeof pdChatVariables.stat_data === 'object') {
               Object.assign(statData, pdChatVariables.stat_data);
             }
-            const varEnvelope = Object.assign({ stat_data: statData }, statData);
+            const varEnvelope = Object.assign({ stat_data: statData, initialized_lorebooks: {} }, statData);
+            const chatMessageRecord = {
+              message_id: 0,
+              name: '',
+              role: 'assistant',
+              is_hidden: false,
+              message: raw,
+              data: varEnvelope,
+              swipe_id: 0,
+              swipes: [raw],
+              swipes_data: [varEnvelope],
+              swipes_info: [{}]
+            };
+
+            function scheduleCallback(cb, passData) {
+              if (typeof cb !== 'function') return;
+              const runner = () => {
+                try {
+                  const res = passData ? cb(varEnvelope) : cb();
+                  if (res && typeof res.then === 'function') {
+                    res.then(() => { if (typeof reportHeight === 'function') reportHeight(); }).catch(() => {});
+                  }
+                } catch (e) {}
+              };
+              if (pdScriptsReady) {
+                setTimeout(() => { runner(); if (typeof reportHeight === 'function') reportHeight(); }, 0);
+              } else {
+                pdDeferredCallbacks.push(runner);
+              }
+            }
 
             function toPathParts(path) {
               if (Array.isArray(path)) return path.map(String);
@@ -367,33 +397,62 @@ struct RichMessageWebView: UIViewRepresentable {
             const mvuEvents = {
               VARIABLE_UPDATE_ENDED: 'mag_variable_update_ended',
               VARIABLE_INITIALIZED: 'mag_variable_initialized',
-              BEFORE_VARIABLE_UPDATE: 'mag_before_variable_update'
+              BEFORE_VARIABLE_UPDATE: 'mag_before_variable_update',
+              SINGLE_VARIABLE_UPDATED: 'mag_single_variable_updated'
+            };
+            window.tavern_events = window.tavern_events || {
+              MESSAGE_RECEIVED: 'message_received',
+              MESSAGE_SENT: 'message_sent',
+              MESSAGE_UPDATED: 'message_updated',
+              MESSAGE_EDITED: 'message_edited',
+              MESSAGE_SWIPED: 'message_swiped',
+              CHAT_CHANGED: 'chat_changed',
+              GENERATION_ENDED: 'generation_ended'
             };
             window.Mvu = window.Mvu || {
               events: mvuEvents,
               getMvuData: () => varEnvelope,
-              parseMessage: () => varEnvelope
+              parseMessage: () => varEnvelope,
+              replaceMvuData: () => {}
             };
+            window.getMvuData = window.getMvuData || (() => varEnvelope);
             window.waitGlobalInitialized = window.waitGlobalInitialized || ((name) => Promise.resolve(name && window[name] ? window[name] : window.Mvu));
 
             window.getCurrentMessageId = () => 0;
+            window.getLastMessageId = () => 0;
+            window.getMessageId = () => 0;
             window.getVariables = () => varEnvelope;
-            window.getChatMessages = () => [{ message_id: 0, message: raw, data: varEnvelope }];
-            window.eventOn = (ev, cb) => {
-              if (typeof cb === 'function' && (ev === mvuEvents.VARIABLE_UPDATE_ENDED || ev === mvuEvents.VARIABLE_INITIALIZED)) {
-                pdDeferredCallbacks.push(() => cb(varEnvelope));
+            window.setVariables = () => {};
+            window.getChatMessages = () => [chatMessageRecord];
+            window.substitudeMacros = (s) => s;
+            window.triggerSlash = () => Promise.resolve('');
+            const registerEvent = (ev, cb) => {
+              if (typeof cb !== 'function') return;
+              const name = String(ev || '').toLowerCase();
+              if (name.includes('variable') || name.includes('update') || name.includes('message') || name.includes('chat') || name.includes('init')) {
+                scheduleCallback(cb, true);
               }
             };
+            window.eventOn = registerEvent;
+            window.eventOnce = registerEvent;
+            window.eventRemoveListener = () => {};
             window.eventEmit = () => {};
+            window.toastr = window.toastr || { info: () => {}, success: () => {}, warning: () => {}, error: () => {} };
             window.TavernHelper = window.TavernHelper || {
               getVariables: () => varEnvelope,
-              getChatMessages: () => [{ message_id: 0, message: raw, data: varEnvelope }],
+              setVariables: () => {},
+              getChatMessages: () => [chatMessageRecord],
               getCurrentMessageId: () => 0,
+              getLastMessageId: () => 0,
               substitudeMacros: (s) => s,
-              getMvuData: () => varEnvelope
+              triggerSlash: () => Promise.resolve(''),
+              getMvuData: () => varEnvelope,
+              eventOn: registerEvent,
+              eventOnce: registerEvent,
+              eventEmit: () => {}
             };
             window.SillyTavern = window.SillyTavern || {
-              getContext: () => ({ chat: [{ mes: raw, variables: [varEnvelope] }], chatMetadata: { variables: varEnvelope } })
+              getContext: () => ({ chat: [{ mes: raw, variables: [varEnvelope], swipes: [raw], swipe_id: 0 }], chatMetadata: { variables: varEnvelope } })
             };
 
             if (!window.$) {
@@ -421,12 +480,12 @@ struct RichMessageWebView: UIViewRepresentable {
                   empty: () => { list.forEach((el) => { el.innerHTML = ''; }); return api; },
                   append: (c) => { list.forEach((el) => { if (typeof c === 'string') el.insertAdjacentHTML('beforeend', c); else if (c instanceof Node) el.appendChild(c); }); return api; },
                   on: (ev, fn) => { list.forEach((el) => el.addEventListener(ev, fn)); return api; },
-                  ready: (fn) => { if (typeof fn === 'function') pdDeferredCallbacks.push(fn); return api; }
+                  ready: (fn) => { scheduleCallback(fn, false); return api; }
                 };
                 return api;
               }
               window.$ = window.jQuery = function(sel) {
-                if (typeof sel === 'function') { pdDeferredCallbacks.push(sel); return wrapEls([document]); }
+                if (typeof sel === 'function') { scheduleCallback(sel, false); return wrapEls([document]); }
                 if (typeof sel === 'string') {
                   if (sel.trim().startsWith('<')) {
                     const tmp = document.createElement('div');
@@ -444,7 +503,7 @@ struct RichMessageWebView: UIViewRepresentable {
             const origDocAdd = document.addEventListener.bind(document);
             document.addEventListener = function(type, listener, options) {
               if (type === 'DOMContentLoaded' && typeof listener === 'function') {
-                pdDeferredCallbacks.push(listener);
+                scheduleCallback(listener, false);
                 return;
               }
               return origDocAdd(type, listener, options);
@@ -452,7 +511,7 @@ struct RichMessageWebView: UIViewRepresentable {
             const origWinAdd = window.addEventListener.bind(window);
             window.addEventListener = function(type, listener, options) {
               if ((type === 'load' || type === 'DOMContentLoaded') && typeof listener === 'function') {
-                pdDeferredCallbacks.push(listener);
+                scheduleCallback(listener, false);
                 return;
               }
               return origWinAdd(type, listener, options);
@@ -575,22 +634,32 @@ struct RichMessageWebView: UIViewRepresentable {
           const rootEl = document.getElementById('root');
           rootEl.innerHTML = renderMixed(raw);
 
-          // Safely execute inline <script> tags produced by status-bar regexes (innerHTML alone skips scripts)
+          // Safely execute inline <script> tags produced by status-bar regexes (innerHTML alone skips scripts).
+          // Supports both classic scripts and <script type="module"> with top-level `await waitGlobalInitialized('Mvu')`.
           const inlineScripts = Array.from(rootEl.querySelectorAll('script'));
           for (const oldScript of inlineScripts) {
             try {
               const newScript = document.createElement('script');
+              const hasSrc = oldScript.hasAttribute('src');
               for (const attr of oldScript.attributes) {
+                if (!hasSrc && attr.name.toLowerCase() === 'type' && attr.value.toLowerCase() === 'module') {
+                  continue; // Run inline module scripts inside an async IIFE so about:blank WKWebView never blocks them
+                }
                 newScript.setAttribute(attr.name, attr.value);
               }
-              if (oldScript.textContent) {
-                newScript.textContent = 'try {\\n' + oldScript.textContent + '\\n} catch(e) {}';
+              if (!hasSrc && oldScript.textContent) {
+                let code = oldScript.textContent;
+                // Strip ES module import/export statements that would fail outside an HTTP origin
+                code = code.replace(/^\\s*import\\s+[^;\\n]+;?\\s*$/gm, '');
+                code = code.replace(/^\\s*export\\s+(?:default\\s+)?/gm, '');
+                newScript.textContent = '(async function() { try {\\n' + code + '\\n} catch(e) {} })();';
               }
               oldScript.parentNode.replaceChild(newScript, oldScript);
             } catch (e) {}
           }
 
           // Flush captured DOMContentLoaded / load / MVU callbacks so status-bar scripts populate fields immediately
+          pdScriptsReady = true;
           while (pdDeferredCallbacks.length > 0) {
             const cb = pdDeferredCallbacks.shift();
             try { cb(); } catch (e) {}
@@ -607,9 +676,12 @@ struct RichMessageWebView: UIViewRepresentable {
           reportHeight();
           setTimeout(reportHeight, 80);
           setTimeout(reportHeight, 260);
-          setTimeout(reportHeight, 600);
+          setTimeout(reportHeight, 650);
           if (typeof ResizeObserver !== 'undefined') {
             new ResizeObserver(reportHeight).observe(document.getElementById('root'));
+          }
+          if (typeof MutationObserver !== 'undefined') {
+            new MutationObserver(reportHeight).observe(document.getElementById('root'), { childList: true, subtree: true, characterData: true });
           }
           document.addEventListener('toggle', reportHeight, true);
         </script>

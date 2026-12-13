@@ -1260,4 +1260,52 @@ final class GroupChatAndRewindTests: XCTestCase {
         // 5. Dedicated objective HTML gate does NOT duplicate character status bars
         XCTAssertFalse(AutoContinueMerger.shouldTriggerObjectiveVisualScene("更新状态栏与好感度"))
     }
+
+    func testMVUJsonPatchAfterUpdateAnalysisAndYAMLWithEmptyBraces() {
+        // YAML [InitVar] containing an inline `{}` empty object MUST NOT short-circuit YAML parsing!
+        let yamlInit = LorebookEntry(
+            comment: "[InitVar]",
+            content: """
+            日期: "9月15日"
+            时间: "16:00"
+            天气: "晴"
+            地点: "林荫道"
+            物品: {}
+            姜来:
+              好感度: 0
+              念念说: "他会相信我吗"
+            """,
+            isEnabled: false
+        )
+        let book = Lorebook(name: "姜来世界书", entries: [yamlInit])
+        guard let initStat = MVUEngine.extractInitialStatData(from: [book]) else {
+            return XCTFail("YAML [InitVar] with inline {} must parse cleanly")
+        }
+        XCTAssertEqual(MVUEngine.resolvePath("日期", in: initStat), "9月15日")
+        XCTAssertEqual(MVUEngine.resolvePath("姜来.念念说", in: initStat), "他会相信我吗")
+
+        // <UpdateVariable> containing <update_analysis> CoT followed by fenced JSON Patch must apply cleanly
+        let replyWithJsonPatch = """
+        我眨了眨眼，抬起头看你。
+        <UpdateVariable>
+        <update_analysis>
+        玩家说了相信，好感度+20，时间变为16:05。
+        </update_analysis>
+        <JSONPatch>
+        ```json
+        [
+          {"op": "replace", "path": "/时间", "value": "16:05"},
+          {"op": "replace", "path": "/姜来/好感度", "value": 20},
+          {"op": "replace", "path": "/姜来/念念说", "value": "他真的说相信我！"}
+        ]
+        ```
+        </JSONPatch>
+        </UpdateVariable>
+        """
+        let applied = MVUEngine.applyUpdateVariables(from: replyWithJsonPatch, into: initStat)
+        XCTAssertTrue(applied.changed)
+        XCTAssertEqual(MVUEngine.resolvePath("时间", in: applied.updated), "16:05")
+        XCTAssertEqual(MVUEngine.resolvePath("姜来.好感度", in: applied.updated), "20")
+        XCTAssertEqual(MVUEngine.resolvePath("姜来.念念说", in: applied.updated), "他真的说相信我！")
+    }
 }

@@ -1683,25 +1683,34 @@ private struct SessionGroupDirectorSheet: View {
                     }
 
                     Section {
+                        Button {
+                            store.ensureMVUInitialized(forSessionId: sessionId, forceRecompute: true)
+                            store.showToast("已重新解析 [InitVar] 并回放全楼层变量更新")
+                        } label: {
+                            Label("重新解析 [InitVar] 与状态栏变量", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(TavoPalette.champagne)
+                        }
+
                         if session.chatVariables.isEmpty {
-                            Text("当前暂无会话变量（使用 {{setvar::key::value}} 写入后会随楼层快照自动回溯）。")
+                            Text("当前暂无会话变量（使用 {{setvar::key::value}} 或 MVU [InitVar]/<UpdateVariable> 写入后会随楼层快照自动回溯）。")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         } else {
                             ForEach(session.chatVariables.keys.sorted(), id: \.self) { key in
-                                HStack {
+                                VStack(alignment: .leading, spacing: 3) {
                                     Text(key)
                                         .font(.caption.monospaced())
                                         .foregroundColor(TavoPalette.champagne)
-                                    Spacer()
                                     Text(session.chatVariables[key] ?? "")
-                                        .font(.caption)
+                                        .font(.caption2.monospaced())
                                         .foregroundColor(TavoPalette.textPrimary)
+                                        .lineLimit(8)
                                 }
                             }
                         }
                     } header: {
-                        Text("当前会话变量快照（好感度 / 状态值）")
+                        Text("当前会话变量快照（MVU stat_data / 好感度）")
                     }
                 }
                 .navigationTitle("群聊导演与状态台")
