@@ -1190,4 +1190,74 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(session.characterState(for: bob.id).currentScene, ChatSession.offStageSceneId)
         XCTAssertEqual(session.sceneHeadcount().total, 2)
     }
+
+    func testMVUInitVarUpdateVariableStatusPlaceholderAutoAppendAndNoHTMLDuplication() {
+        // 1. Extract [InitVar] from a disabled lorebook entry (standard SillyTavern/Tavo MVU pattern)
+        let initEntry = LorebookEntry(
+            comment: "[InitVar] 初始变量",
+            keys: ["[InitVar]"],
+            content: """
+            ```json
+            {
+              "日期": ["9月15日", "当前日期"],
+              "时间": "16:00",
+              "地点": "林荫道",
+              "姜来": {
+                "好感度": [10, "对玩家的好感度"]
+              }
+            }
+            ```
+            """,
+            isEnabled: false
+        )
+        let book = Lorebook(name: "姜来 · 专属世界书", entries: [initEntry])
+        guard let initial = MVUEngine.extractInitialStatData(from: [book]) else {
+            return XCTFail("Should extract [InitVar] even from disabled lorebook entry")
+        }
+        XCTAssertEqual(MVUEngine.resolvePath("日期", in: initial), "9月15日")
+        XCTAssertEqual(MVUEngine.resolvePath("姜来.好感度", in: initial), "10")
+
+        // 2. Execute <UpdateVariable> block (3-arg _.set old->new, 2-arg _.set, and _.add preserving [val, desc] tuples)
+        let aiReply = """
+        我轻轻点点头，把伞往你这边倾了倾。
+        <UpdateVariable>
+        <Analysis>玩家态度友善，好感度+15，地点转移到校门口。</Analysis>
+        _.set('时间', '16:00', '16:15'); // 时间推进
+        _.set('地点', '校门口');
+        _.add('姜来.好感度', 15);
+        </UpdateVariable>
+        """
+        let applied = MVUEngine.applyUpdateVariables(from: aiReply, into: initial)
+        XCTAssertTrue(applied.changed)
+        XCTAssertEqual(MVUEngine.resolvePath("时间", in: applied.updated), "16:15")
+        XCTAssertEqual(MVUEngine.resolvePath("地点", in: applied.updated), "校门口")
+        XCTAssertEqual(MVUEngine.resolvePath("姜来.好感度", in: applied.updated), "25")
+
+        // 3. MacroEngine resolves {{get_message_variable::...}} from stat_data
+        let serialized = MVUEngine.serializeStatData(applied.updated) ?? ""
+        var macroCtx = MacroContext(charName: "姜来", userName: "旅人", chatVariables: ["stat_data": serialized])
+        XCTAssertEqual(MacroEngine.render("{{get_message_variable::stat_data.地点}}", context: &macroCtx), "校门口")
+
+        // 4. Turn #2 AI reply without raw <StatusPlaceHolderImpl/> gets auto-appended for display rendering (never duplicated!)
+        let statusRegex = RegexScript(
+            scriptName: "状态栏美化",
+            findRegex: "/(.*)<StatusPlaceHolderImpl\\/>/s",
+            replaceString: "$1<div class='status'>OK</div>",
+            placement: [.aiOutput],
+            markdownOnly: true
+        )
+        let turn2Msg = ChatMessage(role: .assistant, senderName: "姜来", content: aiReply)
+        let prepared = MVUEngine.prepareDisplayInput(for: turn2Msg, scripts: [statusRegex])
+        XCTAssertTrue(prepared.contains("<StatusPlaceHolderImpl/>"))
+        let renderedTurn2 = RegexEngine.apply([statusRegex], to: prepared, placement: .aiOutput, forPrompt: false, macroContext: &macroCtx)
+        XCTAssertTrue(renderedTurn2.contains("<div class='status'>OK</div>"))
+
+        // Opening greeting that ALREADY contains <StatusPlaceHolderImpl/> must NOT get a second copy
+        let greetingMsg = ChatMessage(role: .assistant, senderName: "姜来", content: "开场白\n<StatusPlaceHolderImpl/>")
+        let preparedGreeting = MVUEngine.prepareDisplayInput(for: greetingMsg, scripts: [statusRegex])
+        XCTAssertEqual(preparedGreeting.components(separatedBy: "<StatusPlaceHolderImpl/>").count - 1, 1)
+
+        // 5. Dedicated objective HTML gate does NOT duplicate character status bars
+        XCTAssertFalse(AutoContinueMerger.shouldTriggerObjectiveVisualScene("更新状态栏与好感度"))
+    }
 }

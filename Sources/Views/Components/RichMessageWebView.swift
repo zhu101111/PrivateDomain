@@ -300,26 +300,162 @@ struct RichMessageWebView: UIViewRepresentable {
           const raw = \(jsonEncodedRaw);
           const pdChatVariables = \(jsonEncodedVars);
 
-          // Lightweight SillyTavern / TavernHelper / MVU read-only JS bridge so status-bar scripts populate cleanly
+          // Full SillyTavern / TavernHelper / MVU / Lodash / jQuery read-only JS bridge so status-bar scripts populate cleanly
+          const pdDeferredCallbacks = [];
           (function initTavernBridge() {
-            const statData = Object.assign({}, pdChatVariables);
-            if (typeof pdChatVariables.stat_data === 'string') {
-              try { Object.assign(statData, JSON.parse(pdChatVariables.stat_data)); } catch (e) {}
+            const statData = {};
+            for (const k of Object.keys(pdChatVariables || {})) {
+              if (k !== 'stat_data') statData[k] = pdChatVariables[k];
+            }
+            if (typeof pdChatVariables.stat_data === 'string' && pdChatVariables.stat_data.trim()) {
+              try {
+                const parsed = JSON.parse(pdChatVariables.stat_data);
+                if (parsed && typeof parsed === 'object') Object.assign(statData, parsed);
+              } catch (e) {}
+            } else if (pdChatVariables.stat_data && typeof pdChatVariables.stat_data === 'object') {
+              Object.assign(statData, pdChatVariables.stat_data);
             }
             const varEnvelope = Object.assign({ stat_data: statData }, statData);
+
+            function toPathParts(path) {
+              if (Array.isArray(path)) return path.map(String);
+              if (typeof path !== 'string') return [];
+              const parts = [];
+              path.replace(/[^.\\[\\]]+|\\[([^\\[\\]]+)\\]/g, (_, bracketed, idx, full) => {
+                const token = (bracketed !== undefined ? bracketed : _).replace(/^['"]|['"]$/g, '');
+                if (token !== '') parts.push(token);
+              });
+              return parts;
+            }
+            function lodashGet(obj, path, defaultValue) {
+              if (obj == null) return defaultValue;
+              const parts = toPathParts(path);
+              let cur = obj;
+              for (const p of parts) {
+                if (cur == null || typeof cur !== 'object' || !(p in cur)) return defaultValue;
+                cur = cur[p];
+              }
+              return cur === undefined ? defaultValue : cur;
+            }
+            function lodashSet(obj, path, val) {
+              if (obj == null || typeof obj !== 'object') return obj;
+              const parts = toPathParts(path);
+              let cur = obj;
+              for (let i = 0; i < parts.length - 1; i++) {
+                const k = parts[i];
+                if (cur[k] == null || typeof cur[k] !== 'object') {
+                  cur[k] = /^\\d+$/.test(parts[i + 1]) ? [] : {};
+                }
+                cur = cur[k];
+              }
+              if (parts.length > 0) cur[parts[parts.length - 1]] = val;
+              return obj;
+            }
+            if (!window._) {
+              window._ = {
+                get: lodashGet,
+                set: lodashSet,
+                has: (obj, path) => lodashGet(obj, path, Symbol.for('__missing__')) !== Symbol.for('__missing__'),
+                cloneDeep: (v) => { try { return JSON.parse(JSON.stringify(v)); } catch (e) { return v; } },
+                merge: (target, ...srcs) => Object.assign(target || {}, ...srcs),
+                isEmpty: (v) => v == null || (typeof v === 'string' && v.length === 0) || (Array.isArray(v) && v.length === 0) || (typeof v === 'object' && Object.keys(v).length === 0),
+                isPlainObject: (v) => v != null && typeof v === 'object' && !Array.isArray(v),
+                clamp: (n, lo, hi) => Math.min(Math.max(Number(n) || 0, lo), hi)
+              };
+            }
+
+            const mvuEvents = {
+              VARIABLE_UPDATE_ENDED: 'mag_variable_update_ended',
+              VARIABLE_INITIALIZED: 'mag_variable_initialized',
+              BEFORE_VARIABLE_UPDATE: 'mag_before_variable_update'
+            };
+            window.Mvu = window.Mvu || {
+              events: mvuEvents,
+              getMvuData: () => varEnvelope,
+              parseMessage: () => varEnvelope
+            };
+            window.waitGlobalInitialized = window.waitGlobalInitialized || ((name) => Promise.resolve(name && window[name] ? window[name] : window.Mvu));
+
             window.getCurrentMessageId = () => 0;
             window.getVariables = () => varEnvelope;
             window.getChatMessages = () => [{ message_id: 0, message: raw, data: varEnvelope }];
-            window.eventOn = () => {};
+            window.eventOn = (ev, cb) => {
+              if (typeof cb === 'function' && (ev === mvuEvents.VARIABLE_UPDATE_ENDED || ev === mvuEvents.VARIABLE_INITIALIZED)) {
+                pdDeferredCallbacks.push(() => cb(varEnvelope));
+              }
+            };
             window.eventEmit = () => {};
             window.TavernHelper = window.TavernHelper || {
               getVariables: () => varEnvelope,
               getChatMessages: () => [{ message_id: 0, message: raw, data: varEnvelope }],
               getCurrentMessageId: () => 0,
-              substitudeMacros: (s) => s
+              substitudeMacros: (s) => s,
+              getMvuData: () => varEnvelope
             };
             window.SillyTavern = window.SillyTavern || {
               getContext: () => ({ chat: [{ mes: raw, variables: [varEnvelope] }], chatMetadata: { variables: varEnvelope } })
+            };
+
+            if (!window.$) {
+              function wrapEls(els) {
+                const list = Array.from(els || []).filter(Boolean);
+                const api = {
+                  length: list.length,
+                  get: (i) => (i === undefined ? list : list[i]),
+                  each: (fn) => { list.forEach((el, idx) => fn.call(el, idx, el)); return api; },
+                  find: (sel) => wrapEls(list.flatMap((el) => Array.from(el.querySelectorAll ? el.querySelectorAll(sel) : []))),
+                  text: (v) => v === undefined ? (list[0] ? list[0].textContent : '') : (list.forEach((el) => { el.textContent = v; }), api),
+                  html: (v) => v === undefined ? (list[0] ? list[0].innerHTML : '') : (list.forEach((el) => { el.innerHTML = v; }), api),
+                  val: (v) => v === undefined ? (list[0] ? list[0].value : '') : (list.forEach((el) => { el.value = v; }), api),
+                  attr: (k, v) => v === undefined ? (list[0] ? list[0].getAttribute(k) : null) : (list.forEach((el) => el.setAttribute(k, v)), api),
+                  css: (k, v) => {
+                    if (typeof k === 'object') { list.forEach((el) => Object.assign(el.style, k)); }
+                    else if (v !== undefined) { list.forEach((el) => { el.style[k] = v; }); }
+                    return api;
+                  },
+                  addClass: (c) => { list.forEach((el) => el.classList && el.classList.add(...String(c).split(/\\s+/).filter(Boolean))); return api; },
+                  removeClass: (c) => { list.forEach((el) => el.classList && el.classList.remove(...String(c).split(/\\s+/).filter(Boolean))); return api; },
+                  toggleClass: (c) => { list.forEach((el) => el.classList && el.classList.toggle(c)); return api; },
+                  show: () => { list.forEach((el) => { el.style.display = ''; }); return api; },
+                  hide: () => { list.forEach((el) => { el.style.display = 'none'; }); return api; },
+                  empty: () => { list.forEach((el) => { el.innerHTML = ''; }); return api; },
+                  append: (c) => { list.forEach((el) => { if (typeof c === 'string') el.insertAdjacentHTML('beforeend', c); else if (c instanceof Node) el.appendChild(c); }); return api; },
+                  on: (ev, fn) => { list.forEach((el) => el.addEventListener(ev, fn)); return api; },
+                  ready: (fn) => { if (typeof fn === 'function') pdDeferredCallbacks.push(fn); return api; }
+                };
+                return api;
+              }
+              window.$ = window.jQuery = function(sel) {
+                if (typeof sel === 'function') { pdDeferredCallbacks.push(sel); return wrapEls([document]); }
+                if (typeof sel === 'string') {
+                  if (sel.trim().startsWith('<')) {
+                    const tmp = document.createElement('div');
+                    tmp.innerHTML = sel;
+                    return wrapEls(tmp.children);
+                  }
+                  try { return wrapEls(document.querySelectorAll(sel)); } catch (e) { return wrapEls([]); }
+                }
+                if (sel instanceof Node || sel === document || sel === window) return wrapEls([sel]);
+                return wrapEls(sel);
+              };
+            }
+
+            // Capture DOMContentLoaded / load listeners added by dynamically injected inline status-bar scripts
+            const origDocAdd = document.addEventListener.bind(document);
+            document.addEventListener = function(type, listener, options) {
+              if (type === 'DOMContentLoaded' && typeof listener === 'function') {
+                pdDeferredCallbacks.push(listener);
+                return;
+              }
+              return origDocAdd(type, listener, options);
+            };
+            const origWinAdd = window.addEventListener.bind(window);
+            window.addEventListener = function(type, listener, options) {
+              if ((type === 'load' || type === 'DOMContentLoaded') && typeof listener === 'function') {
+                pdDeferredCallbacks.push(listener);
+                return;
+              }
+              return origWinAdd(type, listener, options);
             };
           })();
 
@@ -454,6 +590,12 @@ struct RichMessageWebView: UIViewRepresentable {
             } catch (e) {}
           }
 
+          // Flush captured DOMContentLoaded / load / MVU callbacks so status-bar scripts populate fields immediately
+          while (pdDeferredCallbacks.length > 0) {
+            const cb = pdDeferredCallbacks.shift();
+            try { cb(); } catch (e) {}
+          }
+
           function reportHeight() {
             const root = document.getElementById('root');
             const h = Math.ceil(Math.max(root.scrollHeight, document.body.scrollHeight));
@@ -463,8 +605,9 @@ struct RichMessageWebView: UIViewRepresentable {
           }
 
           reportHeight();
-          setTimeout(reportHeight, 60);
-          setTimeout(reportHeight, 220);
+          setTimeout(reportHeight, 80);
+          setTimeout(reportHeight, 260);
+          setTimeout(reportHeight, 600);
           if (typeof ResizeObserver !== 'undefined') {
             new ResizeObserver(reportHeight).observe(document.getElementById('root'));
           }

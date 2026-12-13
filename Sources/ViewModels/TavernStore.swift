@@ -122,8 +122,68 @@ final class TavernStore: ObservableObject {
 
     func selectSession(_ id: UUID) {
         workspace.activeSessionId = id
+        ensureMVUInitialized(forSessionId: id)
         scheduleSave()
         Haptics.selection()
+    }
+
+    /// Lazily loads `[InitVar]` initial `stat_data` from the session's bound lorebooks and replays any `<UpdateVariable>` blocks
+    /// so both brand-new chats and already-open chats populate MVU status bars immediately without requiring a restart.
+    func ensureMVUInitialized(forSessionId sessionId: UUID) {
+        guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        ensureMVUInitialized(in: sIdx)
+    }
+
+    private func ensureMVUInitialized(in sIdx: Int) {
+        guard workspace.sessions.indices.contains(sIdx) else { return }
+        if let existing = workspace.sessions[sIdx].chatVariables["stat_data"],
+           !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return
+        }
+        let session = workspace.sessions[sIdx]
+        var seenBookIds = Set<UUID>()
+        var allBooks: [Lorebook] = []
+        let speakerCandidates: [UUID?] = session.characterIds.isEmpty ? [nil] : session.characterIds.map { Optional($0) }
+        for cid in speakerCandidates {
+            for book in activeLorebooks(for: session, speakerCharacterId: cid) where !seenBookIds.contains(book.id) {
+                seenBookIds.insert(book.id)
+                allBooks.append(book)
+            }
+        }
+        var statData = MVUEngine.extractInitialStatData(from: allBooks) ?? [:]
+        var changed = !statData.isEmpty
+
+        // Replay any <UpdateVariable> blocks already present in the active branch and backfill missing per-message snapshots
+        let branchIds = session.activeBranchMessages().map(\.id)
+        for msgId in branchIds {
+            guard let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) else { continue }
+            let rawText = workspace.sessions[sIdx].messages[mIdx].content
+            let applied = MVUEngine.applyUpdateVariables(from: rawText, into: statData)
+            if applied.changed {
+                statData = applied.updated
+                changed = true
+            }
+            if !statData.isEmpty, let serialized = MVUEngine.serializeStatData(statData) {
+                if workspace.sessions[sIdx].messages[mIdx].stateSnapshot != nil {
+                    if workspace.sessions[sIdx].messages[mIdx].stateSnapshot?.chatVariables["stat_data"] == nil {
+                        workspace.sessions[sIdx].messages[mIdx].stateSnapshot?.chatVariables["stat_data"] = serialized
+                    }
+                }
+            }
+        }
+
+        if changed, let serialized = MVUEngine.serializeStatData(statData) {
+            workspace.sessions[sIdx].chatVariables["stat_data"] = serialized
+            if workspace.sessions[sIdx].initialStateSnapshot != nil,
+               workspace.sessions[sIdx].initialStateSnapshot?.chatVariables["stat_data"] == nil,
+               let initStat = MVUEngine.extractInitialStatData(from: allBooks),
+               let initStr = MVUEngine.serializeStatData(initStat) {
+                workspace.sessions[sIdx].initialStateSnapshot?.chatVariables["stat_data"] = initStr
+            }
+            displayCacheEpoch &+= 1
+            displayRenderCache.removeAll(keepingCapacity: true)
+            scheduleSave()
+        }
     }
 
     func character(for id: UUID?) -> CharacterCard? {
@@ -382,7 +442,8 @@ final class TavernStore: ObservableObject {
             ? (isGroup ? nil : session.primaryCharacterId)
             : (message.speakerCharacterId ?? session.primaryCharacterId)
 
-        let cacheKey = "\(displayCacheEpoch)|\(session.id.uuidString)|\(message.id.uuidString)|\(message.currentSwipeIndex)|\(message.content.hashValue)|\(depthFromBottom)|\(speakerId?.uuidString ?? "g")|\(session.attachedRegexIds?.hashValue ?? 0)|\(session.chatVariables.hashValue)"
+        let effectiveVars = message.stateSnapshot?.chatVariables ?? session.chatVariables
+        let cacheKey = "\(displayCacheEpoch)|\(session.id.uuidString)|\(message.id.uuidString)|\(message.currentSwipeIndex)|\(message.content.hashValue)|\(depthFromBottom)|\(speakerId?.uuidString ?? "g")|\(session.attachedRegexIds?.hashValue ?? 0)|\(effectiveVars.hashValue)"
         if let cached = displayRenderCache[cacheKey] {
             return cached
         }
@@ -397,13 +458,15 @@ final class TavernStore: ObservableObject {
             var ctx = MacroContext(
                 charName: speakerName,
                 userName: persona.name,
-                chatVariables: session.chatVariables,
+                chatVariables: effectiveVars,
                 globalVariables: workspace.globalVariables
             )
             let placement: RegexPlacement = (message.role == .user) ? .userInput : .aiOutput
+            // Auto-append `<StatusPlaceHolderImpl/>` on Turn #2+ AI messages when an active display regex expects it
+            let inputForDisplay = MVUEngine.prepareDisplayInput(for: message, scripts: scripts)
             rendered = RegexEngine.apply(
                 scripts,
-                to: message.content,
+                to: inputForDisplay,
                 placement: placement,
                 forPrompt: false,
                 macroContext: &ctx,
@@ -855,9 +918,10 @@ final class TavernStore: ObservableObject {
         }
         workspace.sessions.insert(session, at: 0)
         workspace.activeSessionId = session.id
+        ensureMVUInitialized(in: 0)
         scheduleSave()
         Haptics.light()
-        return session
+        return workspace.sessions[0]
     }
 
     @discardableResult
@@ -920,9 +984,10 @@ final class TavernStore: ObservableObject {
         }
         workspace.sessions.insert(session, at: 0)
         workspace.activeSessionId = session.id
+        ensureMVUInitialized(in: 0)
         scheduleSave()
         Haptics.light()
-        return session
+        return workspace.sessions[0]
     }
 
     @discardableResult
@@ -2070,9 +2135,15 @@ final class TavernStore: ObservableObject {
                         globalVariables: self.workspace.globalVariables
                     )
                     // Keep raw message content clean for non-destructive live display regexes (like <StatusPlaceHolderImpl/> status bars),
-                    // while executing any Macro updates on the final text.
+                    // while executing any Macro updates and MVU `<UpdateVariable>` updates on the final text.
                     let finalVisible = MacroEngine.render(accumulatedVisible, context: &macroCtx)
-                    self.workspace.sessions[liveSIdx].chatVariables = macroCtx.chatVariables
+                    var updatedChatVars = macroCtx.chatVariables
+                    let currentStat = MVUEngine.deserializeStatData(updatedChatVars["stat_data"])
+                    let mvuResult = MVUEngine.applyUpdateVariables(from: finalVisible, into: currentStat)
+                    if mvuResult.changed, let serialized = MVUEngine.serializeStatData(mvuResult.updated) {
+                        updatedChatVars["stat_data"] = serialized
+                    }
+                    self.workspace.sessions[liveSIdx].chatVariables = updatedChatVars
                     self.workspace.globalVariables = macroCtx.globalVariables
                     self.workspace.sessions[liveSIdx].messages[liveMIdx].content = finalVisible
                     self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = accumulatedReasoning
@@ -2082,8 +2153,16 @@ final class TavernStore: ObservableObject {
                     self.scheduleSave()
 
                     // Stage 2 (Optional): Post-story fallback HTML Renderer (skipped when Pre-Director already rendered HTML for this turn!)
-                    let passesLocalGate = !htmlAutoPreFilterEnabled
-                        || AutoContinueMerger.shouldTriggerObjectiveVisualScene(finalVisible, userPromptText: latestUserTextForHTML)
+                    // When the character card already drives a Regex/MVU status bar, avoid duplicating it on generic AI prose;
+                    // only trigger the dedicated HTML model if the user's own prompt explicitly requested an objective prop (clock/room/menu).
+                    let hasRegexStatusBar = MVUEngine.hasStatusPlaceholderDisplayRegex(in: activeRegex)
+                    let passesLocalGate: Bool = {
+                        if !htmlAutoPreFilterEnabled { return true }
+                        if hasRegexStatusBar {
+                            return AutoContinueMerger.shouldTriggerObjectiveVisualScene("", userPromptText: latestUserTextForHTML)
+                        }
+                        return AutoContinueMerger.shouldTriggerObjectiveVisualScene(finalVisible, userPromptText: latestUserTextForHTML)
+                    }()
                     if !skipPostHTML, let htmlConn = htmlRendererConn, passesLocalGate, !Task.isCancelled, !finalVisible.isEmpty {
                         self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
                             currentRound: 1,

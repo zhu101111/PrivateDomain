@@ -149,12 +149,12 @@ enum AutoContinueMerger {
         }
 
         let objectiveCues = [
-            // Explicit user HTML/card request
-            "html", "状态栏", "渲染面板", "可视化卡片", "画一张", "画个表", "画个菜单",
+            // Explicit user HTML/card request (status bars are handled by character-card regex/MVU, NOT duplicated here)
+            "html", "渲染面板", "可视化卡片", "画一张", "画个表", "画个菜单",
             // Time & clock
             "看时间", "几点", "手表", "怀表", "挂钟", "钟表", "时钟", "表盘", "指针", "闹钟", "倒计时", "时分",
             // Room layout & spatial positions
-            "房间布局", "布局", "平面图", "格局", "结构", "方位", "相对位置", "位置", "地图", "路线",
+            "房间布局", "布局", "平面图", "格局", "结构", "方位", "相对位置", "地图", "路线",
             "走廊", "大厅", "入口", "出口", "落地窗", "吧台", "隔间", "楼梯", "楼层", "正中央", "角落", "东南", "西南", "东北", "西北",
             // Menu, lists, tickets & signs
             "菜单", "酒单", "饮品单", "价目", "点菜", "点单", "菜牌", "招牌菜", "甜点", "清单", "车票", "门票", "告示", "公告", "路标", "黑板"

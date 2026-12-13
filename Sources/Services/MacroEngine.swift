@@ -104,10 +104,18 @@ enum MacroEngine {
                     context.chatVariables[key] = value
                 }
                 return ""
-            case "getvar":
+            case "getvar", "get_message_variable":
                 if parts.count >= 2 {
                     let key = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
-                    return context.chatVariables[key] ?? ""
+                    if let direct = context.chatVariables[key] {
+                        return direct
+                    }
+                    if let statJSON = context.chatVariables["stat_data"] {
+                        let stat = MVUEngine.deserializeStatData(statJSON)
+                        if let resolved = MVUEngine.resolvePath(key, in: stat) {
+                            return resolved
+                        }
+                    }
                 }
                 return ""
             case "addvar":

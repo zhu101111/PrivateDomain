@@ -179,9 +179,15 @@ enum ContextProjector {
             staticSystemSections.insert(singleIdentityLock, at: 0)
         }
 
-        // Role division hint when a dedicated HTML renderer model is attached (prevents story model from outputting raw HTML)
+        // Role division hint when a dedicated HTML renderer model is attached (prevents story model from writing raw HTML layouts,
+        // while preserving character-card MVU `<UpdateVariable>` tags so built-in status bars keep updating!)
+        let usesMVU = MVUEngine.usesMVUWorkflow(lorebooks: lorebooks, regexScripts: regexScripts)
         if session.htmlRendererConnectionId != nil {
-            staticSystemSections.append("[职责分工] 本会话已配置独立的视觉渲染模型负责 HTML 界面卡片；你只需专注高质量的纯文学剧情与对话描写，严禁自己输出 HTML/CSS 代码块。")
+            if usesMVU {
+                staticSystemSections.append("[职责分工] 本会话已配置独立的视觉渲染模型负责时钟/房间缩略图/纯文字菜单等客观道具卡片；请勿自行编写 HTML/CSS 界面代码，但若角色世界书要求在回复末尾附带 <UpdateVariable> 等纯文本变量更新标签，必须照常完整输出以驱动角色状态栏。")
+            } else {
+                staticSystemSections.append("[职责分工] 本会话已配置独立的视觉渲染模型负责时钟/房间缩略图/纯文字菜单等客观道具卡片；你只需专注高质量的纯文学剧情与对话描写，严禁自己输出 HTML/CSS 代码块。")
+            }
         }
 
         var prefixMessages: [AssembledPromptMessage] = []
@@ -360,9 +366,10 @@ enum ContextProjector {
                 return ""
             }
         }()
+        let mvuCue = usesMVU ? "若世界书要求在文末附带 <UpdateVariable> 变量更新块，请照常完整输出在正文末尾。" : ""
         let actorTakeoverCue: String = isGroup
-            ? "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的动作、神态、可选 <thought> 内心独白与台词；绝不使用上帝视角旁白，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。]"
-            : "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的言行与情绪，禁止上帝视角旁白，禁止替「\(persona.name)」说话或做决定。]"
+            ? "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的动作、神态、可选 <thought> 内心独白与台词；绝不使用上帝视角旁白，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。\(mvuCue)]"
+            : "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的言行与情绪，禁止上帝视角旁白，禁止替「\(persona.name)」说话或做决定。\(mvuCue)]"
 
         if !dynamicTailText.isEmpty || !actorTakeoverCue.isEmpty {
             let dynamicBlock = dynamicTailText.isEmpty ? "" : "[\(targetCharacter.displayName) · 实时场景与指令]\n\(dynamicTailText)"

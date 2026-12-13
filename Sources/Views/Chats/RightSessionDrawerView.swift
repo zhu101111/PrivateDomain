@@ -1282,7 +1282,7 @@ private struct SessionLongOutputRenderSheet: View {
                         } header: {
                             Text("双模型 Agent 协同（客观场景 HTML ↔ 剧情模型）")
                         } footer: {
-                            Text("仅在剧情涉及时间表盘、房间布局缩略图、方位位置、无图纯文字艺术字菜单等客观场景时按需生成（日常聊天或亲密尺度自动 <skip/> 静默）；仅将 <visual_facts> 客观视角事实同步给剧情模型，绝不让 HTML/无关信息占用上下文。")
+                            Text("仅在剧情涉及时间表盘、房间布局缩略图、方位位置、无图纯文字艺术字菜单等客观道具时按需生成（日常聊天或亲密尺度自动 <skip/> 静默）；角色卡自带的正则/MVU 状态栏由前端自动渲染，不会与此处的客观视觉卡片重复。")
                         }
 
                         Section {

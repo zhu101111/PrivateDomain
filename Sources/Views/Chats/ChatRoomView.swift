@@ -91,7 +91,7 @@ struct ChatRoomView: View {
                                             fontScale: fontScale,
                                             useListStyle: session.useListStyle,
                                             enableRichHTMLRendering: session.enableRichHTMLRendering,
-                                            chatVariables: session.chatVariables,
+                                            chatVariables: msg.stateSnapshot?.chatVariables ?? session.chatVariables,
                                             autoContinueProgress: store.autoContinueProgressBySession[sessionId],
                                             isGroupChat: isGroup,
                                             totalGroupParticipants: groupChars.count,
@@ -175,6 +175,7 @@ struct ChatRoomView: View {
                                 }
                             }
                             .onAppear {
+                                store.ensureMVUInitialized(forSessionId: sessionId)
                                 proxy.scrollTo("bottom_anchor", anchor: .bottom)
                             }
                         }
