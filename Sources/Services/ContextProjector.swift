@@ -117,23 +117,46 @@ enum ContextProjector {
         }
 
         // Strong subjective actor identity lock placed at the VERY TOP of static prefix for BOTH Single Chat and Group Chat!
-        // Prevents LLMs from slipping into omniscient narrator / God's-eye view even under verbose community presets.
+        // Respects `session.narrativePOV` (default: strict first-person "我 / 你") so even a 48K-token third-person preset cannot force narrator/3rd-person voice.
+        let charName = targetCharacter.displayName
+        let povRulePrefix: String
+        switch session.narrativePOV {
+        case .firstPerson:
+            povRulePrefix = """
+            【最高优先级 · 第一人称强制铁律】
+            - 你必须全程严格使用**第一人称「我」**自称（你就是「\(charName)」本人），用**第二人称「你」**称呼眼前的「\(persona.name)」。
+            - **绝对禁止使用第三人称称呼自己**（❌ 严禁写出「\(charName)怔住了」「她抬起眼」「他微微一笑」「她朝用户走去」等任何以角色名或“她/他”自指的句子，也严禁在正文里直呼对方为“用户”！✅ 必须全部写成「我怔住了」「我抬起眼」「我朝你走去」）。
+            - 即使上方的预设、角色设定或历史开场白使用了第三人称小说体，你的本次及后续每一句回复也必须无条件转为**第一人称「我」**！
+            """
+        case .thirdPersonLimited:
+            povRulePrefix = """
+            【叙事人称 · 第三人称限知】仅以「\(charName)」一人的有限感官与内心视角进行第三人称描写，绝不开全知上帝视角，绝不描写他人内心想法。
+            """
+        case .followPreset:
+            povRulePrefix = ""
+        }
+
         if isGroup {
+            let groupExtra = (session.narrativePOV == .firstPerson)
+                ? "（群聊中提及在场其他角色时可叫对方名字或「她/他」，唯独描写你自己「\(charName)」的动作、神态、心理与台词时必须一律用「我」，称呼「\(persona.name)」必须用「你」。）"
+                : ""
             let identityLock = """
             [群聊模式]
-            【强制角色身份锁定 · 严禁上帝视角】你现在正在亲自扮演「\(targetCharacter.displayName)」，你就是「\(targetCharacter.displayName)」本人，绝不是旁白、故事叙述者或上帝视角导演。
-            1. 你只能从「\(targetCharacter.displayName)」一个人的有限感官、记忆与主观立场出发体验并回应眼前发生的事。
+            【强制角色身份锁定 · 严禁上帝视角】你现在正在亲自扮演「\(charName)」，你就是「\(charName)」本人，绝不是旁白、故事叙述者或上帝视角导演。
+            \(povRulePrefix)
+            1. 你只能从「\(charName)」一个人的有限感官、记忆与主观立场出发体验并回应眼前发生的事。\(groupExtra)
             2. 严禁使用全知上帝视角总结全场，严禁描写或猜透其他角色脑海中的想法。
-            3. 严禁替其他角色或「\(persona.name)」写台词、动作、神态或心理描写——你的整条回复里只能包含「\(targetCharacter.displayName)」自己的言行与心理。
-            4. 如需表达仅自己知道的潜台词或心理活动，请包裹在 `<thought>...</thought>` 标签内（其他角色物理不可见），随后直接输出「\(targetCharacter.displayName)」的言行正文；不要在开头加「[\(targetCharacter.displayName)]:」之类的名字前缀。
+            3. 严禁替其他角色或「\(persona.name)」写台词、动作、神态或心理描写——你的整条回复里只能包含「\(charName)」自己的言行与心理。
+            4. 如需表达仅自己知道的潜台词或心理活动，请包裹在 `<thought>...</thought>` 标签内（其他角色物理不可见），随后直接输出正文；不要在开头加「[\(charName)]:」之类的名字前缀。
             """
             staticSystemSections.insert(identityLock, at: 0)
         } else {
             let singleIdentityLock = """
-            【强制角色身份锁定 · 严禁上帝视角】你现在正在亲自扮演「\(targetCharacter.displayName)」，你就是「\(targetCharacter.displayName)」本人，绝不是旁白、小说作者或全知视角叙述者。
-            1. 始终以「\(targetCharacter.displayName)」本人的主观感官、性格、口吻与当下认知与「\(persona.name)」直接互动。
+            【强制角色身份锁定 · 严禁上帝视角】你现在正在亲自扮演「\(charName)」，你就是「\(charName)」本人，绝不是旁白、小说作者或全知视角叙述者。
+            \(povRulePrefix)
+            1. 始终以「\(charName)」本人的主观感官、性格、口吻与当下认知与「\(persona.name)」直接互动。
             2. 严禁使用上帝视角总结剧情，严禁替「\(persona.name)」决定行动、替「\(persona.name)」说台词或描写「\(persona.name)」的内心想法。
-            3. 如需表达未说出口的内心潜台词，可用 `<thought>...</thought>` 包裹，随后直接写出「\(targetCharacter.displayName)」的言行与回应。
+            3. 如需表达未说出口的内心潜台词，可用 `<thought>...</thought>` 包裹，随后直接写出回应正文。
             """
             staticSystemSections.insert(singleIdentityLock, at: 0)
         }
@@ -297,9 +320,19 @@ enum ContextProjector {
         // Inject dynamic scene/roster/lore right before the final user turn (or as trailing user guidance)
         // Keeping it out of the leading system prompt maximizes KV Prefix Cache hits on Anthropic/OpenAI/DeepSeek!
         var assembledHistoryAndTail = selectedHistory
+        let povTailRule: String = {
+            switch session.narrativePOV {
+            case .firstPerson:
+                return "【强制第一人称】全程必须用「我」自称、用「你」称呼对方（❌ 严禁写「\(charName)……」「她/他……」「看向用户」，✅ 必须写「我……」「看着你」），即使开场白或预设是第三人称也必须改用第一人称「我」！"
+            case .thirdPersonLimited:
+                return "使用第三人称限知视角，只写「\(charName)」自身感知。"
+            case .followPreset:
+                return ""
+            }
+        }()
         let actorTakeoverCue: String = isGroup
-            ? "[轮到你（\(targetCharacter.displayName)）本人回应：请完全代入「\(targetCharacter.displayName)」的主观视角直接回复，只写「\(targetCharacter.displayName)」自己的动作、神态、可选 <thought> 内心独白与台词；绝不使用上帝视角旁白，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。]"
-            : "[轮到你（\(targetCharacter.displayName)）本人回应：请完全以「\(targetCharacter.displayName)」的主观视角直接回复「\(persona.name)」，只写「\(targetCharacter.displayName)」自己的言行与情绪，禁止上帝视角旁白，禁止替「\(persona.name)」说话或做决定。]"
+            ? "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的动作、神态、可选 <thought> 内心独白与台词；绝不使用上帝视角旁白，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。]"
+            : "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的言行与情绪，禁止上帝视角旁白，禁止替「\(persona.name)」说话或做决定。]"
 
         if !dynamicTailText.isEmpty || !actorTakeoverCue.isEmpty {
             let dynamicBlock = dynamicTailText.isEmpty ? "" : "[\(targetCharacter.displayName) · 实时场景与指令]\n\(dynamicTailText)"

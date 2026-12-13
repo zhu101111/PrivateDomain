@@ -83,6 +83,10 @@ enum RegexEngine {
             }
 
             var piece = replacement
+            // For non-script markdown/plain replacements, convert literal `\n` escapes (from double-escaped JSON regexes) into real newlines
+            if !piece.localizedCaseInsensitiveContains("<script") && piece.contains("\\n") {
+                piece = piece.replacingOccurrences(of: "\\n", with: "\n")
+            }
             // Replace SillyTavern {{match}} token (case-insensitive)
             if piece.localizedCaseInsensitiveContains("{{match}}") {
                 piece = piece.replacingOccurrences(of: "\\{\\{match\\}\\}", with: NSRegularExpression.escapedTemplate(for: fullMatch), options: [.regularExpression, .caseInsensitive])

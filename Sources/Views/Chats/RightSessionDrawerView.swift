@@ -149,10 +149,13 @@ struct RightSessionDrawerView: View {
                                 VStack(spacing: 0) {
                                     drawerItemRow(
                                         icon: "theatermasks",
-                                        title: "群聊导演与角色状态台",
+                                        title: "叙事人称 / 群聊导演台",
                                         value: {
-                                            let alive = session.sessionCharacters.filter { $0.isActive && $0.status == .alive }.count
-                                            return session.isGroupChat ? "\(session.speakingMode.displayTitle) · \(alive) 活" : "场景与状态"
+                                            if session.isGroupChat {
+                                                let alive = session.sessionCharacters.filter { $0.isActive && $0.status == .alive }.count
+                                                return "\(session.narrativePOV == .firstPerson ? "第一人称" : "限知") · \(alive) 活"
+                                            }
+                                            return session.narrativePOV.displayTitle
                                         }()
                                     ) {
                                         activeSheet = .groupDirectorControl
@@ -1504,6 +1507,18 @@ private struct SessionGroupDirectorSheet: View {
                 let groupChars = store.characters(for: session)
 
                 Form {
+                    Section {
+                        Picker("叙事人称模式", selection: $store.workspace.sessions[idx].narrativePOV) {
+                            ForEach(NarrativePOV.allCases, id: \.self) { pov in
+                                Text(pov.displayTitle).tag(pov)
+                            }
+                        }
+                    } header: {
+                        Text("角色代入人称（单聊与群聊通用）")
+                    } footer: {
+                        Text("默认「第一人称（我 / 你）」会在系统指令最顶部与回复末尾双向强制锁定，即使角色卡开场白或预设是第三人称，也会强行让角色以「我」自称、「你」称呼玩家，杜绝第三人称旁白感。")
+                    }
+
                     Section {
                         Picker("发言驱动模式", selection: $store.workspace.sessions[idx].speakingMode) {
                             ForEach(GroupSpeakingMode.allCases, id: \.self) { mode in

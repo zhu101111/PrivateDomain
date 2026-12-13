@@ -899,4 +899,68 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(map[root.id], session.siblingBranches(of: b1.id).map(\.id))
         XCTAssertEqual(map[root.id]?.count, 2)
     }
+
+    func testNarrativePOVFirstPersonOverridesThirdPersonPresetAndEscapedNewlines() {
+        let ws = SampleDataFactory.makeInitialWorkspace()
+        let alice = ws.characters[0]
+        let bob = ws.characters[1]
+        let persona = ws.personas[0]
+        let preset = ws.presets[0]
+
+        // Default POV MUST be .firstPerson ("我 / 你") in both Single & Group chat
+        var single = ChatSession(title: "第一人称单聊", characterIds: [alice.id], isGroupChat: false, chatMode: .single)
+        XCTAssertEqual(single.narrativePOV, .firstPerson)
+        single.appendTreeMessage(ChatMessage(role: .user, senderName: persona.name, content: "你好"))
+
+        let singleProj = ContextProjector.project(
+            session: single,
+            targetCharacter: alice,
+            groupCharacters: [alice],
+            persona: persona,
+            preset: preset,
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+        XCTAssertTrue(singleProj.messages.first?.content.contains("第一人称强制铁律") == true)
+        XCTAssertTrue(singleProj.messages.last?.content.contains("【强制第一人称】") == true)
+
+        // Switching to .thirdPersonLimited removes the first-person override cleanly
+        single.narrativePOV = .thirdPersonLimited
+        let thirdProj = ContextProjector.project(
+            session: single,
+            targetCharacter: alice,
+            groupCharacters: [alice],
+            persona: persona,
+            preset: preset,
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+        XCTAssertTrue(thirdProj.messages.first?.content.contains("第三人称限知") == true)
+        XCTAssertFalse(thirdProj.messages.last?.content.contains("【强制第一人称】") == true)
+
+        // Group chat first-person distinguishes self ("我") from other group members
+        var group = ChatSession(title: "第一人称群聊", characterIds: [alice.id, bob.id], isGroupChat: true, chatMode: .group)
+        group.appendTreeMessage(ChatMessage(role: .user, senderName: persona.name, content: "走吧", visibleTo: ["user", alice.id.uuidString, bob.id.uuidString]))
+        let groupProj = ContextProjector.project(
+            session: group,
+            targetCharacter: alice,
+            groupCharacters: [alice, bob],
+            persona: persona,
+            preset: preset,
+            lorebooks: [],
+            regexScripts: [],
+            globalVariables: [:]
+        )
+        XCTAssertTrue(groupProj.messages.first?.content.contains("唯独描写你自己") == true)
+        XCTAssertTrue(groupProj.messages.last?.content.contains("【强制第一人称】") == true)
+
+        // Non-script regex with double-escaped \n renders real newlines
+        let mdRegex = RegexScript(scriptName: "状态栏换行", findRegex: "\\[BAR\\]", replaceString: "\\n### 状态\\n正常", placement: [.aiOutput], markdownOnly: true)
+        var ctx = MacroContext(charName: alice.displayName, userName: persona.name)
+        let out = RegexEngine.apply([mdRegex], to: "正文[BAR]", placement: .aiOutput, forPrompt: false, macroContext: &ctx)
+        XCTAssertFalse(out.contains("\\n"))
+        XCTAssertTrue(out.contains("\n### 状态\n正常"))
+    }
 }

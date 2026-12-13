@@ -61,6 +61,20 @@ enum GroupSpeakingMode: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
+enum NarrativePOV: String, Codable, CaseIterable, Hashable, Sendable {
+    case firstPerson = "first_person"
+    case thirdPersonLimited = "third_person_limited"
+    case followPreset = "follow_preset"
+
+    var displayTitle: String {
+        switch self {
+        case .firstPerson: return "第一人称（我 / 你）"
+        case .thirdPersonLimited: return "第三人称限知（她 / 他）"
+        case .followPreset: return "跟随角色卡/预设"
+        }
+    }
+}
+
 struct CharacterRuntimeSnapshot: Codable, Hashable, Sendable {
     var status: CharacterLifeStatus
     var currentScene: String
@@ -490,6 +504,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var isGroupChat: Bool
     var chatMode: ChatMode
     var speakingMode: GroupSpeakingMode
+    var narrativePOV: NarrativePOV
     var maxAutoTurns: Int
     var directorConnectionId: UUID?
     var userCurrentScene: String
@@ -538,6 +553,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         isGroupChat: Bool = false,
         chatMode: ChatMode? = nil,
         speakingMode: GroupSpeakingMode = .directorAuto,
+        narrativePOV: NarrativePOV = .firstPerson,
         maxAutoTurns: Int = 3,
         directorConnectionId: UUID? = nil,
         userCurrentScene: String = "default",
@@ -586,6 +602,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.isGroupChat = resolvedGroup
         self.chatMode = chatMode ?? (resolvedGroup ? .group : .single)
         self.speakingMode = speakingMode
+        self.narrativePOV = narrativePOV
         self.maxAutoTurns = max(1, min(10, maxAutoTurns))
         self.directorConnectionId = directorConnectionId
         let resolvedScene = userCurrentScene.isEmpty ? "default" : userCurrentScene
@@ -642,6 +659,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.isGroupChat = decodedGroup
         self.chatMode = try c.decodeIfPresent(ChatMode.self, forKey: .chatMode) ?? (decodedGroup ? .group : .single)
         self.speakingMode = try c.decodeIfPresent(GroupSpeakingMode.self, forKey: .speakingMode) ?? .directorAuto
+        self.narrativePOV = try c.decodeIfPresent(NarrativePOV.self, forKey: .narrativePOV) ?? .firstPerson
         self.maxAutoTurns = max(1, min(10, try c.decodeIfPresent(Int.self, forKey: .maxAutoTurns) ?? 3))
         self.directorConnectionId = try c.decodeIfPresent(UUID.self, forKey: .directorConnectionId)
         self.userCurrentScene = try c.decodeIfPresent(String.self, forKey: .userCurrentScene) ?? "default"
