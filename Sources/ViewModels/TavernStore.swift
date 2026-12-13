@@ -23,6 +23,8 @@ struct DefaultRewindExternalCleanupHook: RewindExternalCleanupHook {
 final class TavernStore: ObservableObject {
     @Published var workspace: TavernWorkspaceData
     @Published var isLoaded: Bool = false
+    // A session can still be busy with the director after its story has finished.
+    @Published private(set) var streamingMessageIDs: [UUID: UUID] = [:]
     @Published var isGeneratingSessionIds: Set<UUID> = []
     @Published var autoContinueProgressBySession: [UUID: AutoContinueProgress] = [:]
     @Published var directorStatusBySession: [UUID: String] = [:]
@@ -206,17 +208,15 @@ final class TavernStore: ObservableObject {
         let trimmed = statDataJSON.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        guard let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == messageId }),
+              workspace.sessions[sIdx].messages[mIdx].stateSnapshot?.chatVariables["stat_data"] != trimmed else { return }
         if workspace.sessions[sIdx].chatVariables["stat_data"] != trimmed {
             workspace.sessions[sIdx].chatVariables["stat_data"] = trimmed
         }
-        if let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == messageId }) {
-            if workspace.sessions[sIdx].messages[mIdx].stateSnapshot == nil {
-                workspace.sessions[sIdx].messages[mIdx].stateSnapshot = workspace.sessions[sIdx].captureCurrentStateSnapshot()
-            }
-            workspace.sessions[sIdx].messages[mIdx].stateSnapshot?.chatVariables["stat_data"] = trimmed
-        }
-        displayCacheEpoch &+= 1
-        displayRenderCache.removeAll(keepingCapacity: true)
+        var snapshot = workspace.sessions[sIdx].messages[mIdx].stateSnapshot ?? workspace.sessions[sIdx].captureCurrentStateSnapshot()
+        snapshot.chatVariables["stat_data"] = trimmed
+        workspace.sessions[sIdx].messages[mIdx].stateSnapshot = snapshot
+        // The display key already includes the effective chat variables.
         scheduleSave()
     }
 
@@ -507,7 +507,11 @@ final class TavernStore: ObservableObject {
             : (message.speakerCharacterId ?? session.primaryCharacterId)
 
         let effectiveVars = message.stateSnapshot?.chatVariables ?? session.chatVariables
-        let cacheKey = "\(displayCacheEpoch)|\(session.id.uuidString)|\(message.id.uuidString)|\(message.currentSwipeIndex)|\(message.content.hashValue)|\(depthFromBottom)|\(speakerId?.uuidString ?? "g")|\(session.attachedRegexIds?.hashValue ?? 0)|\(effectiveVars.hashValue)"
+        // Unbounded display rules yield the same output when a new message shifts every depth.
+        let renderDepth = workspace.regexScripts.contains {
+            !$0.disabled && (!$0.promptOnly || $0.markdownOnly) && ($0.minDepth != nil || $0.maxDepth != nil)
+        } ? depthFromBottom : 0
+        let cacheKey = "\(displayCacheEpoch)|\(session.id.uuidString)|\(message.id.uuidString)|\(message.currentSwipeIndex)|\(message.content.hashValue)|\(renderDepth)|\(speakerId?.uuidString ?? "g")|\(session.attachedRegexIds?.hashValue ?? 0)|\(effectiveVars.hashValue)"
         if let cached = displayRenderCache[cacheKey] {
             return cached
         }
@@ -1781,6 +1785,7 @@ final class TavernStore: ObservableObject {
     func stopGeneration(for sessionId: UUID) {
         generationTasks[sessionId]?.cancel()
         generationTasks[sessionId] = nil
+        if streamingMessageIDs[sessionId] != nil { streamingMessageIDs.removeValue(forKey: sessionId) }
         isGeneratingSessionIds.remove(sessionId)
         autoContinueProgressBySession.removeValue(forKey: sessionId)
         directorStatusBySession.removeValue(forKey: sessionId)
@@ -2113,6 +2118,7 @@ final class TavernStore: ObservableObject {
         lastEstimatedTokensBySession[sessionId] = assembled.estimatedPromptTokens
         lastHistoryCoverageBySession[sessionId] = (assembled.includedHistoryCount, assembled.totalHistoryCount)
         lastLoreCountBySession[sessionId] = assembled.triggeredLorebookCount
+        streamingMessageIDs[sessionId] = targetMessageId
         isGeneratingSessionIds.insert(sessionId)
 
         let svc = self.storage
@@ -2262,9 +2268,11 @@ final class TavernStore: ObservableObject {
 
                             if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
                                let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
-                                self.workspace.sessions[liveSIdx].messages[liveMIdx].content = mergedVisible
-                                self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = mergedReasoning
-                                self.workspace.sessions[liveSIdx].messages[liveMIdx].privateThought = mergedThought
+                                var reply = self.workspace.sessions[liveSIdx].messages[liveMIdx]
+                                reply.content = mergedVisible
+                                reply.reasoning = mergedReasoning
+                                reply.privateThought = mergedThought
+                                self.workspace.sessions[liveSIdx].messages[liveMIdx] = reply
                             }
                             if targetMinChars > 0 {
                                 self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
@@ -2301,9 +2309,11 @@ final class TavernStore: ObservableObject {
                         accumulatedPrivateThought = finalMergedThought
                         if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
                            let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
-                            self.workspace.sessions[liveSIdx].messages[liveMIdx].content = finalMergedVisible
-                            self.workspace.sessions[liveSIdx].messages[liveMIdx].reasoning = finalMergedReasoning
-                            self.workspace.sessions[liveSIdx].messages[liveMIdx].privateThought = finalMergedThought
+                            var reply = self.workspace.sessions[liveSIdx].messages[liveMIdx]
+                            reply.content = finalMergedVisible
+                            reply.reasoning = finalMergedReasoning
+                            reply.privateThought = finalMergedThought
+                            self.workspace.sessions[liveSIdx].messages[liveMIdx] = reply
                         }
                         roundSucceeded = true
                         let lowerFR = roundFinishReason?.lowercased() ?? ""
@@ -2371,6 +2381,11 @@ final class TavernStore: ObservableObject {
                     self.workspace.sessions[liveSIdx].messages[liveMIdx].stateSnapshot = self.workspace.sessions[liveSIdx].captureCurrentStateSnapshot()
                     self.workspace.sessions[liveSIdx].updatedAt = Date()
                     self.scheduleSave()
+
+                    if self.streamingMessageIDs[sessionId] == targetMessageId {
+                        self.streamingMessageIDs.removeValue(forKey: sessionId)
+                        self.autoContinueProgressBySession.removeValue(forKey: sessionId)
+                    }
 
                     // Stage 2 (Optional): Post-story fallback HTML Renderer (skipped when Pre-Director already rendered HTML for this turn!)
                     let passesLocalGate = !hasStatusBar &&
@@ -2447,6 +2462,7 @@ final class TavernStore: ObservableObject {
                                     content: "[客观视觉画面已呈现。请严格对齐上方【客观画面与空间信息】中的时间/布局/位置/菜单等视角事实，紧接上文自然继续写故事，严禁重复已写内容，也不要输出任何 HTML 标签。]"
                                 ))
 
+                                self.streamingMessageIDs[sessionId] = targetMessageId
                                 let storyPrefix = finalVisible
                                 var contRaw = ""
                                 for conn in candidateConnections {
@@ -2459,16 +2475,26 @@ final class TavernStore: ObservableObject {
                                         imageBase64Lookup: { _ in nil }
                                     )
                                     do {
-                                        for try await delta in contStream {
-                                            if Task.isCancelled { break }
-                                            contRaw += delta.contentDelta
+                                        var lastFlush: CFAbsoluteTime = 0
+                                        @MainActor func flushContinuation() {
                                             let ext = RegexEngine.extractThinking(from: contRaw)
                                             let combined = AutoContinueMerger.merge(existing: storyPrefix, continuation: ext.visibleContent)
                                             if let sIdx3 = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
-                                               let mIdx3 = self.workspace.sessions[sIdx3].messages.firstIndex(where: { $0.id == targetMessageId }) {
+                                               let mIdx3 = self.workspace.sessions[sIdx3].messages.firstIndex(where: { $0.id == targetMessageId }),
+                                               self.workspace.sessions[sIdx3].messages[mIdx3].content != combined {
                                                 self.workspace.sessions[sIdx3].messages[mIdx3].content = combined
                                             }
                                         }
+                                        for try await delta in contStream {
+                                            if Task.isCancelled { break }
+                                            guard !delta.contentDelta.isEmpty else { continue }
+                                            contRaw += delta.contentDelta
+                                            let now = CFAbsoluteTimeGetCurrent()
+                                            guard now - lastFlush >= 0.08 else { continue }
+                                            lastFlush = now
+                                            flushContinuation()
+                                        }
+                                        if !Task.isCancelled { flushContinuation() }
                                         self.scheduleSave()
                                         break
                                     } catch {
@@ -2479,6 +2505,9 @@ final class TavernStore: ObservableObject {
                         }
                     }
 
+                    if self.streamingMessageIDs[sessionId] == targetMessageId {
+                        self.streamingMessageIDs.removeValue(forKey: sessionId)
+                    }
                     // Stage 4 (Group Chat): Director state settlement & bounded auto-turn routing
                     if isGroup && !Task.isCancelled,
                        let liveIdx4 = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
@@ -2541,6 +2570,10 @@ final class TavernStore: ObservableObject {
                 }
             }
 
+            if Task.isCancelled { return }
+            if self.streamingMessageIDs[sessionId] == targetMessageId {
+                self.streamingMessageIDs.removeValue(forKey: sessionId)
+            }
             self.isGeneratingSessionIds.remove(sessionId)
             self.autoContinueProgressBySession.removeValue(forKey: sessionId)
             self.directorStatusBySession.removeValue(forKey: sessionId)

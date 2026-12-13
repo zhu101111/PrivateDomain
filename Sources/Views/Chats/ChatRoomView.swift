@@ -80,7 +80,8 @@ struct ChatRoomView: View {
                                         let depthFromBottom = max(0, totalBranchCount - 1 - globalIdx)
                                         let speakerCard = store.character(for: msg.speakerCharacterId ?? session.primaryCharacterId)
                                         let siblingIds = siblingMap[msg.parentId] ?? [msg.id]
-                                        let displayText = (isGenerating && isLastAssistant)
+                                        let streaming = store.streamingMessageIDs[sessionId] == msg.id
+                                        let displayText = streaming
                                             ? RegexEngine.storyDisplay(msg.content)
                                             : store.renderedDisplayContent(for: msg, in: session, depthFromBottom: depthFromBottom)
                                         MessageBubbleView(
@@ -94,12 +95,13 @@ struct ChatRoomView: View {
                                             chatVariables: msg.stateSnapshot?.chatVariables ?? session.chatVariables,
                                             messageFloorIndex: globalIdx,
                                             lastMessageFloorIndex: max(0, totalBranchCount - 1),
-                                            autoContinueProgress: store.autoContinueProgressBySession[sessionId],
+                                            autoContinueProgress: isLastAssistant ? store.autoContinueProgressBySession[sessionId] : nil,
                                             isGroupChat: isGroup,
                                             totalGroupParticipants: groupChars.count,
                                             siblingBranchIds: siblingIds,
                                             isLastAssistant: isLastAssistant,
-                                            isGenerating: isGenerating,
+                                            isGenerating: isLastAssistant && isGenerating,
+                                            isStreaming: streaming,
                                             autoCollapseThinking: store.workspace.autoCollapseThinking,
                                             isHighlighted: highlightedMessageId == msg.id,
                                             onSwipe: { delta in
@@ -145,6 +147,7 @@ struct ChatRoomView: View {
                                                 store.applyInteractiveStatDataWrite(in: sessionId, messageId: msg.id, statDataJSON: statJSON)
                                             }
                                         )
+                                        .equatable()
                                         .id(msg.id)
                                     }
                                     Color.clear.frame(height: 18).id("bottom_anchor")

@@ -1,7 +1,22 @@
 import SwiftUI
 import UIKit
 
-struct MessageBubbleView: View {
+struct MessageBubbleView: View, Equatable {
+    // Actions target the same stable session/message IDs. Only redraw changed bubble inputs.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.message == rhs.message, lhs.renderedDisplayContent == rhs.renderedDisplayContent,
+              lhs.avatarFileName == rhs.avatarFileName, lhs.theme == rhs.theme,
+              lhs.fontScale == rhs.fontScale, lhs.useListStyle == rhs.useListStyle,
+              lhs.enableRichHTMLRendering == rhs.enableRichHTMLRendering,
+              lhs.chatVariables == rhs.chatVariables, lhs.messageFloorIndex == rhs.messageFloorIndex,
+              lhs.lastMessageFloorIndex == rhs.lastMessageFloorIndex else { return false }
+        return lhs.autoContinueProgress == rhs.autoContinueProgress && lhs.isGroupChat == rhs.isGroupChat
+            && lhs.totalGroupParticipants == rhs.totalGroupParticipants && lhs.siblingBranchIds == rhs.siblingBranchIds
+            && lhs.isLastAssistant == rhs.isLastAssistant && lhs.isGenerating == rhs.isGenerating
+            && lhs.isStreaming == rhs.isStreaming && lhs.autoCollapseThinking == rhs.autoCollapseThinking
+            && lhs.isHighlighted == rhs.isHighlighted
+    }
+
     let message: ChatMessage
     var renderedDisplayContent: String? = nil
     let avatarFileName: String?
@@ -18,6 +33,7 @@ struct MessageBubbleView: View {
     var siblingBranchIds: [UUID] = []
     let isLastAssistant: Bool
     let isGenerating: Bool
+    let isStreaming: Bool
     let autoCollapseThinking: Bool
     var isHighlighted: Bool = false
 
@@ -137,7 +153,7 @@ struct MessageBubbleView: View {
                         imageStrip
                     }
 
-                    if displayedText.isEmpty && isGenerating && isLastAssistant {
+                    if displayedText.isEmpty && isStreaming {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .scaleEffect(0.75)
@@ -146,7 +162,12 @@ struct MessageBubbleView: View {
                                 .font(.footnote)
                                 .foregroundColor(textColor.opacity(0.68))
                         }
-                    } else if enableRichHTMLRendering && !(isGenerating && isLastAssistant) && AutoContinueMerger.requiresRichHTMLRendering(displayedText) {
+                    } else if isStreaming {
+                        Text(verbatim: displayedText)
+                            .font(.system(size: resolvedFontSize))
+                            .foregroundColor(textColor)
+                            .lineSpacing(theme.lineSpacing)
+                    } else if enableRichHTMLRendering && AutoContinueMerger.requiresRichHTMLRendering(displayedText) {
                         RichMessageWebView(
                             content: displayedText,
                             textHex: isUser ? theme.userTextHex : theme.assistantTextHex,

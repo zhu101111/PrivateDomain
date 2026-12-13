@@ -130,12 +130,24 @@ struct RichMessageWebView: UIViewRepresentable {
         return webView
     }
 
+    // Only last-floor-aware cards need to re-run their startup scripts on a new message.
+    static func dependsOnLastFloor(_ content: String) -> Bool {
+        content.contains("getLastMessageId") || content.contains("pdLastFloorId")
+            || content.contains("lastFloorId") || content.localizedCaseInsensitiveContains("<script src")
+    }
+
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.cacheKey = heightCacheKey
         context.coordinator.onStatDataWrite = onStatDataWrite
-        let signature = "\(content.hashValue)#\(textHex)#\(accentHex)#\(Int(fontSize * 10))#\(customCSS.hashValue)#\(chatVariables.hashValue)#\(messageFloorIndex)#\(lastMessageFloorIndex)"
-        guard context.coordinator.lastSignature != signature else { return }
-        context.coordinator.lastSignature = signature
+        let signature = "\(content.hashValue)#\(textHex)#\(accentHex)#\(fontSize)#\(lineSpacing)#\(customCSS.hashValue)#\(chatVariables.hashValue)#\(messageFloorIndex)#\(messageSenderName)"
+        let coordinator = context.coordinator
+        if coordinator.lastSignature == signature {
+            guard coordinator.lastFloor != lastMessageFloorIndex else { return }
+            coordinator.lastFloor = lastMessageFloorIndex
+            guard Self.dependsOnLastFloor(content) else { return }
+        }
+        coordinator.lastSignature = signature
+        coordinator.lastFloor = lastMessageFloorIndex
 
         let html = Self.buildHTMLDocument(
             rawContent: content,
@@ -164,6 +176,7 @@ struct RichMessageWebView: UIViewRepresentable {
         var cacheKey: String
         var onStatDataWrite: ((String) -> Void)?
         var lastSignature: String = ""
+        var lastFloor = -1
 
         init(measuredHeight: Binding<CGFloat>, cacheKey: String, onStatDataWrite: ((String) -> Void)?) {
             self._measuredHeight = measuredHeight
@@ -765,7 +778,6 @@ struct RichMessageWebView: UIViewRepresentable {
             return "{}"
         }()
         let bridgeSource = buildTavernBridgeSource()
-        let jsonEncodedBridgeSource = encodeJSONString(bridgeSource)
         let lineHeight = max(1.35, (fontSize + lineSpacing) / max(10, fontSize))
 
         return """
@@ -926,10 +938,11 @@ struct RichMessageWebView: UIViewRepresentable {
           const pdFloorId = \(messageFloorIndex);
           const pdLastFloorId = \(lastMessageFloorIndex);
           const pdSenderName = \(jsonEncodedSender);
-          const pdBridgeSource = \(jsonEncodedBridgeSource);
+          const pdInstallBridge = \(bridgeSource);
+          const pdBridgeSource = '(' + pdInstallBridge.toString() + ')';
 
-          // Initialize full TavernHelper / MVU bridge on host window
-          \(bridgeSource)({
+          // Reuse the parsed bridge for the host and serialize it only once for children.
+          pdInstallBridge({
             vars: pdChatVariables,
             raw: raw,
             floorId: pdFloorId,
@@ -1138,12 +1151,15 @@ struct RichMessageWebView: UIViewRepresentable {
             return html;
           }
 
+          let lastReportedHeight = 0;
           function reportHeight() {
             const root = document.getElementById('root');
             if (!root) return;
             // Measure #root directly (NOT document.body.scrollHeight) so collapsing panels/iframes shrink cleanly!
             const h = Math.ceil(Math.max(root.getBoundingClientRect().height, root.offsetHeight));
+            if (h === lastReportedHeight) return;
             if (h > 0 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.heightUpdate) {
+              lastReportedHeight = h;
               window.webkit.messageHandlers.heightUpdate.postMessage(h);
             }
           }
@@ -1249,14 +1265,11 @@ struct RichMessageWebView: UIViewRepresentable {
           }
 
           reportHeight();
-          setTimeout(reportHeight, 80);
-          setTimeout(reportHeight, 260);
-          setTimeout(reportHeight, 650);
           if (typeof ResizeObserver !== 'undefined') {
-            new ResizeObserver(reportHeight).observe(document.getElementById('root'));
-          }
-          if (typeof MutationObserver !== 'undefined') {
-            new MutationObserver(reportHeight).observe(document.getElementById('root'), { childList: true, subtree: true, characterData: true });
+            new ResizeObserver(reportHeight).observe(rootEl);
+          } else {
+            new MutationObserver(reportHeight).observe(rootEl, { childList: true, subtree: true, characterData: true });
+            window.addEventListener('load', reportHeight);
           }
           document.addEventListener('toggle', reportHeight, true);
           document.addEventListener('transitionend', reportHeight, true);

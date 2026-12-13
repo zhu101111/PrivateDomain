@@ -1013,6 +1013,27 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(userMsg.content, "我走进酒馆，用html画个酒单，问她推荐什么。")
     }
 
+    func testCardReloadDependenciesAndSingleBridge() {
+        XCTAssertFalse(RichMessageWebView.dependsOnLastFloor("<details>状态</details>"))
+        XCTAssertTrue(RichMessageWebView.dependsOnLastFloor("<script>getLastMessageId()</script>"))
+        XCTAssertTrue(RichMessageWebView.dependsOnLastFloor("<script src='card.js'></script>"))
+        let page = RichMessageWebView.buildHTMLDocument(rawContent: "文本", textHex: "#eee",
+            accentHex: "#ccc", fontSize: 16, lineSpacing: 4, customCSS: "")
+        XCTAssertEqual(page.components(separatedBy: "function initPrivateDomainTavernBridge").count, 2)
+        XCTAssertTrue(page.contains("h === lastReportedHeight"))
+    }
+
+    func testStreamingPlainAndTaggedTextAgree() {
+        let text = String(repeating: "雨声渐远。", count: 10000)
+        let plain = RegexEngine.extractThinking(from: text, externalReasoning: "推演")
+        XCTAssertEqual(plain.visibleContent, text)
+        XCTAssertEqual(plain.thinking, "推演")
+        let tagged = RegexEngine.extractThinking(from: "<think>推演</think>" + text)
+        XCTAssertEqual(tagged.visibleContent, plain.visibleContent)
+        XCTAssertEqual(tagged.thinking, plain.thinking)
+        XCTAssertEqual(RegexEngine.storyDisplay(text + "<update>隐藏"), text)
+    }
+
     func testRichMessageWebViewIncludesRecursiveExpansionAndTavernBridge() {
         let htmlDoc = RichMessageWebView.buildHTMLDocument(
             rawContent: "<div><style>.x{color:gold;}</style><script>const v = getVariables();</script><span>OK</span></div>",

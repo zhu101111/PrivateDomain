@@ -151,6 +151,7 @@ enum RegexEngine {
     /// Extracts `<think>/<thinking>` (reasoning model CoT) separately from `<thought>/<inner_thought>` (in-character private monologue).
     // Display only. Keep original updates intact for MVU, history and card regexes.
     static func storyDisplay(_ raw: String, reasoning: Bool = false) -> String {
+        guard raw.contains("<") else { return raw.trimmingCharacters(in: .whitespacesAndNewlines) }
         let tags = reasoning ? "output|update_?variable|update|update_?analysis|json_?patch" : "update_?variable|update|update_?analysis|json_?patch"
         let pattern = #"(<script\b[^>]*>[\s\S]*?</script\s*>|<style\b[^>]*>[\s\S]*?</style\s*>)|<(\#(tags))\b[^>]*>[\s\S]*?(?:</\2\s*>|\z)|</?(?:output|update_?variable|update|update_?analysis|json_?patch|StatusPlaceHolderImpl)\s*/?>|</?(?:out(?:p(?:u(?:t)?)?)?|up[a-z_]*|json[a-z_]*|status[a-z_]*)\z"#
         guard let regex = CompiledRegexCache.shared.regex(pattern: pattern, options: [.caseInsensitive]) else { return raw }
@@ -166,11 +167,15 @@ enum RegexEngine {
             collectedThinking.append(trimmedExternal)
         }
 
+        guard rawText.contains("<") else {
+            return ThinkingExtraction(thinking: trimmedExternal, privateThought: "",
+                visibleContent: rawText.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
         var visible = rawText
 
         // 1. Model CoT reasoning (<think> / <thinking>)
         let closedThinkPattern = "<(?:think|thinking)>([\\s\\S]*?)</(?:think|thinking)>"
-        if let regex = try? NSRegularExpression(pattern: closedThinkPattern, options: [.caseInsensitive]) {
+        if let regex = CompiledRegexCache.shared.regex(pattern: closedThinkPattern, options: [.caseInsensitive]) {
             let ns = visible as NSString
             let matches = regex.matches(in: visible, options: [], range: NSRange(location: 0, length: ns.length))
             for m in matches {
@@ -180,7 +185,7 @@ enum RegexEngine {
             visible = regex.stringByReplacingMatches(in: visible, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "")
         }
         let openThinkPattern = "<(?:think|thinking)>([\\s\\S]*)$"
-        if let openRegex = try? NSRegularExpression(pattern: openThinkPattern, options: [.caseInsensitive]) {
+        if let openRegex = CompiledRegexCache.shared.regex(pattern: openThinkPattern, options: [.caseInsensitive]) {
             let ns = visible as NSString
             if let m = openRegex.firstMatch(in: visible, options: [], range: NSRange(location: 0, length: ns.length)) {
                 let inner = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -191,7 +196,7 @@ enum RegexEngine {
 
         // 2. Character private monologue (<thought> / <inner_thought>) isolated per character in group chat
         let closedThoughtPattern = "<(?:thought|inner_thought)>([\\s\\S]*?)</(?:thought|inner_thought)>"
-        if let regex = try? NSRegularExpression(pattern: closedThoughtPattern, options: [.caseInsensitive]) {
+        if let regex = CompiledRegexCache.shared.regex(pattern: closedThoughtPattern, options: [.caseInsensitive]) {
             let ns = visible as NSString
             let matches = regex.matches(in: visible, options: [], range: NSRange(location: 0, length: ns.length))
             for m in matches {
@@ -201,7 +206,7 @@ enum RegexEngine {
             visible = regex.stringByReplacingMatches(in: visible, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "")
         }
         let openThoughtPattern = "<(?:thought|inner_thought)>([\\s\\S]*)$"
-        if let openRegex = try? NSRegularExpression(pattern: openThoughtPattern, options: [.caseInsensitive]) {
+        if let openRegex = CompiledRegexCache.shared.regex(pattern: openThoughtPattern, options: [.caseInsensitive]) {
             let ns = visible as NSString
             if let m = openRegex.firstMatch(in: visible, options: [], range: NSRange(location: 0, length: ns.length)) {
                 let inner = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
