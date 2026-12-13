@@ -507,6 +507,8 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var narrativePOV: NarrativePOV
     var maxAutoTurns: Int
     var directorConnectionId: UUID?
+    var godMode = false
+    var observing: Bool { godMode && (isGroupChat || chatMode == .group || characterIds.count > 1) }
     var userCurrentScene: String
     var knownScenes: [String]
     var sessionCharacters: [SessionCharacterState]
@@ -661,6 +663,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.speakingMode = try c.decodeIfPresent(GroupSpeakingMode.self, forKey: .speakingMode) ?? .directorAuto
         self.narrativePOV = try c.decodeIfPresent(NarrativePOV.self, forKey: .narrativePOV) ?? .firstPerson
         self.maxAutoTurns = max(1, min(10, try c.decodeIfPresent(Int.self, forKey: .maxAutoTurns) ?? 3))
+        self.godMode = try c.decodeIfPresent(Bool.self, forKey: .godMode) ?? false
         self.directorConnectionId = try c.decodeIfPresent(UUID.self, forKey: .directorConnectionId)
         self.userCurrentScene = try c.decodeIfPresent(String.self, forKey: .userCurrentScene) ?? "default"
         self.knownScenes = try c.decodeIfPresent([String].self, forKey: .knownScenes) ?? ["default"]
@@ -927,7 +930,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     func sceneHeadcount(inScene scene: String? = nil) -> (characters: Int, includesUser: Bool, total: Int) {
         let target = scene ?? userCurrentScene
         let charCount = presentCharacters(inScene: target).count
-        let hasUser = (userCurrentScene == target && target != Self.offStageSceneId)
+        let hasUser = !observing && (userCurrentScene == target && target != Self.offStageSceneId)
         return (characters: charCount, includesUser: hasUser, total: charCount + (hasUser ? 1 : 0))
     }
 

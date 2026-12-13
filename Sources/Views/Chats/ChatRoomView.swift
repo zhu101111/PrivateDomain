@@ -210,8 +210,10 @@ struct ChatRoomView: View {
                             sessionId: sessionId,
                             theme: theme,
                             isGenerating: isGenerating,
-                            canContinueLast: branchMessages.last?.role == .assistant
+                            canContinueLast: branchMessages.last?.role == .assistant,
+                            groupSession: isGroup ? session : nil
                         )
+                        .id(sessionId)
                     }
                 }
                 .confirmationDialog(
@@ -291,7 +293,7 @@ struct ChatRoomView: View {
             if isGroup {
                 let headcount = session.sceneHeadcount()
                 let sceneLabel = ChatSession.displayName(forScene: session.userCurrentScene)
-                parts.append("\(sceneLabel) · 在场 \(headcount.total) 人（\(headcount.characters)角色+你） · \(session.speakingMode.displayTitle)")
+                parts.append(session.observing ? "\(sceneLabel) · 在场 \(headcount.total) 人 · 上帝模式" : "\(sceneLabel) · 在场 \(headcount.total) 人（\(headcount.characters)角色+你） · \(session.speakingMode.displayTitle)")
             } else if store.workspace.showTokenCounter {
                 parts.append(store.resolvedAPIDisplayLabel(for: session))
             }
@@ -517,6 +519,53 @@ private struct ChatFloatingComposerView: View {
     let theme: ChatTheme
     let isGenerating: Bool
     let canContinueLast: Bool
+    let groupSession: ChatSession?
+    @State private var directorDraft = ""
+    @State private var nextPerspective: Bool?
+    private var observing: Bool { nextPerspective ?? (groupSession?.observing == true) }
+
+    private func perspectiveControls(_ session: ChatSession) -> some View {
+        HStack {
+            Picker("群聊视角", selection: Binding(get: { observing }, set: {
+                isComposerFocused = false
+                if isGenerating {
+                    nextPerspective = $0
+                } else {
+                    nextPerspective = nil
+                    store.setGroupPerspective($0, in: sessionId)
+                }
+            })) {
+                Text("角色代入").tag(false)
+                Text("上帝模式").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: isGenerating) { busy in
+                if !busy, let mode = nextPerspective {
+                    store.setGroupPerspective(mode, in: sessionId)
+                    nextPerspective = nil
+                }
+            }
+            if observing {
+                Menu {
+                    ForEach(store.workspace.apiConnections) { connection in
+                        Button {
+                            if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
+                                store.workspace.sessions[idx].directorConnectionId = connection.id
+                                store.scheduleSave()
+                            }
+                        } label: {
+                            Text(connection.name + " · " + connection.modelName)
+                        }
+                    }
+                } label: {
+                    let selected = store.workspace.apiConnections.first { $0.id == session.directorConnectionId }
+                    Label(selected?.name ?? "选择导演", systemImage: "film")
+                        .font(.caption).lineLimit(1)
+                }
+                .disabled(isGenerating)
+            }
+        }.padding(.horizontal, 14)
+    }
 
     @State private var inputText: String = ""
     @State private var composerResetToken: Int = 0
@@ -527,10 +576,16 @@ private struct ChatFloatingComposerView: View {
     @State private var showingQuickPhrases: Bool = false
 
     var body: some View {
-        let canSend = !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImageData.isEmpty
+        let canSend = observing ? !directorDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImageData.isEmpty
 
         VStack(spacing: 8) {
-            if showingQuickPhrases && !store.workspace.quickPhrases.isEmpty {
+            if let session = groupSession {
+                perspectiveControls(session)
+                if isGenerating && observing != session.observing {
+                    Text("当前生成继续，下次发送使用新模式").font(.caption2).foregroundColor(.secondary)
+                }
+            }
+            if !observing && showingQuickPhrases && !store.workspace.quickPhrases.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(store.workspace.quickPhrases) { phrase in
@@ -559,7 +614,7 @@ private struct ChatFloatingComposerView: View {
                 }
             }
 
-            if !pendingImageData.isEmpty {
+            if !observing && !pendingImageData.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(pendingImageData.enumerated()), id: \.offset) { idx, data in
@@ -587,6 +642,7 @@ private struct ChatFloatingComposerView: View {
             }
 
             HStack(alignment: .bottom, spacing: 8) {
+                if !observing {
                 Menu {
                     Button {
                         showingPhotoPicker = true
@@ -617,8 +673,9 @@ private struct ChatFloatingComposerView: View {
                         .clipShape(Circle())
                 }
 
-                TextField("随便聊聊…", text: $inputText, axis: .vertical)
-                    .id(composerResetToken)
+                }
+                TextField(observing ? "仅发给导演，角色不会收到原文…" : "随便聊聊…", text: observing ? $directorDraft : $inputText, axis: .vertical)
+                    .id(observing ? -1 : composerResetToken)
                     .focused($isComposerFocused)
                     .lineLimit(1...5)
                     .font(.system(size: 15.5))
@@ -639,6 +696,13 @@ private struct ChatFloatingComposerView: View {
                     }
                 } else {
                     Button {
+                        if observing {
+                            if store.sendDirectorOrder(in: sessionId, text: directorDraft) {
+                                directorDraft = ""
+                                isComposerFocused = false
+                            }
+                            return
+                        }
                         let text = inputText
                         let imgs = pendingImageData
                         isComposerFocused = false

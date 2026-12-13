@@ -1295,6 +1295,61 @@ final class TavernStore: ObservableObject {
 
     // MARK: - Chat Messaging, Streaming, Smart Route Failover, Swipe, Continue, Group Director
 
+    func setGroupPerspective(_ observing: Bool, in sessionId: UUID) {
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+              !isGeneratingSessionIds.contains(sessionId) else { return }
+        workspace.sessions[idx].godMode = observing
+        scheduleSave()
+    }
+
+    // Private orders never enter the message tree, even temporarily.
+    func sendDirectorOrder(in sessionId: UUID, text: String) -> Bool {
+        let instruction = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !instruction.isEmpty, !isGeneratingSessionIds.contains(sessionId),
+              let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+              workspace.sessions[idx].observing else { return false }
+        workspace.sessions[idx].ensureTreeAndStatesInitialized()
+        let session = workspace.sessions[idx]
+        guard let id = session.directorConnectionId,
+              let connection = workspace.apiConnections.first(where: { $0.id == id }) else {
+            showToast("请先选择导演模型，指令未发送", isError: true)
+            return false
+        }
+        let cast = characters(for: session)
+        isGeneratingSessionIds.insert(sessionId)
+        directorStatusBySession[sessionId] = "导演正在安排场景…"
+        generationTasks[sessionId] = Task { [weak self] in
+            let result = await DirectorEngine.directScene(connection: connection, session: session,
+                characters: cast, instruction: instruction)
+            guard let self = self, !Task.isCancelled else { return }
+            self.isGeneratingSessionIds.remove(sessionId)
+            self.directorStatusBySession.removeValue(forKey: sessionId)
+            self.generationTasks[sessionId] = nil
+            guard let live = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+                  self.workspace.sessions[live].observing else { return }
+            guard let order = result,
+                  self.workspace.sessions[live].activeLeafMessageId == session.activeLeafMessageId,
+                  self.workspace.sessions[live].userCurrentScene == session.userCurrentScene,
+                  self.workspace.sessions[live].sessionCharacters == session.sessionCharacters else {
+                self.showToast("导演未返回可用事件或场景已变化，指令没有转发给角色", isError: true)
+                return
+            }
+            let scene = session.userCurrentScene
+            let event = ChatMessage(role: .system, senderId: "scene", senderName: "场景事件",
+                sceneId: scene, content: order.event, visibleTo: session.visibleParticipantIds(inScene: scene))
+            self.workspace.sessions[live].appendTreeMessage(event)
+            let next = GroupTurnGuard.applyDecision(order.decision, to: &self.workspace.sessions[live],
+                settledMessageId: event.id, characters: cast, activeScene: scene)
+            self.scheduleSave()
+            guard !order.decision.stopTurn else { return }
+            let speaker = next ?? self.resolveSpeaker(in: self.workspace.sessions[live], preferredId: nil, activeScene: scene)?.id
+            if let speaker = speaker {
+                self.generateAssistantReply(in: sessionId, mode: .newMessage, designatedSpeakerId: speaker, skipPostHTML: true)
+            }
+        }
+        return true
+    }
+
     func sendUserMessage(
         in sessionId: UUID,
         text: String,
@@ -1302,6 +1357,10 @@ final class TavernStore: ObservableObject {
         designatedSpeakerId: UUID? = nil
     ) {
         guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+        guard !workspace.sessions[idx].observing else {
+            showToast("上帝模式请从导演输入框发送", isError: true)
+            return
+        }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachedImageData.isEmpty else { return }
 
@@ -2056,7 +2115,7 @@ final class TavernStore: ObservableObject {
         case .newMessage:
             targetPrompt = autoTurnDepth == 0 ? userPromptText : ""
         case .continueMessage, .newSwipe:
-            targetPrompt = promptSession.activeBranchMessages().last(where: { $0.role == .user })?.content ?? ""
+            targetPrompt = promptSession.observing ? "" : (promptSession.activeBranchMessages().last(where: { $0.role == .user })?.content ?? "")
         }
         let requested = AutoContinueMerger.requestedTarget(targetPrompt)
         let configured = sessionSnapshot.targetMinWordCountOverride ?? (preset.autoContinueEnabled ? preset.targetMinWordCount : 0)
@@ -2307,7 +2366,7 @@ final class TavernStore: ObservableObject {
                     // Stage 2 (Optional): Post-story fallback HTML Renderer (skipped when Pre-Director already rendered HTML for this turn!)
                     let passesLocalGate = !MVUEngine.hasDisplayStatusBar(in: activeRegex) &&
                         (!htmlAutoPreFilterEnabled || AutoContinueMerger.shouldTriggerObjectiveVisualScene(finalVisible, userPromptText: latestUserTextForHTML))
-                    if !skipPostHTML, let htmlConn = htmlRendererConn, passesLocalGate, !Task.isCancelled, !finalVisible.isEmpty {
+                    if !sessionSnapshot.observing, !skipPostHTML, let htmlConn = htmlRendererConn, passesLocalGate, !Task.isCancelled, !finalVisible.isEmpty {
                         self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
                             currentRound: 1,
                             maxRounds: htmlTriggersStoryContinue ? 2 : 1,

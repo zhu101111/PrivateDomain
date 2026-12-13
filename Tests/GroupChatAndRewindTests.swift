@@ -32,6 +32,51 @@ private final class MockRewindCleanupHook: RewindExternalCleanupHook, @unchecked
 
 final class GroupChatAndRewindTests: XCTestCase {
 
+    func testGroupPerspectiveSwitchAndSave() throws {
+        let ws = SampleDataFactory.makeInitialWorkspace()
+        let cast = Array(ws.characters.prefix(2))
+        var session = ChatSession(title: "群聊", characterIds: cast.map(\.id), isGroupChat: true, chatMode: .group)
+        session.ensureTreeAndStatesInitialized()
+        XCTAssertTrue(session.sceneHeadcount().includesUser)
+        let count = session.sceneHeadcount().total
+        session.godMode = true
+        XCTAssertEqual(session.sceneHeadcount().total, count - 1)
+        let saved = try JSONEncoder().encode(session)
+        let restored = try JSONDecoder().decode(ChatSession.self, from: saved)
+        XCTAssertTrue(restored.observing)
+        let scene = ChatMessage(role: .system, senderId: "scene", senderName: "场景事件",
+            content: "窗外落下雨滴", visibleTo: [cast[0].id.uuidString])
+        session.appendTreeMessage(scene)
+        func prompt(_ card: CharacterCard, _ chat: ChatSession) -> String {
+            ContextProjector.project(session: chat, targetCharacter: card, groupCharacters: cast,
+                persona: UserPersona(name: "幕后身份765", description: "人设秘密456"),
+                preset: ws.presets[0], lorebooks: [], regexScripts: [], globalVariables: [:])
+                .messages.map(\.content).joined()
+        }
+        let observed = prompt(cast[0], session)
+        XCTAssertTrue(observed.contains("窗外落下雨滴"))
+        XCTAssertFalse(observed.contains("幕后身份765"))
+        XCTAssertFalse(observed.contains("人设秘密456"))
+        XCTAssertFalse(prompt(cast[1], session).contains("窗外落下雨滴"))
+        session.godMode = false
+        XCTAssertEqual(session.sceneHeadcount().total, count)
+        XCTAssertTrue(prompt(cast[0], session).contains("幕后身份765"))
+        XCTAssertEqual(session.messages.count, 1)
+    }
+
+    func testDirectorOrderFiltering() throws {
+        let secret = "暗号927安排暴雨"
+        XCTAssertNil(DirectorEngine.parseSceneOrder(#"{"scene_event":"暗号927安排暴雨"}"#, instruction: secret))
+        XCTAssertNil(DirectorEngine.parseSceneOrder(#"{"scene_event":"导演要求暴雨"}"#, instruction: secret))
+        XCTAssertNil(DirectorEngine.parseSceneOrder("{}", instruction: secret))
+        let response = #"{"scene_event":"雨点砸在窗上。","speaker_reason":"暗号927安排暴雨","scene_changes":[{"char_id":"user","new_scene":"门口"}],"visibility_overrides":["外人"]}"#
+        let order = try XCTUnwrap(DirectorEngine.parseSceneOrder(response, instruction: secret))
+        XCTAssertEqual(order.event, "雨点砸在窗上。")
+        XCTAssertTrue(order.decision.speakerReason.isEmpty)
+        XCTAssertTrue(order.decision.sceneChanges.isEmpty)
+        XCTAssertTrue(order.decision.visibilityOverrides.isEmpty)
+    }
+
     func testPhysicalVisibilityIsolationAcrossRooms() {
         let ws = SampleDataFactory.makeInitialWorkspace()
         let alice = ws.characters[0]

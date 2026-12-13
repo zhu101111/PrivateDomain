@@ -1613,11 +1613,11 @@ private struct SessionGroupDirectorSheet: View {
                                 Text("当前场景精确人数")
                                     .font(.subheadline.weight(.semibold))
                                 Spacer()
-                                Text("共 \(headcount.total) 人（\(headcount.characters) 角色 + 你）")
+                                Text(session.observing ? "共 \(headcount.total) 位角色" : "共 \(headcount.total) 人（\(headcount.characters) 角色 + 你）")
                                     .font(.caption.weight(.semibold))
                                     .foregroundColor(TavoPalette.champagne)
                             }
-                            Text("在场名单：你\(presentNames.isEmpty ? "（当前独自一人）" : "、" + presentNames.joined(separator: "、"))")
+                            Text(session.observing ? "在场名单：" + presentNames.joined(separator: "、") : "在场名单：你\(presentNames.isEmpty ? "（当前独自一人）" : "、" + presentNames.joined(separator: "、"))")
                                 .font(.caption)
                                 .foregroundColor(TavoPalette.textSecondary)
                             if !absentDescriptions.isEmpty {

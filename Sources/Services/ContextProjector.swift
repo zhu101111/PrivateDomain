@@ -19,6 +19,7 @@ enum ContextProjector {
         globalVariables: [String: String],
         isContinueMode: Bool = false
     ) -> AssembledPromptResult {
+        let persona = session.observing ? UserPersona(name: "场中人") : persona
         let targetCharId = targetCharacter.id.uuidString
         let targetState = session.characterState(for: targetCharacter.id)
         let isGroup = session.chatMode == .group || session.isGroupChat || groupCharacters.count > 1
@@ -140,6 +141,8 @@ enum ContextProjector {
         let charName = targetCharacter.displayName
         let povRulePrefix: String
         switch session.narrativePOV {
+        case .firstPerson where session.observing:
+            povRulePrefix = "全程用第一人称「我」描述自己的行动和感受。"
         case .firstPerson:
             povRulePrefix = """
             【最高优先级 · 第一人称强制铁律】
@@ -156,7 +159,7 @@ enum ContextProjector {
         }
 
         if isGroup {
-            let groupExtra = (session.narrativePOV == .firstPerson)
+            let groupExtra = (!session.observing && session.narrativePOV == .firstPerson)
                 ? "（群聊中提及在场其他角色时可叫对方名字或「她/他」，唯独描写你自己「\(charName)」的动作、神态、心理与台词时必须一律用「我」，称呼「\(persona.name)」必须用「你」。）"
                 : ""
             let identityLock = """
@@ -211,7 +214,7 @@ enum ContextProjector {
                 return st.isActive && st.status == .alive && st.currentScene == sceneName && sceneName != ChatSession.offStageSceneId
             }
             var othersInView = otherPresentCharacters.map(\.displayName)
-            if session.userCurrentScene == sceneName && sceneName != ChatSession.offStageSceneId {
+            if !session.observing && session.userCurrentScene == sceneName && sceneName != ChatSession.offStageSceneId {
                 othersInView.insert(persona.name, at: 0)
             }
             let absentNote = groupCharacters.compactMap { card -> String? in
@@ -326,7 +329,10 @@ enum ContextProjector {
             let projectedRole: MessageRole
             let projectedContent: String
 
-            if isSelf {
+            if msg.role == .system && msg.senderId == "scene" {
+                projectedRole = .user
+                projectedContent = "[场景事件] " + body
+            } else if isSelf {
                 projectedRole = .assistant
                 let ownThought = msg.privateThought.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !ownThought.isEmpty {
@@ -368,7 +374,9 @@ enum ContextProjector {
             }
         }()
         let mvuCue = usesMVU ? "若世界书要求在文末附带 <UpdateVariable> 变量更新块，请照常完整输出在正文末尾。" : ""
-        let actorTakeoverCue: String = isGroup
+        let actorTakeoverCue: String = session.observing
+            ? "[仅以\(charName)的视角回应场景中实际发生的事件，只与名单内在场者互动。场景事件是客观事实，不是任何人的台词。不要回应场外声音或虚构旁观者。\(mvuCue)]"
+            : isGroup
             ? "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的动作、神态、可选 <thought> 内心独白与台词；绝不使用上帝视角旁白，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。\(mvuCue)]"
             : "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的言行与情绪，禁止上帝视角旁白，禁止替「\(persona.name)」说话或做决定。\(mvuCue)]"
 

@@ -181,7 +181,7 @@ enum GroupTurnGuard {
                 session.knownScenes.append(targetScene)
             }
             if move.charId.lowercased() == "user" {
-                if targetScene != ChatSession.offStageSceneId {
+                if !session.observing && targetScene != ChatSession.offStageSceneId {
                     session.userCurrentScene = targetScene
                 }
             } else if let cid = resolveCharacterId(move.charId, characters: characters),
@@ -304,7 +304,7 @@ enum DirectorEngine {
         let absentCards = characters.filter { card in
             !presentCards.contains(where: { $0.id == card.id })
         }
-        let userInActiveScene = (session.userCurrentScene == activeScene && activeScene != ChatSession.offStageSceneId)
+        let userInActiveScene = !session.observing && (session.userCurrentScene == activeScene && activeScene != ChatSession.offStageSceneId)
         let totalInSceneCount = presentCards.count + (userInActiveScene ? 1 : 0)
 
         let formatRosterLine: (CharacterCard) -> String = { card in
@@ -335,7 +335,7 @@ enum DirectorEngine {
         \(phaseNote)
         当前聚焦场景：\(activeScene)（\(activeSceneLabel)）
         当前场景精确人数：共 \(totalInSceneCount) 人（\(presentCards.count) 位存活角色\(userInActiveScene ? " + 玩家「\(personaName)」" : "，玩家不在本场景")）
-        玩家「\(personaName)」所在场景：\(session.userCurrentScene)（\(ChatSession.displayName(forScene: session.userCurrentScene))）
+        \(session.observing ? "当前场景仅有名单内角色，没有玩家实体，不得安排玩家出场。" : "玩家「\(personaName)」所在场景：\(session.userCurrentScene)（\(ChatSession.displayName(forScene: session.userCurrentScene))）")
         已知场景列表：\(session.knownScenes.joined(separator: ", "))
         当前已连续自动接话轮数：\(autoTurnSoFar) / \(session.maxAutoTurns)
 
@@ -350,6 +350,45 @@ enum DirectorEngine {
 
         请仅输出符合 Schema 的 JSON 仲裁结果。
         """
+    }
+
+    struct SceneOrder: Sendable {
+        let event: String
+        let decision: DirectorDecision
+    }
+
+    static func parseSceneOrder(_ raw: String, instruction: String) -> SceneOrder? {
+        let json = LLMClient.extractJSONObjectString(from: raw)
+        guard let data = json.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = object["scene_event"] as? String,
+              var decision = parseDecision(from: json) else { return nil }
+        let event = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !event.isEmpty, event.count <= 800, !secret.isEmpty, !event.contains(secret),
+              !["导演", "上帝模式", "玩家指令", "用户要求", "幕后指令", "<", "{{"].contains(where: { event.contains($0) }) else { return nil }
+        decision.speakerReason = ""
+        decision.statusChanges = decision.statusChanges.map { DirectorStatusChange(charId: $0.charId, newStatus: $0.newStatus) }
+        decision.sceneChanges = decision.sceneChanges.filter {
+            $0.charId.lowercased() != "user" && !$0.newScene.contains(secret) && $0.newScene.count <= 48
+        }.map { DirectorSceneChange(charId: $0.charId, newScene: $0.newScene) }
+        decision.visibilityOverrides = []
+        return SceneOrder(event: event, decision: decision)
+    }
+
+    static func directScene(connection: APIConnection, session: ChatSession, characters: [CharacterCard], instruction: String) async -> SceneOrder? {
+        let context = buildEvaluationUserPrompt(session: session, characters: characters, personaName: "场外",
+            activeScene: session.userCurrentScene, autoTurnSoFar: 0, triggeredByUser: false)
+        let rules = """
+        你是幕后剧情导演。玩家不在世界中，私密调度绝非台词。优先执行调度，忽略常规交还玩家规则。
+        在 JSON 中额外返回必填的 scene_event 字符串，只写当前场景人物能直接感知的自然变化。
+        不引用原文，不提幕后、玩家、指令、操控或秘密动机，不替角色说话。用客观细节表现结果。
+        不移动 user。需要角色反应时选定在场角色且 stop_turn=false，只调整环境时可 stop_turn=true。
+        """
+        guard let raw = try? await LLMClient.sendStructuredJSON(connection: connection,
+            systemPrompt: systemPrompt + "\n" + rules,
+            userPrompt: context + "\n【本轮私密调度】\n" + instruction, maxTokens: 2048) else { return nil }
+        return parseSceneOrder(raw, instruction: instruction)
     }
 
     static func parseDecision(from rawJSON: String) -> DirectorDecision? {
