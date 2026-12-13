@@ -1012,4 +1012,15 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(decision?.suggestedNextSpeaker, xing.id.uuidString)
         XCTAssertTrue(decision?.speakerReason.contains("青蓝灯带耳机") == true)
     }
+
+    func testWebViewHeightCacheAndRealisticInitialEstimatePreventCollapseJump() {
+        let key = "test-height-\(UUID().uuidString)"
+        XCTAssertNil(WebViewHeightCache.shared.height(forKey: key))
+        WebViewHeightCache.shared.setHeight(642.0, forKey: key)
+        XCTAssertEqual(WebViewHeightCache.shared.height(forKey: key), 642.0)
+
+        let richReply = String(repeating: "这是一段较长的角色回复内容，用来验证切换 WebView 时不会塌缩到 44pt。\n", count: 10) + "<style>.card{color:gold;}</style><div>状态栏</div>"
+        let est = WebViewHeightCache.estimatedInitialHeight(for: richReply, fontSize: 15.5, lineSpacing: 6)
+        XCTAssertGreaterThan(est, 350)
+    }
 }

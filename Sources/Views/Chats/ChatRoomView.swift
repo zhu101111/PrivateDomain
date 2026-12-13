@@ -21,6 +21,8 @@ struct ChatRoomView: View {
     @State private var pendingRewind: PendingRewindRequest?
     @State private var previewGallery: (files: [String], index: Int)?
     @State private var bgImage: UIImage?
+    /// Windowed VStack avoids LazyVStack's notorious iOS upward-scroll jump-to-top bug while keeping long chats lightweight.
+    @State private var visibleMessageLimit: Int = 30
 
     private var session: ChatSession? {
         store.workspace.sessions.first(where: { $0.id == sessionId })
@@ -44,12 +46,38 @@ struct ChatRoomView: View {
                         minimalTopBar(session: session, theme: theme, isGroup: isGroup)
 
                         ScrollViewReader { proxy in
+                            let totalBranchCount = branchMessages.count
+                            let hiddenEarlierCount = max(0, totalBranchCount - visibleMessageLimit)
+                            let visibleSlice = hiddenEarlierCount > 0 ? Array(branchMessages.suffix(visibleMessageLimit)) : branchMessages
+
                             ScrollView(showsIndicators: false) {
-                                LazyVStack(spacing: session.useListStyle ? 12 : 16) {
-                                    let totalBranchCount = branchMessages.count
-                                    ForEach(Array(branchMessages.enumerated()), id: \.element.id) { index, msg in
+                                VStack(spacing: session.useListStyle ? 12 : 16) {
+                                    if hiddenEarlierCount > 0 {
+                                        Button {
+                                            visibleMessageLimit += 30
+                                            Haptics.selection()
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                Image(systemName: "clock.arrow.circlepath")
+                                                    .font(.caption2)
+                                                Text("加载更早的 \(min(30, hiddenEarlierCount)) 条对话（共还有 \(hiddenEarlierCount) 条）")
+                                                    .font(.caption.weight(.medium))
+                                            }
+                                            .foregroundColor(TavoPalette.champagne)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 7)
+                                            .background(TavoPalette.cardDark.opacity(0.9))
+                                            .clipShape(Capsule())
+                                            .overlay(Capsule().stroke(TavoPalette.champagne.opacity(0.28), lineWidth: 0.6))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(.bottom, 4)
+                                    }
+
+                                    ForEach(Array(visibleSlice.enumerated()), id: \.element.id) { localIdx, msg in
+                                        let globalIdx = hiddenEarlierCount + localIdx
                                         let isLastAssistant = (msg.id == branchMessages.last?.id && msg.role == .assistant)
-                                        let depthFromBottom = max(0, totalBranchCount - 1 - index)
+                                        let depthFromBottom = max(0, totalBranchCount - 1 - globalIdx)
                                         let speakerCard = store.character(for: msg.speakerCharacterId ?? session.primaryCharacterId)
                                         let siblingIds = siblingMap[msg.parentId] ?? [msg.id]
                                         let displayText = (isGenerating && isLastAssistant)
@@ -119,20 +147,24 @@ struct ChatRoomView: View {
                                 .padding(.horizontal, 15)
                                 .padding(.top, 12)
                             }
-                            .onChange(of: branchMessages.count) { _ in
-                                withAnimation(.easeOut(duration: 0.22)) {
-                                    proxy.scrollTo("bottom_anchor", anchor: .bottom)
-                                }
-                            }
-                            .onChange(of: session.activeLeafMessageId) { _ in
-                                withAnimation(.easeOut(duration: 0.22)) {
+                            // Only scroll to bottom when the active leaf message ID actually changes (never when loading earlier history or scrolling up!)
+                            .onChange(of: branchMessages.last?.id) { _ in
+                                DispatchQueue.main.async {
                                     proxy.scrollTo("bottom_anchor", anchor: .bottom)
                                 }
                             }
                             .onChange(of: highlightedMessageId) { targetId in
                                 if let id = targetId {
-                                    withAnimation(.easeInOut(duration: 0.28)) {
-                                        proxy.scrollTo(id, anchor: .center)
+                                    if let foundIdx = branchMessages.firstIndex(where: { $0.id == id }) {
+                                        let needed = totalBranchCount - foundIdx
+                                        if needed > visibleMessageLimit {
+                                            visibleMessageLimit = needed + 5
+                                        }
+                                    }
+                                    DispatchQueue.main.async {
+                                        withAnimation(.easeInOut(duration: 0.25)) {
+                                            proxy.scrollTo(id, anchor: .center)
+                                        }
                                     }
                                     Task {
                                         try? await Task.sleep(nanoseconds: 2_000_000_000)

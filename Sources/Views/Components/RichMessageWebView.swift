@@ -1,6 +1,51 @@
 import SwiftUI
 import WebKit
 
+/// Persistent in-memory height cache for rendered HTML bubbles so scrolling or switching from streaming text to WebView
+/// never collapses a bubble back to 44pt and causes SwiftUI ScrollView to snap to the top.
+final class WebViewHeightCache: @unchecked Sendable {
+    static let shared = WebViewHeightCache()
+    private let lock = NSLock()
+    private var heights: [String: CGFloat] = [:]
+
+    func height(forKey key: String) -> CGFloat? {
+        lock.lock()
+        defer { lock.unlock() }
+        return heights[key]
+    }
+
+    func setHeight(_ height: CGFloat, forKey key: String) {
+        lock.lock()
+        if heights.count > 400 {
+            heights.removeAll(keepingCapacity: true)
+        }
+        heights[key] = height
+        lock.unlock()
+    }
+
+    /// Estimates a realistic initial height from visible text & HTML structure so newly mounted WebViews don't collapse to 44pt.
+    static func estimatedInitialHeight(for raw: String, fontSize: CGFloat, lineSpacing: CGFloat) -> CGFloat {
+        let stripped = AutoContinueMerger.stripHTMLForStoryContext(raw)
+        let lines = stripped.components(separatedBy: .newlines)
+        let charsPerLine = max(14, Int(280.0 / max(11.0, fontSize)))
+        var visualLines = 0
+        for line in lines {
+            let count = line.trimmingCharacters(in: .whitespaces).count
+            if count == 0 {
+                visualLines += 1
+            } else {
+                visualLines += max(1, (count + charsPerLine - 1) / charsPerLine)
+            }
+        }
+        let lineHeight = max(18, fontSize + lineSpacing + 4)
+        var est = CGFloat(max(2, visualLines)) * lineHeight + 24
+        if raw.localizedCaseInsensitiveContains("<style") || raw.localizedCaseInsensitiveContains("<table") || raw.localizedCaseInsensitiveContains("<details") {
+            est += 180
+        }
+        return max(88, min(est, 2400))
+    }
+}
+
 /// Adaptive-height WKWebView renderer supporting full HTML/CSS/SVG/Details/Tables/Code blocks and Markdown mixing,
 /// styled seamlessly with the active ChatTheme and optional theme.customCSS.
 struct RichMessageWebView: UIViewRepresentable {
@@ -11,12 +56,13 @@ struct RichMessageWebView: UIViewRepresentable {
     let lineSpacing: CGFloat
     let customCSS: String
     var chatVariables: [String: String] = [:]
+    var heightCacheKey: String = ""
     @Binding var measuredHeight: CGFloat
 
     private static let sharedProcessPool = WKProcessPool()
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(measuredHeight: $measuredHeight)
+        Coordinator(measuredHeight: $measuredHeight, cacheKey: heightCacheKey)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -33,11 +79,14 @@ struct RichMessageWebView: UIViewRepresentable {
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
+        webView.scrollView.scrollsToTop = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.navigationDelegate = context.coordinator
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.cacheKey = heightCacheKey
         let signature = "\(content.hashValue)#\(textHex)#\(accentHex)#\(Int(fontSize * 10))#\(customCSS.hashValue)#\(chatVariables.hashValue)"
         guard context.coordinator.lastSignature != signature else { return }
         context.coordinator.lastSignature = signature
@@ -60,10 +109,12 @@ struct RichMessageWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         @Binding var measuredHeight: CGFloat
+        var cacheKey: String
         var lastSignature: String = ""
 
-        init(measuredHeight: Binding<CGFloat>) {
+        init(measuredHeight: Binding<CGFloat>, cacheKey: String) {
             self._measuredHeight = measuredHeight
+            self.cacheKey = cacheKey
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -77,9 +128,16 @@ struct RichMessageWebView: UIViewRepresentable {
                 return
             }
             let clamped = max(24, min(val, 12000))
-            if abs(clamped - measuredHeight) > 1.5 {
+            if !cacheKey.isEmpty {
+                WebViewHeightCache.shared.setHeight(clamped, forKey: cacheKey)
+            }
+            if abs(clamped - measuredHeight) > 2.0 {
                 DispatchQueue.main.async {
-                    self.measuredHeight = clamped
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        self.measuredHeight = clamped
+                    }
                 }
             }
         }

@@ -33,12 +33,28 @@ struct MessageBubbleView: View {
     @State private var showThinking: Bool = false
     @State private var showPrivateThought: Bool = false
     @State private var showVisualFacts: Bool = false
-    @State private var webViewHeight: CGFloat = 44
-    @State private var dedicatedHTMLHeight: CGFloat = 60
+    @State private var webViewHeight: CGFloat? = nil
+    @State private var dedicatedHTMLHeight: CGFloat? = nil
 
     private var isUser: Bool { message.role == .user }
     private var displayedText: String { renderedDisplayContent ?? message.content }
     private var resolvedFontSize: CGFloat { CGFloat(theme.fontSize) * fontScale }
+    private var mainWebHeightCacheKey: String {
+        "main#\(message.id.uuidString)#\(message.currentSwipeIndex)#\(displayedText.hashValue)#\(Int(resolvedFontSize * 10))"
+    }
+    private var dedicatedWebHeightCacheKey: String {
+        "ded#\(message.id.uuidString)#\(message.currentSwipeIndex)#\(message.renderedHTML.hashValue)#\(Int(resolvedFontSize * 10))"
+    }
+    private var effectiveMainWebHeight: CGFloat {
+        webViewHeight
+            ?? WebViewHeightCache.shared.height(forKey: mainWebHeightCacheKey)
+            ?? WebViewHeightCache.estimatedInitialHeight(for: displayedText, fontSize: resolvedFontSize, lineSpacing: CGFloat(theme.lineSpacing))
+    }
+    private var effectiveDedicatedWebHeight: CGFloat {
+        dedicatedHTMLHeight
+            ?? WebViewHeightCache.shared.height(forKey: dedicatedWebHeightCacheKey)
+            ?? WebViewHeightCache.estimatedInitialHeight(for: message.renderedHTML, fontSize: max(13, resolvedFontSize - 1), lineSpacing: CGFloat(theme.lineSpacing))
+    }
     private var bubbleColor: Color {
         Color(hex: isUser ? theme.userBubbleHex : theme.assistantBubbleHex)
             .opacity(theme.bubbleOpacity)
@@ -136,9 +152,13 @@ struct MessageBubbleView: View {
                             lineSpacing: CGFloat(theme.lineSpacing),
                             customCSS: theme.customCSS,
                             chatVariables: chatVariables,
-                            measuredHeight: $webViewHeight
+                            heightCacheKey: mainWebHeightCacheKey,
+                            measuredHeight: Binding(
+                                get: { effectiveMainWebHeight },
+                                set: { webViewHeight = $0 }
+                            )
                         )
-                        .frame(height: webViewHeight)
+                        .frame(height: effectiveMainWebHeight)
                     } else {
                         markdownContentView(displayedText)
                     }
@@ -211,9 +231,13 @@ struct MessageBubbleView: View {
                                 lineSpacing: CGFloat(theme.lineSpacing),
                                 customCSS: theme.customCSS,
                                 chatVariables: chatVariables,
-                                measuredHeight: $dedicatedHTMLHeight
+                                heightCacheKey: dedicatedWebHeightCacheKey,
+                                measuredHeight: Binding(
+                                    get: { effectiveDedicatedWebHeight },
+                                    set: { dedicatedHTMLHeight = $0 }
+                                )
                             )
-                            .frame(height: dedicatedHTMLHeight)
+                            .frame(height: effectiveDedicatedWebHeight)
                         }
                         .padding(10)
                         .background(Color.black.opacity(0.22))
