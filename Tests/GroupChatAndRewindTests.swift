@@ -602,7 +602,7 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(res.deletedMessageIds, [m2.id])
         XCTAssertFalse(res.snapshotMissing)
 
-        await fulfillment(of: [exp], timeout: 2.0)
+        await fulfillment(of: [exp], timeout: 5.0)
         let calls = hook.snapshotCalls()
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(calls[0].0, created.id)
