@@ -14,7 +14,7 @@ struct MessageBubbleView: View, Equatable {
             && lhs.totalGroupParticipants == rhs.totalGroupParticipants && lhs.siblingBranchIds == rhs.siblingBranchIds
             && lhs.isLastAssistant == rhs.isLastAssistant && lhs.isGenerating == rhs.isGenerating
             && lhs.isStreaming == rhs.isStreaming && lhs.autoCollapseThinking == rhs.autoCollapseThinking
-            && lhs.isHighlighted == rhs.isHighlighted
+            && lhs.isHighlighted == rhs.isHighlighted && lhs.allowPlayerTurn == rhs.allowPlayerTurn
     }
 
     let message: ChatMessage
@@ -40,6 +40,8 @@ struct MessageBubbleView: View, Equatable {
     let onSwipe: (Int) -> Void
     let onRegenerate: () -> Void
     let onContinue: () -> Void
+    let allowPlayerTurn: Bool
+    let onPlayerTurn: () -> Void
     let onEdit: () -> Void
     let onBranch: () -> Void
     var onCreateTreeBranch: (() -> Void)? = nil
@@ -50,7 +52,7 @@ struct MessageBubbleView: View, Equatable {
     var onStatDataWrite: ((String) -> Void)? = nil
 
     @State private var showThinking: Bool = false
-    @State private var showPrivateThought: Bool = false
+    @State private var expandedMonologues: Set<Int> = []
     @State private var showVisualFacts: Bool = false
     @State private var webViewHeight: CGFloat? = nil
     @State private var dedicatedHTMLHeight: CGFloat? = nil
@@ -336,8 +338,20 @@ struct MessageBubbleView: View, Equatable {
                     }
                 }
 
-                if siblingBranchIds.count > 1 || (!isUser && (message.swipes.count > 1 || (isLastAssistant && !isGenerating))) {
+                if siblingBranchIds.count > 1 || (!isUser && message.swipes.count > 1) {
                     actionBar
+                }
+                if !isUser && isLastAssistant && !isGenerating {
+                    HStack(spacing: 5) {
+                        circleActionButton(icon: "arrow.counterclockwise", title: "重新生成", action: onRegenerate)
+                        circleActionButton(icon: "forward.circle", title: "继续生成", action: onContinue)
+                        if allowPlayerTurn {
+                            circleActionButton(icon: "bubble.left.and.bubble.right.fill", title: "AI 替我发一轮", action: onPlayerTurn)
+                                .accessibilityHint("自动发送一条玩家剧情，再让角色回应。不会发送输入框草稿。")
+                        } else {
+                            circleActionButton(icon: "pencil", title: "编辑", action: onEdit)
+                        }
+                    }
                 }
             }
 
@@ -389,46 +403,40 @@ struct MessageBubbleView: View, Equatable {
     }
 
     private var privateThoughtSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showPrivateThought.toggle()
+        let blocks = RegexEngine.monologues(message.privateThought)
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(blocks.indices, id: \.self) { index in
+                let open = expandedMonologues.contains(index)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        if open { expandedMonologues.remove(index) }
+                        else { expandedMonologues.insert(index) }
+                    }
+                    Haptics.selection()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "heart.fill")
+                        Text(blocks.count == 1 ? "内心戏" : "内心戏 \(index + 1)")
+                        Text("\(blocks[index].count) 字").opacity(0.7)
+                        Image(systemName: open ? "chevron.up" : "chevron.down")
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(accentColor)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(accentColor.opacity(0.11), in: Capsule())
                 }
-                Haptics.selection()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "lock.fill")
-                        .font(.caption2)
-                    Text(showPrivateThought ? "收起角色内心独白" : "角色内心独白（其他角色不可见 · \(message.privateThought.count) 字）")
-                        .font(.caption.weight(.medium))
-                    Spacer()
-                    Image(systemName: showPrivateThought ? "chevron.up" : "chevron.down")
-                        .font(.caption2)
+                .buttonStyle(.plain)
+                .accessibilityHint("角色内心独白，其他角色不可见")
+                if open {
+                    Text(verbatim: blocks[index])
+                        .font(.system(size: max(12.0, resolvedFontSize - 1.5))).italic()
+                        .foregroundColor(textColor.opacity(0.85)).lineSpacing(4)
+                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                 }
-                .foregroundColor(TavoPalette.plumMuted)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(TavoPalette.plumMuted.opacity(0.11))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .buttonStyle(.plain)
-
-            if showPrivateThought {
-                Text(message.privateThought)
-                    .font(.system(size: max(12.0, resolvedFontSize - 1.5)))
-                    .italic()
-                    .foregroundColor(textColor.opacity(0.76))
-                    .lineSpacing(4)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.black.opacity(0.24))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(TavoPalette.plumMuted.opacity(0.22), lineWidth: 0.6)
-                    )
             }
         }
+        .onChange(of: message.currentSwipeIndex) { _ in expandedMonologues.removeAll() }
     }
 
     private var imageStrip: some View {
@@ -496,26 +504,25 @@ struct MessageBubbleView: View, Equatable {
                 .clipShape(Capsule())
             }
 
-            if !isUser && isLastAssistant && !isGenerating {
-                circleActionButton(icon: "arrow.clockwise", action: onRegenerate)
-                circleActionButton(icon: "text.append", action: onContinue)
-                circleActionButton(icon: "pencil", action: onEdit)
-            }
         }
         .padding(.top, 1)
     }
 
-    private func circleActionButton(icon: String, action: @escaping () -> Void) -> some View {
+    private func circleActionButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundColor(TavoPalette.textSecondary)
-                .frame(width: 28, height: 28)
-                .background(Color.white.opacity(0.07))
-                .clipShape(Circle())
-                .overlay(Circle().stroke(Color.white.opacity(0.06), lineWidth: 0.5))
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 36, height: 36)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundColor(.primary)
+            .padding(.horizontal, 3)
+            .contentShape(Rectangle())
         }
         .buttonStyle(ScalePressButtonStyle())
+        .accessibilityLabel(title)
     }
 
     @ViewBuilder

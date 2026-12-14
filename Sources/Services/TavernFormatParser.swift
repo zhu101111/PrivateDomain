@@ -889,7 +889,7 @@ enum TavernFormatParser {
             throw TavernImportError.invalidJSON
         }
         let lines = text
-            .components(separatedBy: .newlines)
+            .components(separatedBy: CharacterSet(charactersIn: "\r\n"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
@@ -930,6 +930,8 @@ enum TavernFormatParser {
             let swipes = stringArray(item["swipes"])
             let swipeId = intValue(item["swipe_id"] ?? item["currentSwipeIndex"]) ?? 0
 
+            let extraFields = item["extra"] as? [String: Any]
+            let monologue = role == .assistant ? (stringValue(extraFields?["private_thought"]) ?? "") : ""
             var reasoning = ""
             if let extra = item["extra"] as? [String: Any], let r = stringValue(extra["reasoning"]) {
                 reasoning = r
@@ -946,7 +948,8 @@ enum TavernFormatParser {
                 content: content,
                 swipes: resolvedSwipes,
                 currentSwipeIndex: swipeId,
-                reasoning: reasoning
+                reasoning: reasoning,
+                privateThought: monologue
             ))
         }
         return result

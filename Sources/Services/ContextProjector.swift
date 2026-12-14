@@ -381,8 +381,8 @@ enum ContextProjector {
         let actorTakeoverCue: String = session.observing
             ? "[仅以\(charName)的视角回应场景中实际发生的事件，只与名单内在场者互动。环境变化只作为感官体验。\(mvuCue)]"
             : isGroup
-            ? "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的动作、神态、可选 <thought> 内心独白与台词；只依据亲身经历作答，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。\(mvuCue)]"
-            : "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的言行与情绪，禁止上帝视角旁白，禁止替「\(persona.name)」说话或做决定。\(mvuCue)]"
+            ? "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的动作、神态、台词与情绪；若有内心戏，每段虚构角色独白分别放入 <thought>…</thought>，正文放在标签外；只依据亲身经历作答，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。\(mvuCue)]"
+            : "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的言行与情绪；若有内心戏，每段虚构角色独白分别放入 <thought>…</thought>，正文放在标签外。禁止上帝视角旁白，禁止替「\(persona.name)」说话或做决定。\(mvuCue)]"
 
         if !dynamicTailText.isEmpty || !actorTakeoverCue.isEmpty {
             let dynamicBlock = dynamicTailText.isEmpty ? "" : "[\(targetCharacter.displayName) · 实时场景与指令]\n\(dynamicTailText)"

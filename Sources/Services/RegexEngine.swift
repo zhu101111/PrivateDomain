@@ -1,6 +1,15 @@
 import Foundation
 
 enum RegexEngine {
+    // Unicode paragraph separator keeps multi-paragraph monologues intact within the existing string schema.
+    static let monologueBoundary = "\u{2029}"
+
+    static func monologues(_ raw: String) -> [String] {
+        raw.components(separatedBy: monologueBoundary)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     struct ThinkingExtraction: Sendable {
         let thinking: String
         let privateThought: String
@@ -217,7 +226,7 @@ enum RegexEngine {
 
         return ThinkingExtraction(
             thinking: collectedThinking.joined(separator: "\n\n"),
-            privateThought: collectedPrivateThoughts.joined(separator: "\n\n"),
+            privateThought: collectedPrivateThoughts.joined(separator: monologueBoundary),
             visibleContent: visible.trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }

@@ -115,6 +115,8 @@ struct ChatRoomView: View {
                                             onContinue: {
                                                 store.continueLastMessage(in: sessionId)
                                             },
+                                            allowPlayerTurn: !session.observing,
+                                            onPlayerTurn: { store.writeOneUserTurn(in: sessionId) },
                                             onEdit: {
                                                 editingMessage = msg
                                                 editingDraft = msg.content
