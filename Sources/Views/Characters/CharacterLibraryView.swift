@@ -9,7 +9,6 @@ struct CharacterLibraryView: View {
 
     @State private var searchText: String = ""
     @State private var selectedTag: String = "全部"
-    @State private var showStudio = false
     @State private var showingCreateHub: Bool = false
     @State private var editingCard: CharacterCard?
 
@@ -61,12 +60,6 @@ struct CharacterLibraryView: View {
                         Text("\(results.count) 位角色")
                             .font(.subheadline.weight(.medium)).monospacedDigit()
                             .foregroundColor(TavoPalette.textSecondary)
-                        Spacer()
-                        Button { showStudio = true } label: {
-                            Label("联网制卡", systemImage: "wand.and.stars")
-                                .font(.subheadline.bold())
-                                .foregroundColor(TavoPalette.champagne)
-                        }
                         Spacer()
                         Button {
                             Haptics.selection()
@@ -220,7 +213,6 @@ struct CharacterLibraryView: View {
                     .buttonStyle(ScalePressButtonStyle())
                 }
             }
-            .sheet(isPresented: $showStudio) { StudioView() }
             .sheet(isPresented: $showingCreateHub) {
                 CreateCharacterHubView()
             }

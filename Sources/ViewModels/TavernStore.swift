@@ -643,10 +643,6 @@ final class TavernStore: ObservableObject {
         }
     }
 
-    func importStudioCharacter(_ parsed: ParsedCharacterImport) {
-        applyImportPayload(.character(parsed), targetSessionId: nil)
-    }
-
     func importRawData(_ data: Data, fileName: String, targetSessionId: UUID? = nil) throws {
         let payload = try TavernFormatParser.parseFile(data: data, fileName: fileName)
         applyImportPayload(payload, targetSessionId: targetSessionId)

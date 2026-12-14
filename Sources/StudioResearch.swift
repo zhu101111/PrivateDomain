@@ -1,32 +1,25 @@
 import Foundation
 
 struct StudioResearch: Codable {
-    var name = ""
-    var description = ""
-    var personality = ""
-    var scenario = ""
-    var greeting = ""
-    var examples = ""
-    var notes = ""
     var pages: [URL] = []
     var images: [URL] = []
     var searched = false
     var byImage = false
     var evidence: String {
-        byImage ? "已调用图片搜索" : (searched ? "已联网，未确认以图搜图" : "未检测到联网记录，请核对资料")
+        byImage ? "已调用图片搜索" : (searched ? "已检测到联网查询" : "未检测到联网记录，请核对资料")
     }
     enum Failure: LocalizedError {
         case config, http(Int), format
         var errorDescription: String? {
             switch self {
             case .config: return "请选择使用 HTTPS 的 DeepSeek 连接并配置密钥。"
-            case .http(let code): return "请求失败（\(code)）。请检查余额、模型及接口是否支持图片和 deepseek_web_search。"
-            case .format: return "回复不完整或角色名不一致，已保留已有内容，请重试。"
+            case .http(let code): return "请求失败（\(code)）。请检查余额、模型及接口是否支持 deepseek_web_search。"
+            case .format: return "搜索回复不完整，请重试。"
             }
         }
     }
 
-    static func request(_ conn: APIConnection, model: String, prompt: String, frames: [Data], search: Bool) throws -> URLRequest {
+    static func request(_ conn: APIConnection, model: String, prompt: String) throws -> URLRequest {
         let base = LLMClient.normalizedBaseURL(conn.baseURL)
         let endpoint = base.hasSuffix("/chat/completions") ? base : base + "/chat/completions"
         guard let url = URL(string: endpoint), url.scheme == "https", url.host != nil,
@@ -35,14 +28,10 @@ struct StudioResearch: Codable {
         req.httpMethod = "POST"
         req.setValue("Bearer " + conn.apiKey, forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var parts: [[String:Any]] = [["type":"text","text":prompt]]
-        for frame in frames {
-            parts.append(["type":"image_url","image_url":["url":"data:image/jpeg;base64," + frame.base64EncodedString()]])
-        }
         var payload: [String:Any] = ["model":model, "stream":true, "max_tokens":8192,
             "thinking":["type":"enabled"],
-            "messages":[["role":"user","content":parts]]]
-        if search { payload["tools"] = [["type":"deepseek_web_search"]] }
+            "messages":[["role":"user","content":"请联网搜索并根据可靠来源直接回答以下问题，说明不确定之处并注明出处。\n" + prompt]]]
+        payload["tools"] = [["type":"deepseek_web_search"]]
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         return req
     }
@@ -86,22 +75,4 @@ struct StudioResearch: Codable {
         return (content, draft, excerpts)
     }
 
-    static func decode(_ data: Data) throws -> StudioResearch {
-        let parsed = try unpack(data)
-        let content = parsed.0
-        var draft = parsed.1
-        typealias Object = [String:Any]
-        let json = LLMClient.extractJSONObjectString(from: content)
-        guard let fields = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? Object,
-              let name = fields["name"] as? String, !name.isEmpty,
-              let bio = fields["description"] as? String, !bio.isEmpty else { throw Failure.format }
-        draft.name = name
-        draft.description = bio
-        draft.personality = fields["personality"] as? String ?? ""
-        draft.scenario = fields["scenario"] as? String ?? ""
-        draft.greeting = fields["greeting"] as? String ?? ""
-        draft.examples = fields["examples"] as? String ?? ""
-        draft.notes = fields["notes"] as? String ?? ""
-        return draft
-    }
 }

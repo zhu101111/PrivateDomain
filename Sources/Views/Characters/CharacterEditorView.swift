@@ -24,7 +24,6 @@ struct CharacterEditorView: View {
     @State private var embeddedLorebookId: UUID?
     @State private var showAdvanced: Bool = false
     @State private var pickedAvatarItem: PhotosPickerItem?
-    @State private var showStudio = false
     @State private var pickedAvatarData: Data?
 
     var body: some View {
@@ -55,9 +54,6 @@ struct CharacterEditorView: View {
                         }
                         .listRowBackground(Color.clear)
 
-                        Button { showStudio = true } label: {
-                            Label("从媒体魔盒选头像", systemImage: "wifi")
-                        }
                         TextField("名字（为你的角色命名）", text: $name)
                         TextField("标签（逗号分隔，例如：奇幻,温柔）", text: $tagsText)
                     }
@@ -136,9 +132,6 @@ struct CharacterEditorView: View {
                     tagsText = c.tags.joined(separator: ", ")
                     embeddedLorebookId = c.embeddedLorebookId
                 }
-            }
-            .sheet(isPresented: $showStudio) {
-                StudioView(applyAvatar: { pickedAvatarData = $0 })
             }
             .onChange(of: pickedAvatarItem) { item in
                 guard let item = item else { return }

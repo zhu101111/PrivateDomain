@@ -21,6 +21,10 @@ struct MoreHubView: View {
                                 APIConnectionListView()
                             }
                             hairline
+                            navRow(icon: "magnifyingglass", title: "联网搜索", detail: "查询问题与来源") {
+                                WebSearchView()
+                            }
+                            hairline
                             navRow(icon: "wand.and.stars", title: "新对话默认模型与规则", detail: store.workspace.defaultSessionConfig.narrativePOV == .firstPerson ? "已自动记住" : "自定义") {
                                 GlobalSessionDefaultsView()
                             }
