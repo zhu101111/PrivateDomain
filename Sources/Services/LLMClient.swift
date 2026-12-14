@@ -74,8 +74,7 @@ enum LLMClient {
 
         switch connection.provider {
         case .openAICompatible:
-            let urlString = base.hasSuffix("/models") ? base : "\(base)/models"
-            guard let url = URL(string: urlString) else { throw LLMClientError.invalidBaseURL }
+            let url = try connection.chatURL(models: true)
             var req = URLRequest(url: url)
             req.timeoutInterval = 20
             if !connection.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -394,7 +393,7 @@ enum LLMClient {
 
     // MARK: - Request Builders
 
-    private static func buildRequest(
+    static func buildRequest(
         connection: APIConnection,
         preset: ChatPreset,
         messages: [AssembledPromptMessage],
@@ -408,8 +407,7 @@ enum LLMClient {
 
         switch connection.provider {
         case .openAICompatible:
-            let endpoint = base.hasSuffix("/chat/completions") ? base : "\(base)/chat/completions"
-            guard let url = URL(string: endpoint) else { throw LLMClientError.invalidBaseURL }
+            let url = try connection.chatURL()
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.timeoutInterval = 120
@@ -449,13 +447,20 @@ enum LLMClient {
 
             let resolvedMaxTokens = effectiveMaxResponseTokens(for: connection, preset: preset)
             var body: [String: Any] = [
-                "model": connection.modelName,
+                "model": connection.resolvedModel(connection.modelName),
                 "messages": apiMessages,
                 "temperature": preset.temperature,
                 "top_p": preset.topP,
                 "max_tokens": resolvedMaxTokens,
                 "stream": stream
             ]
+            if connection.isOfficialDeepSeek {
+                switch connection.modelName.trimmingCharacters(in: .whitespacesAndNewlines) {
+                case "deepseek-chat": body["thinking"] = ["type": "disabled"]
+                case "deepseek-reasoner": body["thinking"] = ["type": "enabled"]
+                default: break
+                }
+            }
             if preset.frequencyPenalty != 0 { body["frequency_penalty"] = preset.frequencyPenalty }
             if preset.presencePenalty != 0 { body["presence_penalty"] = preset.presencePenalty }
             if forceJSONObject && !stream {

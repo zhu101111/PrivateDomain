@@ -12,26 +12,32 @@ struct StudioResearch: Codable {
         case config, http(Int), format
         var errorDescription: String? {
             switch self {
-            case .config: return "请选择使用 HTTPS 的 DeepSeek 连接并配置密钥。"
-            case .http(let code): return "请求失败（\(code)）。请检查余额、模型及接口是否支持 deepseek_web_search。"
+            case .config: return "请检查 HTTPS 地址、模型和密钥。"
+            case .http(let code): return "请求失败（\(code)）。请检查余额、模型及搜索模式。"
             case .format: return "搜索回复不完整，请重试。"
             }
         }
     }
 
-    static func request(_ conn: APIConnection, model: String, prompt: String) throws -> URLRequest {
-        let base = LLMClient.normalizedBaseURL(conn.baseURL)
-        let endpoint = base.hasSuffix("/chat/completions") ? base : base + "/chat/completions"
-        guard let url = URL(string: endpoint), url.scheme == "https", url.host != nil,
-              !conn.apiKey.isEmpty, !model.isEmpty else { throw Failure.config }
+    static func request(_ conn: APIConnection, model: String, prompt: String, deepSeekTools: Bool? = nil) throws -> URLRequest {
+        let url = try conn.chatURL()
+        let key = conn.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = conn.resolvedModel(model)
+        let tools = deepSeekTools ?? conn.isOfficialDeepSeek
+        guard url.scheme?.lowercased() == "https", !resolved.isEmpty,
+              !conn.isOfficialDeepSeek || !key.isEmpty else { throw Failure.config }
         var req = URLRequest(url: url, timeoutInterval: 200)
         req.httpMethod = "POST"
-        req.setValue("Bearer " + conn.apiKey, forHTTPHeaderField: "Authorization")
+        if !key.isEmpty { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+        for (field, value) in conn.customHeaders { req.setValue(value, forHTTPHeaderField: field) }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var payload: [String:Any] = ["model":model, "stream":true, "max_tokens":8192,
-            "thinking":["type":"enabled"],
+        var payload: [String:Any] = ["model":resolved, "stream":tools,
             "messages":[["role":"user","content":"请联网搜索并根据可靠来源直接回答以下问题，说明不确定之处并注明出处。\n" + prompt]]]
-        payload["tools"] = [["type":"deepseek_web_search"]]
+        if tools {
+            payload["tools"] = [["type":"deepseek_web_search"]]
+            payload["thinking"] = ["type":"enabled"]
+            payload["max_tokens"] = 8192
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         return req
     }
@@ -51,7 +57,7 @@ struct StudioResearch: Codable {
                 if dict["status"] as? String == "failed" { return }
                 let kind = dict["kind"] as? String ?? ""
                 if ["image_search","deep_image_search"].contains(kind) || (dict["tool_image_search"] as? Int ?? 0) > 0 { draft.byImage = true }
-                if ["search","deep_search"].contains(kind) || (dict["tool_search"] as? Int ?? 0) > 0 ||
+                if ["search","deep_search"].contains(kind) || (dict["tool_search"] as? Int ?? 0) > 0 || (dict["tool_fetch"] as? Int ?? 0) > 0 ||
                     (dict["web_search_requests"] as? Int ?? 0) > 0 { draft.searched = true }
                 if let raw = dict["url"] as? String, let u = StudioItem.web(raw) {
                     if !draft.pages.contains(u), draft.pages.count < 32 { draft.pages.append(u) }

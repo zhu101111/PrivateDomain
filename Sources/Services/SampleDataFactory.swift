@@ -182,7 +182,7 @@ enum SampleDataFactory {
             baseURL: "https://api.openai.com/v1",
             apiKey: "",
             modelName: "gpt-4o-mini",
-            availableModels: ["gpt-4o-mini", "gpt-4o", "deepseek-chat", "deepseek-reasoner", "claude-3-7-sonnet-latest"],
+            availableModels: ["gpt-4o-mini", "gpt-4o", "deepseek-flash", "deepseek-v4-pro", "claude-3-7-sonnet-latest"],
             supportsVision: true,
             isDefault: true
         )

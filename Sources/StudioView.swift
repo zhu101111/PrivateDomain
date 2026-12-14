@@ -5,7 +5,8 @@ struct WebSearchView: View {
     @EnvironmentObject private var store: TavernStore
     @State private var query = ""
     @State private var configID: UUID?
-    @AppStorage("studio.model") private var model = "deepseek-flash"
+    @State private var model = ""
+    @State private var deepSeekTools = false
     @State private var answer = ""
     @State private var status = ""
     @State private var pages: [URL] = []
@@ -28,12 +29,13 @@ struct WebSearchView: View {
                     Picker("连接", selection: $configID) {
                         ForEach(connections) { c in Text(c.name).tag(Optional(c.id)) }
                     }
+                    Toggle("DeepSeek 联网工具", isOn: $deepSeekTools)
                     TextField("模型名称", text: $model).textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("想查什么？", text: $query, axis: .vertical).lineLimit(1...6)
                 }
             } footer: {
-                Text("仅向所选服务发送本次问题。需要支持 deepseek_web_search，可能产生接口费用。")
+                Text(deepSeekTools ? "仅发送本次问题。需支持 deepseek_web_search，可能产生接口费用。" : "使用 HTTPS 兼容接口。需模型自带搜索能力，普通回答不代表已联网。可能产生接口费用。")
             }
             .disabled(task != nil)
 
@@ -63,6 +65,14 @@ struct WebSearchView: View {
                 configID = (connections.first { URL(string: $0.baseURL)?.host == "api.deepseek.com" } ?? connections.first)?.id
             }
         }
+        .onChange(of: configID) { _ in
+            guard let config else { return }
+            model = config.resolvedModel(config.modelName)
+            deepSeekTools = config.isOfficialDeepSeek
+            answer = ""
+            pages = []
+            status = ""
+        }
         .onDisappear { if task != nil { cancel() } }
     }
 
@@ -82,7 +92,7 @@ struct WebSearchView: View {
         task = Task { @MainActor in
             defer { if runID == id { task = nil } }
             do {
-                let request = try StudioResearch.request(connection, model: model.trimmingCharacters(in: .whitespacesAndNewlines), prompt: term)
+                let request = try StudioResearch.request(connection, model: model.trimmingCharacters(in: .whitespacesAndNewlines), prompt: term, deepSeekTools: deepSeekTools)
                 let data = try await StudioStream.read(request) { update in
                     if runID == id { status = update }
                 }

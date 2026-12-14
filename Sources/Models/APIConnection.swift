@@ -42,6 +42,7 @@ struct APIConnection: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var name: String
     var provider: APIProviderType
+    var exactChatEndpoint = false
     var baseURL: String
     var apiKey: String
     var modelName: String
@@ -83,6 +84,7 @@ struct APIConnection: Identifiable, Codable, Hashable, Sendable {
         self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? "自定义接口"
         let prov = try c.decodeIfPresent(APIProviderType.self, forKey: .provider) ?? .openAICompatible
         self.provider = prov
+        self.exactChatEndpoint = try c.decodeIfPresent(Bool.self, forKey: .exactChatEndpoint) ?? false
         self.baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? prov.defaultBaseURL
         self.apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
         self.modelName = try c.decodeIfPresent(String.self, forKey: .modelName) ?? prov.defaultModelName
@@ -165,5 +167,41 @@ struct APIRoute: Identifiable, Codable, Hashable, Sendable {
         case .randomSelection:
             return validIds.shuffled()
         }
+    }
+}
+
+extension APIConnection {
+    var isOfficialDeepSeek: Bool {
+        provider == .openAICompatible && (try? chatURL().host?.lowercased()) == "api.deepseek.com"
+    }
+
+    func resolvedModel(_ raw: String) -> String {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isOfficialDeepSeek else { return name }
+        switch name {
+        case "deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash": return "deepseek-flash"
+        default: return name
+        }
+    }
+
+    func chatURL(models: Bool = false) throws -> URL {
+        let raw = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: raw),
+              let host = parts.host?.lowercased(), !host.isEmpty,
+              parts.scheme?.lowercased() == "https" || (parts.scheme?.lowercased() == "http" && host != "api.deepseek.com"),
+              parts.user == nil, parts.password == nil, parts.fragment == nil else {
+            throw LLMClientError.invalidBaseURL
+        }
+        if !exactChatEndpoint || models {
+            var path = parts.percentEncodedPath
+            while path.hasSuffix("/") { path.removeLast() }
+            let suffix = "/chat/completions"
+            if path.hasSuffix(suffix) { path.removeLast(suffix.count) }
+            else if models && exactChatEndpoint { throw LLMClientError.invalidBaseURL }
+            if path.hasSuffix("/models") { path.removeLast("/models".count) }
+            parts.percentEncodedPath = path + (models ? "/models" : suffix)
+        }
+        guard let url = parts.url else { throw LLMClientError.invalidBaseURL }
+        return url
     }
 }

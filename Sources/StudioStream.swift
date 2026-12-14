@@ -13,9 +13,9 @@ struct StudioStream {
         if chunk["error"] != nil { throw StudioResearch.Failure.format }
         if let u = chunk["usage"] as? Object { usage = u }
         guard let choice = (chunk["choices"] as? [Object])?.first else { return nil }
-        let d = choice["delta"] as? Object ?? [:]
+        let d = choice["delta"] as? Object ?? choice["message"] as? Object ?? [:]
         for key in ["server_tool_calls","annotations","citations","search_results"] {
-            if let list = d[key] as? [Object], !list.isEmpty { meta[key] = list }
+            if let list = (d[key] ?? choice[key]) as? [Object], !list.isEmpty { meta[key] = (meta[key] as? [Object] ?? []) + list }
         }
         if let reason = choice["finish_reason"] as? String {
             guard reason == "stop" || reason == "length" else { throw StudioResearch.Failure.format }

@@ -2,7 +2,7 @@ import XCTest
 @testable import PrivateDomain
 
 final class StudioResearchTests: XCTestCase {
-    private let connection = APIConnection(name: "test", baseURL: "https://example.org", apiKey: "fixture")
+    private let connection = APIConnection(name: "test", baseURL: "https://api.deepseek.com", apiKey: "fixture")
 
     func testLiveSearchEvents() throws {
         var stream = StudioStream()
@@ -28,5 +28,54 @@ final class StudioResearchTests: XCTestCase {
         XCTAssertEqual(messages.count, 1)
         XCTAssertTrue(messages.first?["content"]?.hasSuffix("今天的天气") == true)
         XCTAssertNil(StudioItem.web("file:///private"))
+    }
+
+    func testOfficialLegacyModelsAndMode() throws {
+        for (name, mode) in [("deepseek-chat", "disabled"), ("deepseek-reasoner", "enabled")] {
+            var c = connection
+            c.modelName = name
+            let req = try LLMClient.buildRequest(connection: c, preset: ChatPreset(name: "fixture"), messages: [], stream: false, imageBase64Lookup: { _ in nil })
+            XCTAssertEqual(req.url?.absoluteString, "https://api.deepseek.com/chat/completions")
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(req.httpBody)) as? [String: Any])
+            XCTAssertEqual(json["model"] as? String, "deepseek-flash")
+            XCTAssertEqual((json["thinking"] as? [String:String])?["type"], mode)
+            XCTAssertEqual(c.modelName, name)
+            XCTAssertEqual(c.resolvedModel("deepseek-v4-pro"), "deepseek-v4-pro")
+        }
+    }
+
+    func testCustomEndpointAndGenericReply() throws {
+        var c = APIConnection(name: "proxy", baseURL: "https://proxy.example.org/run/?version=2", modelName: "deepseek-chat")
+        c.exactChatEndpoint = true
+        let saved = try JSONDecoder().decode(APIConnection.self, from: JSONEncoder().encode(c))
+        XCTAssertTrue(saved.exactChatEndpoint)
+        let req = try StudioResearch.request(saved, model: saved.modelName, prompt: "天气")
+        XCTAssertEqual(req.url?.absoluteString, c.baseURL)
+        XCTAssertThrowsError(try saved.chatURL(models: true))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(req.httpBody)) as? [String: Any])
+        XCTAssertEqual(json["model"] as? String, "deepseek-chat")
+        XCTAssertNil(json["tools"])
+        XCTAssertNil(json["thinking"])
+        let reply = try StudioResearch.unpack(Data(#"{"choices":[{"message":{"content":"普通回答"}}]}"#.utf8))
+        XCTAssertFalse(reply.1.searched)
+        let optIn = try StudioResearch.request(saved, model: "custom", prompt: "天气", deepSeekTools: true)
+        XCTAssertTrue(String(decoding: try XCTUnwrap(optIn.httpBody), as: UTF8.self).contains("deepseek_web_search"))
+    }
+
+    func testLegacyConnectionAndEndpointRules() throws {
+        var c = try JSONDecoder().decode(APIConnection.self, from: Data(#"{"baseURL":"https://example.org/v1/chat/completions/?version=2"}"#.utf8))
+        XCTAssertFalse(c.exactChatEndpoint)
+        XCTAssertEqual(try c.chatURL().absoluteString, "https://example.org/v1/chat/completions?version=2")
+        XCTAssertEqual(try c.chatURL(models: true).absoluteString, "https://example.org/v1/models?version=2")
+        for bad in ["file:///tmp/a","https://me:secret@example.org","https://example.org/#frag","http://api.deepseek.com"] {
+            c.baseURL = bad
+            XCTAssertThrowsError(try c.chatURL())
+        }
+    }
+
+    func testSearchUsageAndCitations() throws {
+        let reply = try StudioResearch.unpack(Data(#"{"choices":[{"message":{"content":"result","annotations":[{"url_citation":{"url":"https://example.org/article"}}]}}],"usage":{"server_tool_use":{"tool_fetch":1}}}"#.utf8))
+        XCTAssertTrue(reply.1.searched)
+        XCTAssertEqual(reply.1.pages.first?.host, "example.org")
     }
 }

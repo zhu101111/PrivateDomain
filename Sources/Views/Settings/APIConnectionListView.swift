@@ -21,7 +21,9 @@ struct APIConnectionListView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         quickTemplateButton(name: "OpenRouter", provider: .openAICompatible, url: "https://openrouter.ai/api/v1", model: "anthropic/claude-3.7-sonnet")
-                        quickTemplateButton(name: "DeepSeek", provider: .openAICompatible, url: "https://api.deepseek.com/v1", model: "deepseek-chat")
+                        quickTemplateButton(name: "DeepSeek Flash", provider: .openAICompatible, url: "https://api.deepseek.com", model: "deepseek-flash")
+                        quickTemplateButton(name: "DeepSeek Pro", provider: .openAICompatible, url: "https://api.deepseek.com", model: "deepseek-v4-pro")
+                        quickTemplateButton(name: "自定义接口", provider: .openAICompatible, url: "", model: "")
                         quickTemplateButton(name: "Claude 原生", provider: .anthropicClaude, url: "https://api.anthropic.com/v1", model: "claude-3-7-sonnet-latest")
                         quickTemplateButton(name: "Gemini 原生", provider: .googleGemini, url: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.5-flash")
                         quickTemplateButton(name: "本地 Ollama", provider: .openAICompatible, url: "http://192.168.1.2:11434/v1", model: "qwen2.5:14b")
@@ -370,7 +372,12 @@ private struct APIConnectionEditorSheet: View {
                             }
                         }
 
-                        TextField("接口地址 (Base URL)", text: $connection.baseURL)
+                        if connection.provider == .openAICompatible {
+                            Toggle("使用完整请求地址", isOn: $connection.exactChatEndpoint)
+                            Text(connection.exactChatEndpoint ? "按原地址发送 Chat Completions 请求，非标准路径请手填模型。" : "填写基础地址，例如 https://example.org/v1，自动补齐 /chat/completions。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        TextField(connection.provider == .openAICompatible && connection.exactChatEndpoint ? "完整请求地址" : "接口地址 (Base URL)", text: $connection.baseURL)
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -409,7 +416,7 @@ private struct APIConnectionEditorSheet: View {
                                 Text(isFetchingModels ? "正在加载模型列表…" : "从服务器自动拉取可用模型")
                             }
                         }
-                        .disabled(isFetchingModels)
+                        .disabled(isFetchingModels || (connection.provider == .openAICompatible && (try? connection.chatURL(models: true)) == nil))
 
                         if !connection.availableModels.isEmpty {
                             Picker("快速选择模型", selection: $connection.modelName) {
@@ -455,7 +462,7 @@ private struct APIConnectionEditorSheet: View {
 
                 ChampagnePillButton(
                     title: "保存连接",
-                    isDisabled: connection.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || connection.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    isDisabled: connection.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || connection.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (connection.provider == .openAICompatible && (try? connection.chatURL()) == nil)
                 ) {
                     store.upsertConnection(connection)
                     store.showToast("已保存聊天 API「\(connection.name)」")
