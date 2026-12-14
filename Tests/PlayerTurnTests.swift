@@ -36,4 +36,52 @@ final class PlayerTurnTests: XCTestCase {
         XCTAssertEqual(imported.messages.first?.privateThought, restored.privateThought)
         XCTAssertEqual(RegexEngine.monologues(restored.privateThought), ["第一段\n\n回忆", "第二段"])
     }
+
+    func testRevisionPreservesOriginalAndExcludesFuture() throws {
+        var s = ChatSession(title: "分支", characterIds: [UUID()])
+        let original = ChatMessage(role: .user, senderName: "我", content: "旧问题", stateDigest: "旧状态", promptContentOverride: "过期提示", imageFileNames: ["photo.jpg"])
+        s.appendTreeMessage(original)
+        let answer = ChatMessage(role: .assistant, senderName: "甲", content: "原回答")
+        s.appendTreeMessage(answer)
+        s.recordMemorySummary("后续剧情", sourceMsgId: answer.id)
+        XCTAssertTrue(s.reviseUserTurn(original.id, text: "新问题"))
+        let revised = try XCTUnwrap(s.activeBranchMessages().last)
+        XCTAssertEqual(s.activeBranchMessages().map(\.content), ["新问题"])
+        XCTAssertEqual(revised.imageFileNames, ["photo.jpg"])
+        XCTAssertNil(revised.promptContentOverride)
+        XCTAssertTrue(revised.stateDigest.isEmpty)
+        XCTAssertTrue(s.branchMemorySummary.isEmpty)
+        XCTAssertNotNil(s.revisedReplyAnchor(revised.id))
+        XCTAssertNil(s.revisedReplyAnchor(original.id))
+        s.appendTreeMessage(ChatMessage(role: .assistant, senderName: "甲", content: "新回答"))
+        XCTAssertNil(s.revisedReplyAnchor(revised.id))
+        s = try JSONDecoder().decode(ChatSession.self, from: JSONEncoder().encode(s))
+        s.switchBranch(toNodeId: original.id)
+        XCTAssertEqual(s.activeBranchMessages().map(\.content), ["旧问题", "原回答"])
+        XCTAssertEqual(s.branchMemorySummary, "后续剧情")
+        s.switchBranch(toNodeId: revised.id)
+        XCTAssertEqual(s.activeBranchMessages().map(\.content), ["新问题", "新回答"])
+    }
+
+    func testRevisionPreservesEarlierContextAndRejectsEmptyEdits() throws {
+        var s = ChatSession(title: "修订", characterIds: [UUID()])
+        s.appendTreeMessage(ChatMessage(role: .assistant, senderName: "甲", content: "开场"))
+        let original = ChatMessage(role: .user, senderName: "我", content: "旧问题")
+        s.appendTreeMessage(original)
+        XCTAssertFalse(s.reviseUserTurn(original.id, text: "  "))
+        XCTAssertFalse(s.reviseUserTurn(original.id, text: "旧问题"))
+        XCTAssertTrue(s.reviseUserTurn(original.id, text: "新问题"))
+        XCTAssertEqual(s.activeBranchMessages().map(\.content), ["开场", "新问题"])
+        XCTAssertEqual(s.siblingBranches(of: original.id).count, 2)
+    }
+
+    func testRootRevisionDoesNotBecomeLegacyLinearHistory() throws {
+        var s = ChatSession(title: "首条", characterIds: [UUID()])
+        let original = ChatMessage(role: .user, senderName: "我", content: "第一版")
+        s.appendTreeMessage(original)
+        XCTAssertTrue(s.reviseUserTurn(original.id, text: "第二版"))
+        s.ensureTreeAndStatesInitialized()
+        XCTAssertEqual(s.activeBranchMessages().map(\.content), ["第二版"])
+        XCTAssertNotNil(s.revisedReplyAnchor(try XCTUnwrap(s.activeLeafMessageId)))
+    }
 }

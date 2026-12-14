@@ -208,6 +208,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     var stateSnapshotSwipes: [SessionStateSnapshot?]
     // Private continuity deltas for committed scene nodes only. Never project as dialogue or chat variables.
     var directorFacts: [String: String]?
+    var revisedUserTurn: Bool? = nil
     var promptContentOverride: String?
     var imageFileNames: [String]
     var createdAt: Date
@@ -325,6 +326,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         var snaps = (try? c.decodeIfPresent([SessionStateSnapshot?].self, forKey: .stateSnapshotSwipes)) ?? []
         while snaps.count < self.swipes.count { snaps.append(nil) }
         self.stateSnapshotSwipes = snaps
+        self.revisedUserTurn = try c.decodeIfPresent(Bool.self, forKey: .revisedUserTurn)
         self.promptContentOverride = try c.decodeIfPresent(String.self, forKey: .promptContentOverride)
 
         self.imageFileNames = try c.decodeIfPresent([String].self, forKey: .imageFileNames) ?? []
@@ -736,7 +738,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         }
 
         // Link legacy linear messages (where multiple messages have parentId == nil) into a proper chain
-        if messages.count > 1 && messages.dropFirst().allSatisfy({ $0.parentId == nil }) {
+        if messages.count > 1 && messages.dropFirst().allSatisfy({ $0.parentId == nil && $0.revisedUserTurn != true }) {
             for idx in 1..<messages.count {
                 messages[idx].parentId = messages[idx - 1].id
             }
@@ -1094,4 +1096,43 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     1. 第一段：`<visual_facts>用 1-3 句极简客观纯文本，只写画面里剧情模型必须知道的视角/空间/时间/菜单事实（如：表盘显示23:47；缩略图：南侧入口、东侧落地窗、中央吧台、两人隔吧台相对；菜单含：琥珀蜂蜜酒、烟熏雪松、烤无花果）。严禁写任何CSS、配色、字体等无关描述。</visual_facts>`
     2. 第二段：紧接着输出适配手机屏幕宽度的暗夜香槟金风 HTML+CSS 代码（使用内联 <style> 与 <div> / 极简 <svg>），不要输出任何额外解释文字。
     """
+}
+
+extension ChatSession {
+    // Keep the previous message and all descendants intact. Even a root turn can have siblings.
+    @discardableResult
+    mutating func reviseUserTurn(_ id: UUID, text: String) -> Bool {
+        let branch = activeBranchMessages()
+        guard let source = branch.first(where: { $0.id == id }), source.role == .user,
+              source.content != text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !source.imageFileNames.isEmpty else { return false }
+        let edited = ChatMessage(parentId: source.parentId, role: .user, senderId: source.senderId,
+            senderName: source.senderName, sceneId: source.sceneId, content: text,
+            visibleTo: source.visibleTo, stateSnapshot: source.stateSnapshot ?? branch.first(where: { $0.id == source.parentId })?.stateSnapshot ?? initialStateSnapshot,
+            imageFileNames: source.imageFileNames)
+        messages.append(edited)
+        messages[messages.count - 1].revisedUserTurn = true
+        activeLeafMessageId = edited.id
+        syncStatesFromActiveBranch()
+        updatedAt = Date()
+        return true
+    }
+
+    func revisedReplyAnchor(_ id: UUID) -> ChatMessage? {
+        guard !observing, let last = activeBranchMessages().last, last.id == id,
+              last.role == .user, last.revisedUserTurn == true else { return nil }
+        return last
+    }
+
+    var branchMemorySummary: String {
+        let branch = activeBranchMessages()
+        guard branch.contains(where: { $0.revisedUserTurn == true }) ||
+              memoryRecords.contains(where: { $0.content == memorySummary && $0.sourceMsgId != nil }) else {
+            return memorySummary
+        }
+        let ids = Set(branch.map(\.id))
+        return memoryRecords.last(where: { record in
+            guard let source = record.sourceMsgId else { return false }
+            return ids.contains(source)
+        })?.content ?? ""
+    }
 }

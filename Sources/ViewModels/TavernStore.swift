@@ -1868,9 +1868,34 @@ final class TavernStore: ObservableObject {
         Haptics.selection()
     }
 
+    func replyToRevision(in sessionId: UUID, messageId: UUID) {
+        guard currentActiveSessionId == sessionId, !isGeneratingSessionIds.contains(sessionId),
+              let session = workspace.sessions.first(where: { $0.id == sessionId }),
+              let anchor = session.revisedReplyAnchor(messageId) else { return }
+        let group = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
+        let speaker = resolveSpeaker(in: session, preferredId: nil, activeScene: group ? session.userCurrentScene : nil)
+        guard !group || speaker != nil else {
+            showToast("当前场景暂无可接话的角色", isError: true)
+            return
+        }
+        generateAssistantReply(in: sessionId, mode: .newMessage, designatedSpeakerId: speaker?.id,
+                               userPromptText: anchor.content, singleReply: true)
+    }
+
     func updateMessageContent(in sessionId: UUID, messageId: UUID, newContent: String) {
         guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
               let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == messageId }) else {
+            return
+        }
+        if workspace.sessions[sIdx].messages[mIdx].role == .user {
+            guard !isGeneratingSessionIds.contains(sessionId) else {
+                showToast("请先停止生成再编辑", isError: true)
+                return
+            }
+            if workspace.sessions[sIdx].reviseUserTurn(messageId, text: newContent) {
+                scheduleSave()
+                showToast("修改已保存，原对话可用分支箭头切回")
+            }
             return
         }
         workspace.sessions[sIdx].messages[mIdx].content = newContent
@@ -1951,7 +1976,7 @@ final class TavernStore: ObservableObject {
             : session.memorySummaryPrompt
         let prompt = [
             AssembledPromptMessage(role: .system, content: systemPrompt),
-            AssembledPromptMessage(role: .user, content: "【已有连续性档案】\n\(session.memorySummary.isEmpty ? "无" : session.memorySummary)\n\n【最新虚构剧本片段（共 \(min(36, branchMessages.count)) 条近期对话）】\n\(transcript)\n\n请合并并更新上述档案条目，每行一条客观中文记录。")
+            AssembledPromptMessage(role: .user, content: "【已有连续性档案】\n\(session.branchMemorySummary.isEmpty ? "无" : session.branchMemorySummary)\n\n【最新虚构剧本片段（共 \(min(36, branchMessages.count)) 条近期对话）】\n\(transcript)\n\n请合并并更新上述档案条目，每行一条客观中文记录。")
         ]
         let summaryPreset = ChatPreset(name: "Summary", temperature: 0.4, maxResponseTokens: 1200, maxContextTokens: 32768, streamResponse: false)
         do {

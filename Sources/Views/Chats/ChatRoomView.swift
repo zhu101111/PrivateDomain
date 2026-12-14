@@ -102,7 +102,7 @@ struct ChatRoomView: View {
                                             totalGroupParticipants: groupChars.count,
                                             siblingBranchIds: siblingIds,
                                             isLastAssistant: isLastAssistant,
-                                            isGenerating: isLastAssistant && isGenerating,
+                                            isGenerating: (isLastAssistant || msg.role == .user) && isGenerating,
                                             isStreaming: streaming,
                                             autoCollapseThinking: store.workspace.autoCollapseThinking,
                                             isHighlighted: highlightedMessageId == msg.id,
@@ -113,8 +113,13 @@ struct ChatRoomView: View {
                                                 store.regenerateLastMessage(in: sessionId)
                                             },
                                             onContinue: {
-                                                store.continueLastMessage(in: sessionId)
+                                                if msg.role == .user {
+                                                    store.replyToRevision(in: sessionId, messageId: msg.id)
+                                                } else {
+                                                    store.continueLastMessage(in: sessionId)
+                                                }
                                             },
+                                            canReplyToRevision: msg.role == .user && msg.revisedUserTurn == true && msg.id == branchMessages.last?.id && !session.observing,
                                             allowPlayerTurn: !session.observing,
                                             onPlayerTurn: { store.writeOneUserTurn(in: sessionId) },
                                             onEdit: {
@@ -261,6 +266,10 @@ struct ChatRoomView: View {
                 .sheet(item: $editingMessage) { target in
                     NavigationStack {
                         VStack {
+                            if target.role == .user {
+                                Text("保存后会保留原对话分支。点修改后消息下的「继续生成」，角色才会回复。")
+                                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+                            }
                             TextEditor(text: $editingDraft)
                                 .padding()
                         }
@@ -275,6 +284,7 @@ struct ChatRoomView: View {
                                     store.updateMessageContent(in: sessionId, messageId: target.id, newContent: editingDraft)
                                     editingMessage = nil
                                 }
+                                .disabled(target.role == .user && (store.isGeneratingSessionIds.contains(sessionId) || editingDraft == target.content || (target.imageFileNames.isEmpty && editingDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
                             }
                         }
                     }

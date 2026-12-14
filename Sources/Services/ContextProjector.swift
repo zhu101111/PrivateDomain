@@ -39,7 +39,7 @@ enum ContextProjector {
         let safeMemorySummary: String = {
             guard session.longMemoryEnabled else { return "" }
             if !isGroup || !missedEarlierHistory {
-                return session.memorySummary
+                return session.branchMemorySummary
             }
             for rec in session.memoryRecords.reversed() {
                 if let srcId = rec.sourceMsgId,
