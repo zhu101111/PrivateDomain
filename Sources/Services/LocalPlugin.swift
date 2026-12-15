@@ -100,8 +100,9 @@ final class PluginRunner: NSObject, WKScriptMessageHandler {
             else if (typeof r.value === 'string' && r.value.length <= 65536) finish({value:r.value});
             else finish({error:typeof r.error === 'string' ? r.error.slice(0,180) : '插件输出无效或过长'});
           };
+          window.webkit.messageHandlers.\(channel).postMessage({started:true});
           worker.postMessage(JSON.parse(decode('\(data.base64EncodedString())')));
-          setTimeout(()=>finish({error:'插件执行超时'}), 1500);
+          setTimeout(()=>finish({error:'插件执行超时'}), 3000);
         } catch(e) { finish({error:String(e)}); }
         </script>
         """
@@ -126,6 +127,15 @@ final class PluginRunner: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let result = message.body as? [String:Any] else { return }
+        if result["started"] as? Bool == true {
+            timeout?.cancel()
+            timeout = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                guard !Task.isCancelled else { return }
+                self?.finish(.failure(PluginFailure("插件执行超时")))
+            }
+            return
+        }
         if let error = result["error"] as? String { finish(.failure(PluginFailure(error))) }
         else { finish(.success(result["value"] as? String)) }
     }
@@ -133,8 +143,8 @@ final class PluginRunner: NSObject, WKScriptMessageHandler {
         timeout?.cancel()
         web?.configuration.userContentController.removeAllScriptMessageHandlers()
         web?.stopLoading()
+        web?.loadHTMLString("<!doctype html>", baseURL: nil)
         if case .success = result, Self.idle == nil {
-            web?.loadHTMLString("<!doctype html>", baseURL: nil)
             Self.idle = web
         }
         web = nil
