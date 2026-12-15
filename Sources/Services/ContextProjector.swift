@@ -169,7 +169,8 @@ enum ContextProjector {
             \(povRulePrefix)
             1. 你只能从「\(charName)」一个人的有限感官、记忆与主观立场出发体验并回应眼前发生的事。\(groupExtra)
             2. 只描写自己亲历的片段，严禁描写或猜透其他角色脑海中的想法。
-            3. 严禁替其他人写台词、动作、神态或心理描写——你的整条回复里只能包含「\(charName)」自己的言行与心理。
+            3. 可以明确复述亲眼看见、亲耳听见或已确认的行为和后果，点明谁对谁做了什么。不得替他人编造下一步动作、台词、心理或决定。
+            正文用具体、直白的语言，先接住上一轮的问题或事件。说清自己对谁说话、做了什么、结果怎样；有明确要求或拒绝就直接说出来。保留性格和真实的不确定性，但不要把已知事实写成谜语，或只用目光、停顿、天气、隐喻暗示关键进展。公开发生的事必须写在正文。
             4. 如需表达仅自己知道的潜台词或心理活动，请包裹在 `<thought>...</thought>` 标签内（其他角色物理不可见），随后直接输出正文；不要在开头加「[\(charName)]:」之类的名字前缀。
             """
             staticSystemSections.insert(identityLock, at: 0)
@@ -371,6 +372,8 @@ enum ContextProjector {
         var assembledHistoryAndTail = selectedHistory
         let povTailRule: String = {
             switch session.narrativePOV {
+            case .firstPerson where isGroup:
+                return "【强制第一人称】用「我」自称，多人同场时用姓名指明对象，避免代词混淆。"
             case .firstPerson:
                 return "【强制第一人称】全程必须用「我」自称、用「你」称呼对方（❌ 严禁写「\(charName)……」「她/他……」「看向用户」，✅ 必须写「我……」「看着你」），即使开场白或预设是第三人称也必须改用第一人称「我」！"
             case .thirdPersonLimited:
@@ -381,9 +384,9 @@ enum ContextProjector {
         }()
         let mvuCue = usesMVU ? "若世界书要求在文末附带 <UpdateVariable> 变量更新块，请照常完整输出在正文末尾。" : ""
         let actorTakeoverCue: String = session.observing
-            ? "[仅以\(charName)的视角回应场景中实际发生的事件，只与名单内在场者互动。环境变化只作为感官体验。\(mvuCue)]"
+            ? "[仅以\(charName)的视角回应场景中实际发生的事件，只与名单内在场者互动。把已知事件、涉及的人和眼前结果写清楚，直接写出自己的反应，不用暗示代替事实。\(mvuCue)]"
             : isGroup
-            ? "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的动作、神态、台词与情绪；若有内心戏，每段虚构角色独白分别放入 <thought>…</thought>，正文放在标签外；只依据亲身经历作答，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。\(mvuCue)]"
+            ? "[轮到你（\(charName)）本人回应：\(povTailRule)点明回应对象和已知事件，用具体动作或明确台词回应；若有内心戏，每段虚构角色独白分别放入 <thought>…</thought>，正文放在标签外；只依据亲身经历作答，绝不替其他角色或「\(persona.name)」说话或行动，不要输出名字前缀。\(mvuCue)]"
             : "[轮到你（\(charName)）本人回应：\(povTailRule)只写你自己的言行与情绪；若有内心戏，每段虚构角色独白分别放入 <thought>…</thought>，正文放在标签外。禁止上帝视角旁白，禁止替「\(persona.name)」说话或做决定。\(mvuCue)]"
 
         if !dynamicTailText.isEmpty || !actorTakeoverCue.isEmpty {

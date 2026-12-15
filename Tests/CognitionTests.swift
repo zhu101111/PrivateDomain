@@ -52,6 +52,21 @@ final class CognitionTests: XCTestCase {
         XCTAssertTrue(CognitionEdit.Field.fields(data).contains(field))
     }
 
+    func testClearGroupNarrationInBothModes() {
+        let a = CharacterCard(name: "甲"), b = CharacterCard(name: "乙")
+        var chat = ChatSession(title: "场景", characterIds: [a.id,b.id], isGroupChat: true, chatMode: .group)
+        for god in [true,false] {
+            chat.godMode = god
+            let result = ContextProjector.project(session: chat, targetCharacter: a, groupCharacters: [a,b],
+                persona: UserPersona(name: "玩家"), preset: ChatPreset(name: "默认"), lorebooks: [],
+                regexScripts: [], globalVariables: [:])
+            let text = result.messages.map(\.content).joined()
+            XCTAssertTrue(text.contains("谁对谁做了什么"))
+            XCTAssertTrue(text.contains("不得替他人编造"))
+            XCTAssertFalse(text.contains("环境变化只作为感官体验"))
+        }
+    }
+
     func testOrdinaryChat() {
         XCTAssertTrue(CognitionEdit.directWrite("把她的爱意值拉满"))
         XCTAssertTrue(CognitionEdit.directWrite("好感度=100"))
