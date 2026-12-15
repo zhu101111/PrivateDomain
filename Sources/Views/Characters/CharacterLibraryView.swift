@@ -226,6 +226,21 @@ struct CharacterLibraryView: View {
     }
 }
 
+// Let the grid determine the footprint before an aspect-fill image is measured.
+struct PortraitTile<Content: View>: View {
+    let compact: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Color.clear
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .frame(height: compact ? 158 : 228)
+            .overlay { content() }
+            .clipped()
+            .contentShape(Rectangle())
+    }
+}
+
 private struct TavoPortraitCharacterCard: View {
     @AppStorage("library.compactPortraits") private var compact = false
     let card: CharacterCard
@@ -237,83 +252,85 @@ private struct TavoPortraitCharacterCard: View {
     let onDelete: () -> Void
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            AvatarView(
-                fileName: card.avatarFileName,
-                fallbackTitle: card.displayName,
-                size: compact ? 158 : 228,
-                shape: .rounded,
-                fillContainer: true
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: compact ? 158 : 228)
+        PortraitTile(compact: compact) {
+            ZStack(alignment: .bottom) {
+                AvatarView(
+                    fileName: card.avatarFileName,
+                    fallbackTitle: card.displayName,
+                    size: compact ? 158 : 228,
+                    shape: .rounded,
+                    fillContainer: true
+                )
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .clipped()
+                .allowsHitTesting(false)
 
-            LinearGradient(
-                colors: [.clear, Color.black.opacity(0.22), Color.black.opacity(0.84)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+                LinearGradient(
+                    colors: [.clear, Color.black.opacity(0.22), Color.black.opacity(0.84)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
 
-            VStack {
-                HStack {
-                    if card.isFavorite {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 9))
-                            .foregroundColor(TavoPalette.champagne)
-                            .padding(5)
-                            .background(Color.black.opacity(0.5))
-                            .clipShape(Circle())
-                    }
-                    Spacer()
-                    Menu {
-                        if let chat = previous {
-                            Button { resume(chat) } label: {
-                                Label("继续上次对话", systemImage: "arrow.uturn.right")
+                VStack {
+                    HStack {
+                        if card.isFavorite {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 9))
+                                .foregroundColor(TavoPalette.champagne)
+                                .padding(5)
+                                .background(Color.black.opacity(0.5))
+                                .clipShape(Circle())
+                        }
+                        Spacer()
+                        Menu {
+                            if let chat = previous {
+                                Button { resume(chat) } label: {
+                                    Label("继续上次对话", systemImage: "arrow.uturn.right")
+                                }
                             }
+                            Button(action: onStartChat) {
+                                Label("新建对话", systemImage: "bubble.left.and.bubble.right")
+                            }
+                            Button(action: onEdit) {
+                                Label("编辑角色卡", systemImage: "pencil")
+                            }
+                            Button(action: onToggleFavorite) {
+                                Label(card.isFavorite ? "取消收藏" : "收藏角色", systemImage: card.isFavorite ? "star.slash" : "star")
+                            }
+                            Divider()
+                            Button(role: .destructive, action: onDelete) {
+                                Label("移至最近删除", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(.white.opacity(0.9))
+                                .padding(6)
+                                .background(Color.black.opacity(0.45))
+                                .clipShape(Circle())
                         }
-                        Button(action: onStartChat) {
-                            Label("新建对话", systemImage: "bubble.left.and.bubble.right")
-                        }
-                        Button(action: onEdit) {
-                            Label("编辑角色卡", systemImage: "pencil")
-                        }
-                        Button(action: onToggleFavorite) {
-                            Label(card.isFavorite ? "取消收藏" : "收藏角色", systemImage: card.isFavorite ? "star.slash" : "star")
-                        }
-                        Divider()
-                        Button(role: .destructive, action: onDelete) {
-                            Label("移至最近删除", systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(.white.opacity(0.9))
-                            .padding(6)
-                            .background(Color.black.opacity(0.45))
-                            .clipShape(Circle())
                     }
-                }
-                .padding(7)
+                    .padding(7)
 
-                Spacer()
+                    Spacer()
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(card.displayName)
-                        .font(compact ? .caption.weight(.semibold) : .headline)
-                        .foregroundColor(.white)
-                        .lineLimit(2)
-                    if let firstTag = card.tags.first {
-                        Text(firstTag)
-                            .font(.system(size: 9.5))
-                            .foregroundColor(TavoPalette.champagneSoft.opacity(0.82))
-                            .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(card.displayName)
+                            .font(compact ? .caption.weight(.semibold) : .headline)
+                            .foregroundColor(.white)
+                            .lineLimit(2)
+                        if let firstTag = card.tags.first {
+                            Text(firstTag)
+                                .font(.system(size: 9.5))
+                                .foregroundColor(TavoPalette.champagneSoft.opacity(0.82))
+                                .lineLimit(1)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(compact ? 9 : 14)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(compact ? 9 : 14)
             }
         }
-        .frame(height: compact ? 158 : 228)
         .background(TavoPalette.cardDark)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
