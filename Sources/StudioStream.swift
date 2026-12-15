@@ -53,13 +53,14 @@ struct StudioStream {
         if message["server_tool_calls"] == nil && !calls.isEmpty { message["server_tool_calls"] = [["calls":calls]] }
         return try JSONSerialization.data(withJSONObject: ["choices":[["message":message]], "usage":usage])
     }
-    static func read(_ request: URLRequest, event: @escaping @MainActor (String) -> Void) async throws -> Data {
+    static func read(_ request: URLRequest, partial: (@MainActor (String) -> Void)? = nil, event: @escaping @MainActor (String) -> Void) async throws -> Data {
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200...299).contains(code) else { throw StudioResearch.Failure.http(code) }
         var stream = StudioStream()
         var json = ""
         var sse = false
+        var lastPreview = Date.distantPast
         for try await line in bytes.lines {
             try Task.checkCancellation()
             guard line.hasPrefix("data:") else {
@@ -70,8 +71,14 @@ struct StudioStream {
             let raw = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
             if raw == "[DONE]" { break }
             guard !raw.isEmpty else { continue }
-            if let chunk = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? Object,
-               let update = try stream.accept(chunk) { await event(update) }
+            if let chunk = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? Object {
+                let before = stream.content.utf8.count
+                if let update = try stream.accept(chunk) { await event(update) }
+                if let partial, stream.content.utf8.count > before, Date().timeIntervalSince(lastPreview) > 0.18 {
+                    lastPreview = Date()
+                    await partial(stream.content)
+                }
+            }
         }
         if !sse && !json.isEmpty { return Data(json.utf8) }
         return try stream.finish()
