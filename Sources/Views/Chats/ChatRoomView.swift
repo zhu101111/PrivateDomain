@@ -569,6 +569,54 @@ private struct ChatFloatingComposerView: View {
     @Namespace private var modeIndicator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private func sendDraft(_ text: String) {
+        guard !CognitionEdit.directWrite(text),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImageData.isEmpty else {
+            store.showToast("请检查插件输出，原草稿已保留", isError: true)
+            return
+        }
+        let images = pendingImageData
+        isComposerFocused = false
+        inputText = ""
+        pendingImageData = []
+        composerResetToken += 1
+        store.sendUserMessage(in: sessionId, text: text, attachedImageData: images)
+    }
+
+    private func processDraft(tool: LocalPlugin?) {
+        guard !pluginBusy else { return }
+        let draft = inputText
+        let images = pendingImageData
+        let active = plugins.active
+        let origin = sessionId
+        let leaf = store.workspace.sessions.first { $0.id == origin }?.activeLeafMessageId
+        pluginBusy = true
+        pluginJob = Task { @MainActor in
+            defer { pluginBusy = false }
+            var text = draft
+            for plugin in tool.map({ [$0] }) ?? active {
+                guard !Task.isCancelled else { return }
+                do {
+                    if let result = try await PluginRunner().run(plugin, hook: tool == nil ? .beforeSend : .tool, text: text) {
+                        text = result
+                    } else if tool != nil {
+                        store.showToast("这个插件没有草稿工具")
+                        return
+                    }
+                } catch {
+                    store.showToast(plugin.name + " · " + error.localizedDescription, isError: true)
+                    return
+                }
+            }
+            guard !Task.isCancelled, active == plugins.active, origin == sessionId,
+                  let session = store.workspace.sessions.first(where: { $0.id == origin }),
+                  session.activeLeafMessageId == leaf, !session.observing, !observing,
+                  !store.isGeneratingSessionIds.contains(origin), draft == inputText,
+                  images == pendingImageData else { return }
+            if tool != nil { inputText = text } else { sendDraft(text) }
+        }
+    }
+
     private func perspectiveButton(_ mode: Bool) -> some View {
         let selected = observing == mode
         return Button {
@@ -643,6 +691,9 @@ private struct ChatFloatingComposerView: View {
     @FocusState private var isComposerFocused: Bool
     @State private var pendingImageData: [Data] = []
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @ObservedObject private var plugins = LocalPlugins.shared
+    @State private var pluginBusy = false
+    @State private var pluginJob: Task<Void,Never>?
     @State private var showCognition = false
     @State private var showStudioGallery = false
     private var studioCards: [CharacterCard] {
@@ -661,6 +712,10 @@ private struct ChatFloatingComposerView: View {
                 if isGenerating && observing != session.observing {
                     Text(observing ? "本轮结束后切换至上帝模式，指令仅发给导演" : "本轮结束后切换至角色代入，角色可感知你的发言").font(.caption2).foregroundColor(.secondary)
                 }
+            }
+            if !plugins.active.isEmpty, !isGenerating,
+               let session = store.workspace.sessions.first(where: { $0.id == sessionId }) {
+                PluginStrip(session: session, plugins: plugins)
             }
             if !observing && showingQuickPhrases && !store.workspace.quickPhrases.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -721,6 +776,11 @@ private struct ChatFloatingComposerView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 if !observing {
                 Menu {
+                    ForEach(plugins.active) { plugin in
+                        Button { processDraft(tool: plugin) } label: {
+                            Label(plugin.name, systemImage: "puzzlepiece.extension")
+                        }.disabled(pluginBusy || isGenerating)
+                    }
                     if !studioCards.isEmpty {
                         Button { showStudioGallery = true } label: {
                             Label("角色剧情素材", systemImage: "photo.stack")
@@ -794,16 +854,8 @@ private struct ChatFloatingComposerView: View {
                             showCognition = true
                             return
                         }
-                        let text = inputText
-                        let imgs = pendingImageData
-                        isComposerFocused = false
-                        inputText = ""
-                        pendingImageData = []
-                        composerResetToken += 1
-                        DispatchQueue.main.async {
-                            inputText = ""
-                        }
-                        store.sendUserMessage(in: sessionId, text: text, attachedImageData: imgs)
+                        if plugins.active.isEmpty { sendDraft(inputText) }
+                        else { processDraft(tool: nil) }
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .bold))
@@ -820,7 +872,7 @@ private struct ChatFloatingComposerView: View {
                             )
                             .clipShape(Circle())
                     }
-                    .disabled(!canSend)
+                    .disabled(!canSend || pluginBusy)
                     .buttonStyle(ScalePressButtonStyle())
                 }
             }
@@ -842,6 +894,7 @@ private struct ChatFloatingComposerView: View {
             .padding(.bottom, 8)
             .padding(.top, 4)
         }
+        .onDisappear { pluginJob?.cancel() }
         .sheet(isPresented: $showCognition) { CognitionSheet(sessionId: sessionId).environmentObject(store) }
         .sheet(isPresented: $showStudioGallery) {
             StudioGallery(cards: studioCards) { data in pendingImageData.append(data) }

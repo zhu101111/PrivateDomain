@@ -58,6 +58,10 @@ struct MoreHubView: View {
                                 RegexListView()
                             }
                             hairline
+                            navRow(icon: "puzzlepiece.extension", title: "本地插件", detail: "JS 工具与状态栏") {
+                                PluginLibrary()
+                            }
+                            hairline
                             navRow(icon: "bolt", title: "快捷输入短语", detail: "\(store.workspace.quickPhrases.count) 条") {
                                 QuickPhrasesEditorView()
                             }
