@@ -174,7 +174,12 @@ final class TavernStore: ObservableObject {
         let branchIds = session.activeBranchMessages().map(\.id)
         for msgId in branchIds {
             guard let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) else { continue }
-            let rawText = workspace.sessions[sIdx].messages[mIdx].content
+            let node = workspace.sessions[sIdx].messages[mIdx]
+            if let field = node.cognition?.change, let next = field.applying(to: statData) {
+                statData = next
+                changed = true
+            }
+            let rawText = node.role == .user || node.cognition != nil ? "" : node.content
             let applied = MVUEngine.applyUpdateVariables(from: rawText, into: statData)
             if applied.changed {
                 statData = applied.updated
@@ -213,6 +218,9 @@ final class TavernStore: ObservableObject {
               let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
         guard let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == messageId }),
               workspace.sessions[sIdx].messages[mIdx].stateSnapshot?.chatVariables["stat_data"] != trimmed else { return }
+        let branch = workspace.sessions[sIdx].activeBranchMessages()
+        guard let index = branch.firstIndex(where: { $0.id == messageId }),
+              !branch.dropFirst(index + 1).contains(where: { $0.cognition?.change != nil }) else { return }
         if workspace.sessions[sIdx].chatVariables["stat_data"] != trimmed {
             workspace.sessions[sIdx].chatVariables["stat_data"] = trimmed
         }
@@ -1414,6 +1422,29 @@ final class TavernStore: ObservableObject {
         }
     }
 
+    func submitCognition(_ edit: CognitionEdit, in sessionId: UUID) -> String? {
+        guard !isGeneratingSessionIds.contains(sessionId) else { return "请等待当前回复完成" }
+        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
+              let card = character(for: edit.target) else { return "会话或角色已失效" }
+        var session = workspace.sessions[idx]
+        if edit.requestedReply {
+            guard !buildCandidateConnections(for: session).isEmpty else { return "请先配置聊天 API，或选择仅应用" }
+            let group = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
+            let verdict = GroupTurnGuard.canSpeak(characterId: edit.target, in: session,
+                                                  activeScene: group ? session.userCurrentScene : nil,
+                                                  characterName: card.displayName)
+            guard verdict.allowed else { return verdict.blockReason ?? "角色暂时无法回复，可选择仅应用" }
+        }
+        guard session.applyCognition(edit) else { return "请检查目标角色、状态字段和数值格式" }
+        workspace.sessions[idx] = session
+        scheduleSave()
+        if edit.requestedReply {
+            generateAssistantReply(in: sessionId, mode: .newMessage, designatedSpeakerId: edit.target,
+                                   skipPostHTML: true, singleReply: true)
+        }
+        return nil
+    }
+
     func sendUserMessage(
         in sessionId: UUID,
         text: String,
@@ -1428,6 +1459,10 @@ final class TavernStore: ObservableObject {
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachedImageData.isEmpty else { return }
+        guard !CognitionEdit.directWrite(trimmed) else {
+            showToast("请通过「认知修改」直接更改设定", isError: true)
+            return
+        }
 
         workspace.sessions[idx].ensureTreeAndStatesInitialized()
         let persona = resolvedPersona(for: workspace.sessions[idx])
@@ -1441,16 +1476,13 @@ final class TavernStore: ObservableObject {
         let isGroup = workspace.sessions[idx].chatMode == .group || workspace.sessions[idx].isGroupChat || workspace.sessions[idx].characterIds.count > 1
         let activeScene = workspace.sessions[idx].userCurrentScene
         let activeChar = resolveSpeaker(in: workspace.sessions[idx], preferredId: designatedSpeakerId, activeScene: isGroup ? activeScene : nil)
-        var macroCtx = MacroContext(
+        let macroCtx = MacroContext(
             charName: activeChar?.displayName ?? "角色",
             userName: persona.name,
             chatVariables: workspace.sessions[idx].chatVariables,
             globalVariables: workspace.globalVariables
         )
-        let processedUserText = singlePlayerTurn ? trimmed : MacroEngine.render(trimmed, context: &macroCtx)
-
-        workspace.sessions[idx].chatVariables = macroCtx.chatVariables
-        workspace.globalVariables = macroCtx.globalVariables
+        let processedUserText = singlePlayerTurn ? trimmed : MacroEngine.renderReadOnly(trimmed, context: macroCtx)
 
         let visibleIds = isGroup
             ? workspace.sessions[idx].visibleParticipantIds(inScene: activeScene)
@@ -1890,6 +1922,10 @@ final class TavernStore: ObservableObject {
         if workspace.sessions[sIdx].messages[mIdx].role == .user {
             guard !isGeneratingSessionIds.contains(sessionId) else {
                 showToast("请先停止生成再编辑", isError: true)
+                return
+            }
+            guard !CognitionEdit.directWrite(newContent) else {
+                showToast("请通过「认知修改」直接更改设定", isError: true)
                 return
             }
             if workspace.sessions[sIdx].reviseUserTurn(messageId, text: newContent) {
@@ -2455,7 +2491,10 @@ final class TavernStore: ObservableObject {
                     var updatedChatVars = macroCtx.chatVariables
                     let currentStat = MVUEngine.deserializeStatData(updatedChatVars["stat_data"])
                     let mvuResult = MVUEngine.applyUpdateVariables(from: finalVisible, into: currentStat)
-                    if mvuResult.changed, let serialized = MVUEngine.serializeStatData(mvuResult.updated) {
+                    let sent = basePromptSession.activeBranchMessages().last?.cognition
+                    let protectedField = sent?.requestedReply == true ? sent?.change : nil
+                    let settled = protectedField?.applying(to: mvuResult.updated) ?? mvuResult.updated
+                    if mvuResult.changed, let serialized = MVUEngine.serializeStatData(settled) {
                         updatedChatVars["stat_data"] = serialized
                         AppLogStore.shared.log(
                             .mvu,

@@ -208,6 +208,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     var stateSnapshotSwipes: [SessionStateSnapshot?]
     // Private continuity deltas for committed scene nodes only. Never project as dialogue or chat variables.
     var directorFacts: [String: String]?
+    var cognition: CognitionEdit? = nil
     var revisedUserTurn: Bool? = nil
     var promptContentOverride: String?
     var imageFileNames: [String]
@@ -283,6 +284,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         self.parentId = try c.decodeIfPresent(UUID.self, forKey: .parentId)
+        self.cognition = try c.decodeIfPresent(CognitionEdit.self, forKey: .cognition)
         self.directorFacts = try c.decodeIfPresent([String: String].self, forKey: .directorFacts)
         let decodedRole = try c.decodeIfPresent(MessageRole.self, forKey: .role) ?? .assistant
         self.role = decodedRole

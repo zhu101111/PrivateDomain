@@ -77,6 +77,15 @@ struct ChatRoomView: View {
                                     }
 
                                     ForEach(Array(visibleSlice.enumerated()), id: \.element.id) { localIdx, msg in
+                                        if let edit = msg.cognition {
+                                            CognitionReceipt(edit: edit,
+                                                name: store.character(for: edit.target)?.displayName ?? "角色",
+                                                siblings: siblingMap[msg.parentId] ?? [msg.id],
+                                                switchTo: { store.switchTreeBranch(in: sessionId, toNodeId: $0) },
+                                                rewind: { pendingRewind = PendingRewindRequest(messageId: msg.id, senderName: "认知修改", deleteTarget: true) })
+                                                .disabled(isGenerating)
+                                                .id(msg.id)
+                                        } else {
                                         let globalIdx = hiddenEarlierCount + localIdx
                                         let isLastAssistant = (msg.id == branchMessages.last?.id && msg.role == .assistant)
                                         let depthFromBottom = max(0, totalBranchCount - 1 - globalIdx)
@@ -158,6 +167,7 @@ struct ChatRoomView: View {
                                         )
                                         .equatable()
                                         .id(msg.id)
+                                        }
                                     }
                                     Color.clear.frame(height: 18).id("bottom_anchor")
                                 }
@@ -633,6 +643,7 @@ private struct ChatFloatingComposerView: View {
     @FocusState private var isComposerFocused: Bool
     @State private var pendingImageData: [Data] = []
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var showCognition = false
     @State private var showStudioGallery = false
     private var studioCards: [CharacterCard] {
         guard let session = store.workspace.sessions.first(where: { $0.id == sessionId }) else { return [] }
@@ -745,6 +756,11 @@ private struct ChatFloatingComposerView: View {
                 }
 
                 }
+                Button { showCognition = true } label: {
+                    Image(systemName: "brain.head.profile").font(.title3).frame(width: 36, height: 42)
+                }
+                .accessibilityLabel("认知修改")
+                .disabled(isGenerating)
                 TextField(observing ? "仅发给导演，角色不会收到原文…" : "随便聊聊…", text: observing ? $directorDraft : $inputText, axis: .vertical)
                     .id(observing ? -1 : composerResetToken)
                     .focused($isComposerFocused)
@@ -772,6 +788,10 @@ private struct ChatFloatingComposerView: View {
                                 directorDraft = ""
                                 isComposerFocused = false
                             }
+                            return
+                        }
+                        guard !CognitionEdit.directWrite(inputText) else {
+                            showCognition = true
                             return
                         }
                         let text = inputText
@@ -822,6 +842,7 @@ private struct ChatFloatingComposerView: View {
             .padding(.bottom, 8)
             .padding(.top, 4)
         }
+        .sheet(isPresented: $showCognition) { CognitionSheet(sessionId: sessionId).environmentObject(store) }
         .sheet(isPresented: $showStudioGallery) {
             StudioGallery(cards: studioCards) { data in pendingImageData.append(data) }
         }

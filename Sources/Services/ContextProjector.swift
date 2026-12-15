@@ -25,7 +25,8 @@ enum ContextProjector {
         let isGroup = session.chatMode == .group || session.isGroupChat || groupCharacters.count > 1
 
         // 1. Walk parentId chain from active leaf to root
-        let branchHistory = session.activeBranchMessages().filter { !$0.isHiddenFromPrompt }
+        let fullBranch = session.activeBranchMessages()
+        let branchHistory = fullBranch.filter { !$0.isHiddenFromPrompt && $0.cognition == nil }
 
         // 2. Physical hard visibility filter (target character ONLY sees messages where it is in visibleTo).
         // In group chat, messages with empty visibleTo are NEVER leaked to everyone; single chat retains legacy fallback.
@@ -197,6 +198,7 @@ enum ContextProjector {
             }
         }
 
+        staticSystemSections.append(CognitionEdit.instruction(fullBranch, target: targetCharacter.id, observing: session.observing))
         var prefixMessages: [AssembledPromptMessage] = []
         let staticSystemPrompt = staticSystemSections.joined(separator: "\n\n")
         if !staticSystemPrompt.isEmpty {

@@ -322,7 +322,7 @@ enum DirectorEngine {
             ? "（无）"
             : absentCards.map(formatRosterLine).joined(separator: "\n")
 
-        let branch = session.activeBranchMessages()
+        let branch = session.activeBranchMessages().filter { $0.cognition == nil }
         let recentBranch = branch.suffix(6).map { msg -> String in
             let raw = AutoContinueMerger.stripHTMLForStoryContext(msg.promptContentOverride ?? msg.content)
             return "[\(ChatSession.displayName(forScene: msg.sceneId))] \(msg.senderName) (\(msg.senderId)): \(String(raw.prefix(500)))"
