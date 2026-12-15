@@ -21,7 +21,10 @@ final class LocalPluginTests: XCTestCase {
             do {
                 _ = try await PluginRunner().run(plugin, hook: .tool, text: "")
                 XCTFail("Expected failure")
-            } catch { XCTAssertTrue(error is PluginFailure) }
+            } catch {
+                XCTAssertTrue(error is PluginFailure)
+                XCTAssertTrue(error.localizedDescription.contains(body.hasPrefix("throw") ? "bad" : "执行超时"))
+            }
         }
     }
 }

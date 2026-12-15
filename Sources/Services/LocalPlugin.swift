@@ -55,6 +55,7 @@ struct PluginFailure: LocalizedError {
 /// One disposable worker per invocation. Only the host page has the native message bridge.
 @MainActor
 final class PluginRunner: NSObject, WKScriptMessageHandler {
+    private static var idle: WKWebView?
     private var web: WKWebView?
     private var pending: CheckedContinuation<String?, Error>?
     private var timeout: Task<Void,Never>?
@@ -77,14 +78,17 @@ final class PluginRunner: NSObject, WKScriptMessageHandler {
           } catch(e) { postMessage({error:String(e).slice(0,180)}); }
         };
         """
+        let channel = "result" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let html = """
         <!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; connect-src 'none'">
         <script>
         const decode = str => new TextDecoder().decode(Uint8Array.from(atob(str), c=>c.charCodeAt(0)));
-        let worker;
+        let worker, done = false;
         function finish(result) {
+          if(done) return;
+          done = true;
           if(worker) worker.terminate();
-          window.webkit.messageHandlers.result.postMessage(result);
+          window.webkit.messageHandlers.\(channel).postMessage(result);
         }
         try {
           const source = decode('\(Data(program.utf8).base64EncodedString())');
@@ -101,14 +105,19 @@ final class PluginRunner: NSObject, WKScriptMessageHandler {
         } catch(e) { finish({error:String(e)}); }
         </script>
         """
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.userContentController.add(self, name: "result")
-        web = WKWebView(frame: .zero, configuration: config)
+        if let cached = Self.idle {
+            Self.idle = nil
+            web = cached
+        } else {
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
+            web = WKWebView(frame: .zero, configuration: config)
+        }
+        web?.configuration.userContentController.add(self, name: channel)
         return try await withCheckedThrowingContinuation { continuation in
             pending = continuation
             timeout = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                try? await Task.sleep(nanoseconds: 25_000_000_000)
                 if !Task.isCancelled { self?.finish(.failure(PluginFailure("插件启动超时"))) }
             }
             web?.loadHTMLString(html, baseURL: nil)
@@ -122,8 +131,12 @@ final class PluginRunner: NSObject, WKScriptMessageHandler {
     }
     private func finish(_ result: Result<String?,Error>) {
         timeout?.cancel()
-        web?.configuration.userContentController.removeScriptMessageHandler(forName: "result")
+        web?.configuration.userContentController.removeAllScriptMessageHandlers()
         web?.stopLoading()
+        if case .success = result, Self.idle == nil {
+            web?.loadHTMLString("<!doctype html>", baseURL: nil)
+            Self.idle = web
+        }
         web = nil
         let continuation = pending
         pending = nil
