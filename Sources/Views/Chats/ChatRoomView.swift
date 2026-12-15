@@ -715,7 +715,7 @@ private struct ChatFloatingComposerView: View {
             }
             if !plugins.active.isEmpty, !isGenerating,
                let session = store.workspace.sessions.first(where: { $0.id == sessionId }) {
-                PluginStrip(session: session, plugins: plugins)
+                PluginStrip(session: session, plugins: plugins.active)
             }
             if !observing && showingQuickPhrases && !store.workspace.quickPhrases.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
