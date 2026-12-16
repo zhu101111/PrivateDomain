@@ -920,10 +920,8 @@ private struct SessionLongMemorySheet: View {
     var body: some View {
         NavigationStack {
             if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
-                let userTurns = store.workspace.sessions[idx].activeBranchMessages().filter { $0.role == .user }.count
-                let interval = max(1, store.workspace.sessions[idx].autoSummaryInterval)
-                let progress = userTurns % interval
-
+                let plan = MemoryPlan(store.workspace.sessions[idx])
+                let busy = isSummarizing || store.summarizingSessions.contains(sessionId)
                 VStack(spacing: 0) {
                     Form {
                         Section {
@@ -965,7 +963,10 @@ private struct SessionLongMemorySheet: View {
                         }
 
                         Section {
-                            Stepper("自动总结间隔：每 \(interval) 轮", value: $store.workspace.sessions[idx].autoSummaryInterval, in: 3...50)
+                            MemoryTimingView(first: $store.workspace.sessions[idx].firstSummaryTurn,
+                                             interval: $store.workspace.sessions[idx].autoSummaryInterval)
+                            Text("每次发言、上帝模式的场景事件或发送认知修改计一轮。群聊接话和重新生成不重复计数。首次提取只对还没有摘要的分支生效。")
+                                .font(.caption).foregroundStyle(.secondary)
                             Button {
                                 isSummarizing = true
                                 Task {
@@ -977,12 +978,12 @@ private struct SessionLongMemorySheet: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text("立即总结长记忆")
                                             .foregroundColor(TavoPalette.textPrimary)
-                                        Text("每 \(interval) 轮聊天将自动总结记忆（当前 \(progress)/\(interval)）")
+                                        Text(busy ? "正在提取…" : (!store.workspace.sessions[idx].longMemoryEnabled ? "自动提取已关闭" : (plan.due ? "已达提取条件，关闭设置后检查" : "本分支进度 \(plan.progress)/\(plan.threshold) 轮")))
                                             .font(.caption2)
                                             .foregroundColor(TavoPalette.textSecondary)
                                     }
                                     Spacer()
-                                    if isSummarizing {
+                                    if busy {
                                         ProgressView()
                                     } else {
                                         Image(systemName: "sparkles")
@@ -990,16 +991,19 @@ private struct SessionLongMemorySheet: View {
                                     }
                                 }
                             }
-                            .disabled(isSummarizing)
+                            .disabled(busy || store.isGeneratingSessionIds.contains(sessionId))
                         }
 
                         Section {
-                            TextEditor(text: $store.workspace.sessions[idx].memorySummary)
+                            TextEditor(text: Binding(
+                                get: { store.workspace.sessions[idx].branchMemorySummary },
+                                set: { store.saveManualMemorySummary(in: sessionId, content: $0) }
+                            ))
                                 .frame(minHeight: 170)
                         } header: {
                             Text("长记忆内容")
                         } footer: {
-                            let lineCount = store.workspace.sessions[idx].memorySummary
+                            let lineCount = store.workspace.sessions[idx].branchMemorySummary
                                 .components(separatedBy: .newlines)
                                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                                 .count
@@ -1032,13 +1036,18 @@ private struct SessionLongMemorySheet: View {
                     }
 
                     ChampagnePillButton(title: "保存长记忆（同步设为新对话默认）") {
-                        store.saveManualMemorySummary(in: sessionId, content: store.workspace.sessions[idx].memorySummary)
                         store.syncGlobalDefaults(from: sessionId)
                         store.showToast("长记忆已保存，模型与间隔已记住为新对话默认")
                         dismiss()
                     }
                     .padding(.horizontal, 24)
                     .padding(.vertical, 12)
+                }
+                .onChange(of: store.workspace.sessions[idx].autoSummaryInterval) { _ in store.scheduleSave() }
+                .onChange(of: store.workspace.sessions[idx].firstSummaryTurn) { _ in store.scheduleSave() }
+                .onDisappear {
+                    store.scheduleSave()
+                    store.requestDueMemory(sessionId)
                 }
                 .navigationTitle("长记忆")
                 .navigationBarTitleDisplayMode(.inline)

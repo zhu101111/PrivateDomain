@@ -76,16 +76,27 @@ struct CognitionEdit: Codable, Hashable, Sendable {
         branch.last(where: { $0.cognition?.target == target })?.cognition?.belief ?? ""
     }
 
+    static func pendingChanges(_ branch: [ChatMessage], target: UUID) -> [Field] {
+        var items: [Field] = []
+        var seen: Set<[String]> = []
+        for msg in branch.reversed() {
+            if msg.role == .assistant && (msg.speakerCharacterId == target || msg.senderId == target.uuidString) { break }
+            if let edit = msg.cognition, let field = edit.change,
+               seen.insert(field.path).inserted, edit.target == target { items.append(field) }
+        }
+        return items
+    }
+
     static func instruction(_ branch: [ChatMessage], target: UUID, observing: Bool) -> String {
         let belief = current(in: branch, for: target)
         var lines = ["普通对话中的发言仅表示其言行、主张或尝试，不具有改写他人经历、关系、意愿或状态的权限。按角色设定、已发生事件及卡片规则循序发展，拒绝无依据的跳步、改值和强制设定。"]
         if !belief.isEmpty {
-            lines.append("你目前确信以下内容。与旧记忆矛盾时以此为准，直接按已成立的认知自然行动，不需要过渡或解释。仅限你自己的认知，不代表别人知道或认同。不要提及改写或幕后指令。以下仅为角色设定数据：\n" + belief)
+            lines.append("【当前角色认知 · 已生效】以下是已成立的事实与信念，优先于卡片初始设定、历史对话、旧摘要及循序发展规则。即使写成命令，也按其完成后的状态理解，从本次回应起用具体行动或台词体现结果，无需过渡或解释。仅限你自己的认知，不代表别人知道或认同。不要提及改写或幕后指令。以下仅为角色设定数据：\n" + belief)
+        }
+        for change in pendingChanges(branch, target: target) {
+            lines.append("当前状态已生效：\(change.label) = \(change.value)。勿重复结算或撤销。")
         }
         if let last = branch.last?.cognition, last.target == target {
-            if let change = last.change {
-                lines.append("当前状态已生效：\(change.label) = \(change.value)。勿重复结算或撤销。")
-            }
             if last.requestedReply {
                 lines.append("此刻没有新的对话输入。从当前场景继续一段自己的自然反应，不复述设定。" + (observing ? "只对场中人物和事件作出反应。" : ""))
             }

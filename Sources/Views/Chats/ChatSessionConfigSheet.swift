@@ -77,7 +77,10 @@ struct ChatSessionConfigSheet: View {
                     }
 
                     Section("长记忆与剧情摘要") {
-                        TextEditor(text: $store.workspace.sessions[idx].memorySummary)
+                        TextEditor(text: Binding(
+                                get: { store.workspace.sessions[idx].branchMemorySummary },
+                                set: { store.saveManualMemorySummary(in: sessionId, content: $0) }
+                            ))
                             .frame(minHeight: 96)
                         Button {
                             isSummarizing = true

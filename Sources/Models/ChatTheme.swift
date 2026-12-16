@@ -129,6 +129,7 @@ struct SessionDefaultsConfig: Codable, Hashable, Sendable {
     var narrativePOV: NarrativePOV
     var maxAutoTurns: Int
     var longMemoryEnabled: Bool
+    var firstSummaryTurn: Int?
     var autoSummaryInterval: Int
     var memorySummaryModelSource: MemorySummaryModelSource
     var memorySummaryConnectionId: UUID?
@@ -152,6 +153,7 @@ struct SessionDefaultsConfig: Codable, Hashable, Sendable {
         narrativePOV: NarrativePOV = .firstPerson,
         maxAutoTurns: Int = 3,
         longMemoryEnabled: Bool = true,
+        firstSummaryTurn: Int? = nil,
         autoSummaryInterval: Int = 10,
         memorySummaryModelSource: MemorySummaryModelSource = .storyModel,
         memorySummaryConnectionId: UUID? = nil,
@@ -171,6 +173,7 @@ struct SessionDefaultsConfig: Codable, Hashable, Sendable {
         self.narrativePOV = narrativePOV
         self.maxAutoTurns = max(1, min(10, maxAutoTurns))
         self.longMemoryEnabled = longMemoryEnabled
+        self.firstSummaryTurn = firstSummaryTurn
         self.autoSummaryInterval = autoSummaryInterval
         self.memorySummaryModelSource = memorySummaryModelSource
         self.memorySummaryConnectionId = memorySummaryConnectionId
@@ -194,6 +197,7 @@ struct SessionDefaultsConfig: Codable, Hashable, Sendable {
         self.narrativePOV = try c.decodeIfPresent(NarrativePOV.self, forKey: .narrativePOV) ?? .firstPerson
         self.maxAutoTurns = max(1, min(10, try c.decodeIfPresent(Int.self, forKey: .maxAutoTurns) ?? 3))
         self.longMemoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .longMemoryEnabled) ?? true
+        self.firstSummaryTurn = try c.decodeIfPresent(Int.self, forKey: .firstSummaryTurn)
         self.autoSummaryInterval = try c.decodeIfPresent(Int.self, forKey: .autoSummaryInterval) ?? 10
         self.memorySummaryModelSource = try c.decodeIfPresent(MemorySummaryModelSource.self, forKey: .memorySummaryModelSource) ?? .storyModel
         self.memorySummaryConnectionId = try c.decodeIfPresent(UUID.self, forKey: .memorySummaryConnectionId)

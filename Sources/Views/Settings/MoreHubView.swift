@@ -567,11 +567,8 @@ struct GlobalSessionDefaultsView: View {
                         }
                     }
                 }
-                Stepper(
-                    "自动总结间隔：每 \(store.workspace.defaultSessionConfig.autoSummaryInterval) 轮",
-                    value: $store.workspace.defaultSessionConfig.autoSummaryInterval,
-                    in: 3...50
-                )
+                MemoryTimingView(first: $store.workspace.defaultSessionConfig.firstSummaryTurn,
+                                 interval: $store.workspace.defaultSessionConfig.autoSummaryInterval)
             } header: {
                 Text("长记忆默认配置")
             }

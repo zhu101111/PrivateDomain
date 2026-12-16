@@ -529,6 +529,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var attachedLorebookIds: [UUID]
     var attachedRegexIds: [UUID]?
     var longMemoryEnabled: Bool
+    var firstSummaryTurn: Int?
     var autoSummaryInterval: Int
     var memorySummaryModelSource: MemorySummaryModelSource
     var memorySummaryConnectionId: UUID?
@@ -578,6 +579,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         attachedLorebookIds: [UUID] = [],
         attachedRegexIds: [UUID]? = nil,
         longMemoryEnabled: Bool = true,
+        firstSummaryTurn: Int? = nil,
         autoSummaryInterval: Int = 10,
         memorySummaryModelSource: MemorySummaryModelSource = .storyModel,
         memorySummaryConnectionId: UUID? = nil,
@@ -628,6 +630,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.attachedLorebookIds = attachedLorebookIds
         self.attachedRegexIds = attachedRegexIds
         self.longMemoryEnabled = longMemoryEnabled
+        self.firstSummaryTurn = firstSummaryTurn
         self.autoSummaryInterval = autoSummaryInterval
         self.memorySummaryModelSource = memorySummaryModelSource
         self.memorySummaryConnectionId = memorySummaryConnectionId
@@ -685,6 +688,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.attachedLorebookIds = try c.decodeIfPresent([UUID].self, forKey: .attachedLorebookIds) ?? []
         self.attachedRegexIds = try c.decodeIfPresent([UUID].self, forKey: .attachedRegexIds)
         self.longMemoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .longMemoryEnabled) ?? true
+        self.firstSummaryTurn = try c.decodeIfPresent(Int.self, forKey: .firstSummaryTurn)
         self.autoSummaryInterval = try c.decodeIfPresent(Int.self, forKey: .autoSummaryInterval) ?? 10
         self.memorySummaryModelSource = try c.decodeIfPresent(MemorySummaryModelSource.self, forKey: .memorySummaryModelSource) ?? .storyModel
         self.memorySummaryConnectionId = try c.decodeIfPresent(UUID.self, forKey: .memorySummaryConnectionId)
@@ -943,16 +947,12 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     /// Returns true ONLY when `characterId` physically witnessed EVERY non-hidden branch message up to `upToMessageId`.
     /// Prevents global session `memorySummary` from leaking earlier turns to late-joining or previously off-scene characters.
     func hasWitnessedEntireBranchPrefix(characterId: UUID, upToMessageId: UUID?) -> Bool {
-        let branch = activeBranchMessages().filter { !$0.isHiddenFromPrompt }
-        guard !branch.isEmpty else { return true }
         let charKey = characterId.uuidString
-        for msg in branch {
-            if msg.visibleTo.isEmpty || !msg.visibleTo.contains(charKey) {
+        for msg in activeBranchMessages() {
+            if !msg.isHiddenFromPrompt && msg.cognition == nil && !msg.visibleTo.contains(charKey) {
                 return false
             }
-            if let stopId = upToMessageId, msg.id == stopId {
-                return true
-            }
+            if msg.id == upToMessageId { return true }
         }
         return upToMessageId == nil
     }

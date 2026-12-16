@@ -199,7 +199,8 @@ enum ContextProjector {
             }
         }
 
-        staticSystemSections.append(CognitionEdit.instruction(fullBranch, target: targetCharacter.id, observing: session.observing))
+        let cognition = CognitionEdit.instruction(fullBranch, target: targetCharacter.id, observing: session.observing)
+        staticSystemSections.append(cognition)
         var prefixMessages: [AssembledPromptMessage] = []
         let staticSystemPrompt = staticSystemSections.joined(separator: "\n\n")
         if !staticSystemPrompt.isEmpty {
@@ -285,6 +286,9 @@ enum ContextProjector {
             dynamicSections.append("[客观画面与空间信息（仅同步时间/布局/位置/菜单等视觉事实，供剧情对齐，勿复述此提示）]\n\(joined)")
         }
 
+        if !safeMemorySummary.isEmpty && !preset.promptBlocks.contains(where: { $0.kind == .memorySummary }) {
+            dynamicSections.append("[长记忆与剧情总结]\n" + safeMemorySummary)
+        }
         if !postHistoryGuidance.isEmpty {
             dynamicSections.append(postHistoryGuidance.joined(separator: "\n\n"))
         }
@@ -413,6 +417,12 @@ enum ContextProjector {
             ))
         }
 
+        if fullBranch.contains(where: { $0.cognition?.target == targetCharacter.id }) {
+            let latest = cognition.split(separator: "\n", maxSplits: 1).dropFirst().joined()
+            if !latest.isEmpty {
+                suffixMessages.append(AssembledPromptMessage(role: .user, content: "[当前场景补充，仅供本人据此演绎，不得复述说明]\n" + latest))
+            }
+        }
         let finalMessages = prefixMessages + assembledHistoryAndTail + suffixMessages
         let totalTokens = finalMessages.reduce(0) { $0 + LorebookMatcher.estimateTokens($1.content) + 4 }
 
