@@ -14,7 +14,7 @@ struct MessageBubbleView: View, Equatable {
             && lhs.totalGroupParticipants == rhs.totalGroupParticipants && lhs.siblingBranchIds == rhs.siblingBranchIds
             && lhs.isLastAssistant == rhs.isLastAssistant && lhs.isGenerating == rhs.isGenerating
             && lhs.isStreaming == rhs.isStreaming && lhs.autoCollapseThinking == rhs.autoCollapseThinking
-            && lhs.canReplyToRevision == rhs.canReplyToRevision
+            && lhs.canReplyToUser == rhs.canReplyToUser
             && lhs.isHighlighted == rhs.isHighlighted && lhs.allowPlayerTurn == rhs.allowPlayerTurn
     }
 
@@ -41,7 +41,7 @@ struct MessageBubbleView: View, Equatable {
     let onSwipe: (Int) -> Void
     let onRegenerate: () -> Void
     let onContinue: () -> Void
-    let canReplyToRevision: Bool
+    let canReplyToUser: Bool
     let allowPlayerTurn: Bool
     let onPlayerTurn: () -> Void
     let onEdit: () -> Void
@@ -343,9 +343,9 @@ struct MessageBubbleView: View, Equatable {
                 if isUser {
                     HStack(spacing: 5) {
                         circleActionButton(icon: "pencil", title: "编辑", action: onEdit)
-                        if canReplyToRevision {
+                        if canReplyToUser {
                             circleActionButton(icon: "forward.circle", title: "继续生成", action: onContinue)
-                                .accessibilityHint("让角色根据修改后的消息回复，不重复发送")
+                                .accessibilityHint("从本条继续，保留原有后续分支，不重复发送")
                         }
                     }
                     .disabled(isGenerating)

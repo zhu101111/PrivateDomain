@@ -51,10 +51,12 @@ final class PlayerTurnTests: XCTestCase {
         XCTAssertNil(revised.promptContentOverride)
         XCTAssertTrue(revised.stateDigest.isEmpty)
         XCTAssertTrue(s.branchMemorySummary.isEmpty)
-        XCTAssertNotNil(s.revisedReplyAnchor(revised.id))
-        XCTAssertNil(s.revisedReplyAnchor(original.id))
+        XCTAssertNotNil(s.prepareUserReply(revised.id))
+        XCTAssertNil(s.prepareUserReply(original.id))
         s.appendTreeMessage(ChatMessage(role: .assistant, senderName: "甲", content: "新回答"))
-        XCTAssertNil(s.revisedReplyAnchor(revised.id))
+        XCTAssertNotNil(s.prepareUserReply(revised.id))
+        XCTAssertEqual(s.activeLeafMessageId, revised.id)
+        XCTAssertTrue(s.messages.contains { $0.content == "新回答" })
         s = try JSONDecoder().decode(ChatSession.self, from: JSONEncoder().encode(s))
         s.switchBranch(toNodeId: original.id)
         XCTAssertEqual(s.activeBranchMessages().map(\.content), ["旧问题", "原回答"])
@@ -82,6 +84,66 @@ final class PlayerTurnTests: XCTestCase {
         XCTAssertTrue(s.reviseUserTurn(original.id, text: "第二版"))
         s.ensureTreeAndStatesInitialized()
         XCTAssertEqual(s.activeBranchMessages().map(\.content), ["第二版"])
-        XCTAssertNotNil(s.revisedReplyAnchor(try XCTUnwrap(s.activeLeafMessageId)))
+        let root = try XCTUnwrap(s.activeLeafMessageId)
+        XCTAssertNotNil(s.prepareUserReply(root))
+    }
+}
+
+final class DirectContinuationTests: XCTestCase {
+    func testReplyFromOriginalUserPreservesOldPath() {
+        var s = ChatSession(title: "分支", characterIds: [UUID()])
+        let user = ChatMessage(role: .user, senderName: "我", content: "问题")
+        s.appendTreeMessage(user)
+        XCTAssertNotNil(s.prepareUserReply(user.id))
+        let old = ChatMessage(role: .assistant, senderName: "甲", content: "旧答")
+        s.appendTreeMessage(old)
+        s.recordMemorySummary("旧答的记忆", sourceMsgId: old.id)
+        XCTAssertNotNil(s.prepareUserReply(user.id))
+        XCTAssertTrue(s.branchMemorySummary.isEmpty)
+        s.appendTreeMessage(ChatMessage(role: .assistant, senderName: "甲", content: "新答"))
+        XCTAssertEqual(s.messages.filter { $0.role == .user }.count, 1)
+        XCTAssertEqual(s.activeBranchMessages().map(\.content), ["问题","新答"])
+        s.switchBranch(toNodeId: old.id)
+        XCTAssertEqual(s.activeBranchMessages().map(\.content), ["问题","旧答"])
+    }
+
+    func testInterruptedChunkPersistsAcrossReload() throws {
+        var s = ChatSession(title: "断流", characterIds: [UUID()])
+        let reply = ChatMessage(role: .assistant, senderName: "甲", content: "已显示")
+        s.appendTreeMessage(reply)
+        XCTAssertTrue(s.preserveInterruptedReply(reply.id, prefix: "", raw: "已显示和最后一段"))
+        s = try JSONDecoder().decode(ChatSession.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(s.activeBranchMessages().last?.content, "已显示和最后一段")
+        XCTAssertTrue(s.preserveInterruptedReply(reply.id, prefix: "已显示和最后一段", raw: "接着写"))
+        XCTAssertTrue(s.messages.last?.content.hasSuffix("接着写") == true)
+        let prefix = s.messages.last?.content ?? ""
+        XCTAssertFalse(s.preserveInterruptedReply(reply.id, prefix: prefix, raw: "<think>只有思考</think>"))
+        XCTAssertEqual(s.messages.last?.content, prefix)
+    }
+
+    @MainActor func testStoryPreemptsSummaryOnly() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TavernStore(storage: StorageService(customRoot: dir))
+        let id = UUID()
+        let started = expectation(description: "memory started")
+        let pending = Task {
+            try await store.runMemoryRequest(in: id) {
+                started.fulfill()
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+                return LLMStreamDelta(contentDelta: "旧摘要", reasoningDelta: "")
+            }
+        }
+        await fulfillment(of: [started], timeout: 3)
+        store.isGeneratingSessionIds.insert(id)
+        do { _ = try await pending.value; XCTFail("stale summary returned") }
+        catch is CancellationError { }
+        XCTAssertTrue(store.isGeneratingSessionIds.contains(id))
+        do {
+            _ = try await store.runMemoryRequest(in: id) {
+                XCTFail("started memory during generation")
+                return LLMStreamDelta(contentDelta: "", reasoningDelta: "")
+            }
+        } catch is CancellationError { }
     }
 }

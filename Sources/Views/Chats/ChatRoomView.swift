@@ -123,12 +123,12 @@ struct ChatRoomView: View {
                                             },
                                             onContinue: {
                                                 if msg.role == .user {
-                                                    store.replyToRevision(in: sessionId, messageId: msg.id)
+                                                    store.replyToUser(in: sessionId, messageId: msg.id)
                                                 } else {
                                                     store.continueLastMessage(in: sessionId)
                                                 }
                                             },
-                                            canReplyToRevision: msg.role == .user && msg.revisedUserTurn == true && msg.id == branchMessages.last?.id && !session.observing,
+                                            canReplyToUser: msg.role == .user && !msg.isHiddenFromPrompt && !session.observing,
                                             allowPlayerTurn: !session.observing,
                                             onPlayerTurn: { store.writeOneUserTurn(in: sessionId) },
                                             onEdit: {

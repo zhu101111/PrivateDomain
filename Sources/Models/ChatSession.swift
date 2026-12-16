@@ -1119,10 +1119,28 @@ extension ChatSession {
         return true
     }
 
-    func revisedReplyAnchor(_ id: UUID) -> ChatMessage? {
-        guard !observing, let last = activeBranchMessages().last, last.id == id,
-              last.role == .user, last.revisedUserTurn == true else { return nil }
-        return last
+    mutating func prepareUserReply(_ id: UUID) -> ChatMessage? {
+        guard !observing, let anchor = activeBranchMessages().first(where: { $0.id == id }),
+              anchor.role == .user, !anchor.isHiddenFromPrompt else { return nil }
+        if activeLeafMessageId != id {
+            activeLeafMessageId = id
+            syncStatesFromActiveBranch()
+        }
+        return anchor
+    }
+
+    // Only an empty placeholder can be rolled back. Keep the selected swipe and prefix on network loss.
+    mutating func preserveInterruptedReply(_ id: UUID, prefix: String, raw: String) -> Bool {
+        guard let index = messages.firstIndex(where: { $0.id == id && $0.role == .assistant }) else { return false }
+        let body = RegexEngine.extractThinking(from: raw).visibleContent
+        let current = messages[index].content
+        let merged = AutoContinueMerger.merge(existing: prefix, continuation: body)
+        let candidate = merged.count >= current.count ? merged : current
+        guard candidate != prefix, !RegexEngine.storyDisplay(String(candidate.dropFirst(prefix.count))).isEmpty else { return false }
+        messages[index].content = candidate
+        if messages[index].stateSnapshot == nil { messages[index].stateSnapshot = captureCurrentStateSnapshot() }
+        updatedAt = Date()
+        return true
     }
 
     var branchMemorySummary: String {
