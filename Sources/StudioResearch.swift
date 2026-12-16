@@ -32,7 +32,7 @@ struct StudioResearch: Codable {
         for (field, value) in conn.customHeaders { req.setValue(value, forHTTPHeaderField: field) }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var payload: [String:Any] = ["model":resolved, "stream":tools,
-            "messages":[["role":"user","content":"请联网搜索并根据可靠来源直接回答以下问题，说明不确定之处并注明出处。\n" + prompt]]]
+            "messages":[["role":"user","content":"请联网搜索，直接回答。\n" + prompt]]]
         if tools {
             payload["tools"] = [["type":"deepseek_web_search"]]
             payload["thinking"] = ["type":"enabled"]

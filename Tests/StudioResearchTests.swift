@@ -26,7 +26,7 @@ final class StudioResearchTests: XCTestCase {
         XCTAssertEqual((json["tools"] as? [[String: String]])?.first?["type"], "deepseek_web_search")
         let messages = try XCTUnwrap(json["messages"] as? [[String: String]])
         XCTAssertEqual(messages.count, 1)
-        XCTAssertTrue(messages.first?["content"]?.hasSuffix("今天的天气") == true)
+        XCTAssertEqual(messages.first?["content"], "请联网搜索，直接回答。\n今天的天气")
         XCTAssertNil(StudioItem.web("file:///private"))
     }
 
