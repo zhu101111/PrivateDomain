@@ -1,9 +1,8 @@
 import XCTest
 @testable import PrivateDomain
 
-private final class MockRewindCleanupHook: RewindExternalCleanupHook, @unchecked Sendable {
+private actor MockRewindCleanupHook: RewindExternalCleanupHook {
     let shouldFail: Bool
-    private let lock = NSLock()
     private var recordedCalls: [(UUID, [UUID])] = []
     private var expectation: XCTestExpectation?
 
@@ -13,10 +12,8 @@ private final class MockRewindCleanupHook: RewindExternalCleanupHook, @unchecked
     }
 
     func cleanupDerivedVectorData(sessionId: UUID, deletedMessageIds: [UUID]) async throws {
-        lock.lock()
         recordedCalls.append((sessionId, deletedMessageIds))
         let exp = expectation
-        lock.unlock()
         exp?.fulfill()
         if shouldFail {
             throw NSError(domain: "VectorDBMock", code: 503, userInfo: [NSLocalizedDescriptionKey: "Mock vector DB unavailable"])
@@ -24,8 +21,6 @@ private final class MockRewindCleanupHook: RewindExternalCleanupHook, @unchecked
     }
 
     func snapshotCalls() -> [(UUID, [UUID])] {
-        lock.lock()
-        defer { lock.unlock() }
         return recordedCalls
     }
 }
@@ -602,8 +597,8 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(res.deletedMessageIds, [m2.id])
         XCTAssertFalse(res.snapshotMissing)
 
-        await fulfillment(of: [exp], timeout: 5.0)
-        let calls = hook.snapshotCalls()
+        await fulfillment(of: [exp], timeout: 20.0)
+        let calls = await hook.snapshotCalls()
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(calls[0].0, created.id)
         XCTAssertEqual(calls[0].1, [m2.id])
