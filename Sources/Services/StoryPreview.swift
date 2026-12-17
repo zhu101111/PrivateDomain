@@ -1,6 +1,38 @@
 import Foundation
 import Combine
 
+enum ChatParagraphs {
+    private static let directions = try! NSRegularExpression(pattern: #"(?<!\*)\*(?!\*)[^*\n]+\*(?!\*)|（[^（）\n]*）|\([^()\n]*\)"#)
+    private static let speech = try! NSRegularExpression(pattern: #"「([^」]*)」|“([^”]*)”"#)
+
+    static func parts(_ text: String, streaming: Bool = false) -> [String]? {
+        guard !text.contains("~~~"), !AutoContinueMerger.requiresRichHTMLRendering(text) else { return nil }
+        let lines = text.split(whereSeparator: { $0.isNewline })
+        let marked = text.contains("「") || text.contains("」")
+        return lines.compactMap { raw in
+            let line = String(raw).trimmingCharacters(in: .whitespaces)
+            let range = NSRange(line.startIndex..., in: line)
+            let quotes = speech.matches(in: line, range: range)
+            var value = line
+            if !quotes.isEmpty && (marked || line.hasPrefix("“") || line.hasSuffix("”")) {
+                value = quotes.compactMap { match in
+                    Range(match.range(at: match.range(at: 1).location == NSNotFound ? 2 : 1), in: line)
+                        .map { String(line[$0]) }
+                }.joined()
+            } else if let start = line.firstIndex(of: "「") {
+                value = String(line[line.index(after: start)...])
+            } else if marked || line.hasPrefix("旁白：") || line.hasPrefix("动作：") {
+                return nil
+            } else if streaming && (line.hasPrefix("（") || line.hasPrefix("*") || line.hasPrefix("(")) {
+                return nil
+            }
+            value = directions.stringByReplacingMatches(in: value, range: NSRange(value.startIndex..., in: value), withTemplate: "")
+                .trimmingCharacters(in: .whitespaces)
+            return value.isEmpty ? nil : value
+        }
+    }
+}
+
 struct StoryFrame: Sendable {
     let content: String
     let display: String

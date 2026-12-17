@@ -37,10 +37,14 @@ struct ChatSessionConfigSheet: View {
                                 Text(persona.name).tag(Optional(persona.id))
                             }
                         }
-                        Picker("聊天主题", selection: $store.workspace.sessions[idx].themeId) {
-                            Text("跟随默认").tag(UUID?.none)
-                            ForEach(store.workspace.themes) { theme in
-                                Text(theme.name).tag(Optional(theme.id))
+                        if store.workspace.sessions[idx].instantChat {
+                            Label("④ 即时聊天 · 本对话已锁定", systemImage: "lock.fill")
+                        } else {
+                            Picker("聊天主题", selection: $store.workspace.sessions[idx].themeId) {
+                                Text("跟随默认").tag(UUID?.none)
+                                ForEach(store.regularThemes) { theme in
+                                    Text(theme.name).tag(Optional(theme.id))
+                                }
                             }
                         }
                     }

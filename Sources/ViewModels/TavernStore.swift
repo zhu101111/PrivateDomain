@@ -374,19 +374,15 @@ final class TavernStore: ObservableObject {
         return resolvedConnection(for: session)
     }
 
+    var regularThemes: [ChatTheme] { workspace.themes.filter { $0.mix?.bubbles != .blue } }
+
     func resolvedTheme(for session: ChatSession? = nil) -> ChatTheme {
-        if let tid = session?.themeId, let found = workspace.themes.first(where: { $0.id == tid }) {
-            return found
+        if session?.instantChat == true { return ChatTheme.instantPreset }
+        let themes = regularThemes
+        for id in [session?.themeId, character(for: session?.primaryCharacterId)?.defaultThemeId, workspace.activeThemeId] {
+            if let id, let theme = themes.first(where: { $0.id == id }) { return theme }
         }
-        if let primaryChar = character(for: session?.primaryCharacterId),
-           let charThemeId = primaryChar.defaultThemeId,
-           let found = workspace.themes.first(where: { $0.id == charThemeId }) {
-            return found
-        }
-        if let aid = workspace.activeThemeId, let found = workspace.themes.first(where: { $0.id == aid }) {
-            return found
-        }
-        return workspace.themes.first ?? ChatTheme(name: "午夜酒馆")
+        return themes.first ?? ChatTheme(name: "午夜酒馆")
     }
 
     /// Resolves lorebooks scoped strictly to `speakerCharacterId` so:
@@ -974,7 +970,7 @@ final class TavernStore: ObservableObject {
     // MARK: - Session Management (Single / Group / Restart / Branch / Trash)
 
     @discardableResult
-    func createSession(for character: CharacterCard, greetingIndex: Int = 0) -> ChatSession {
+    func createSession(for character: CharacterCard, greetingIndex: Int = 0, start: ChatStart = .standard) -> ChatSession {
         let persona = resolvedPersona()
         let greetings = character.allGreetings
         var initialMessages: [ChatMessage] = []
@@ -1019,7 +1015,8 @@ final class TavernStore: ObservableObject {
             apiConnectionId: workspace.activeConnectionId,
             apiRouteId: workspace.activeRouteId,
             personaId: workspace.activePersonaId,
-            themeId: character.defaultThemeId ?? workspace.activeThemeId,
+            themeId: start.selectedID(defaultID: character.defaultThemeId ?? workspace.activeThemeId, themes: regularThemes),
+            instantChat: start == .instant,
             attachedLorebookIds: character.allBoundLorebookIds,
             longMemoryEnabled: d.longMemoryEnabled,
             firstSummaryTurn: d.firstSummaryTurn,
@@ -1052,7 +1049,8 @@ final class TavernStore: ObservableObject {
     func createGroupSession(
         title: String,
         characters: [CharacterCard],
-        initiallyPresentCharacterIds: Set<UUID>? = nil
+        initiallyPresentCharacterIds: Set<UUID>? = nil,
+        start: ChatStart = .standard
     ) -> ChatSession {
         let persona = resolvedPersona()
         let presentIds = initiallyPresentCharacterIds ?? Set(characters.map(\.id))
@@ -1103,7 +1101,8 @@ final class TavernStore: ObservableObject {
             apiConnectionId: workspace.activeConnectionId,
             apiRouteId: workspace.activeRouteId,
             personaId: workspace.activePersonaId,
-            themeId: workspace.activeThemeId,
+            themeId: start.selectedID(defaultID: workspace.activeThemeId, themes: regularThemes),
+            instantChat: start == .instant,
             attachedLorebookIds: [],
             longMemoryEnabled: d.longMemoryEnabled,
             firstSummaryTurn: d.firstSummaryTurn,
@@ -1133,15 +1132,15 @@ final class TavernStore: ObservableObject {
     }
 
     @discardableResult
-    func restartSession(_ sessionId: UUID) -> ChatSession? {
+    func restartSession(_ sessionId: UUID, start: ChatStart = .standard) -> ChatSession? {
         guard let old = workspace.sessions.first(where: { $0.id == sessionId }) else { return nil }
         let chars = characters(for: old)
         if old.isGroupChat && chars.count > 1 {
-            let created = createGroupSession(title: old.title, characters: chars)
+            let created = createGroupSession(title: old.title, characters: chars, start: start)
             showToast("已重新开启群聊「\(created.title)」")
             return created
         } else if let primary = chars.first {
-            let created = createSession(for: primary)
+            let created = createSession(for: primary, start: start)
             showToast("已重新开启与「\(primary.displayName)」的对话")
             return created
         }
@@ -2381,6 +2380,7 @@ final class TavernStore: ObservableObject {
         let htmlTriggersStoryContinue = sessionSnapshot.htmlTriggersStoryContinue
         let htmlAutoPreFilterEnabled = sessionSnapshot.htmlAutoPreFilterEnabled
         let previousStateDigest = sessionSnapshot.activeBranchMessages().reversed().first(where: { !$0.stateDigest.isEmpty })?.stateDigest ?? ""
+        let paragraphChat = sessionSnapshot.instantChat
         let basePromptSession = promptSession
         let latestUserTextForHTML = userPromptText.isEmpty
             ? (basePromptSession.activeBranchMessages().last(where: { $0.role == .user })?.content ?? "")
@@ -2434,6 +2434,10 @@ final class TavernStore: ObservableObject {
                         isContinueMode: false
                     )
                     roundMessages = nextAssembled.messages
+                }
+                if paragraphChat {
+                    roundMessages.insert(AssembledPromptMessage(role: .system, content:
+                        "即时通讯模式：正文只写当前角色亲自发给对方的话。每条消息单独一行，用「」包住整条消息，可以连发也可以只说一句。不要写角色名、旁白、动作、表情描写、心理活动或舞台提示。允许角色用自己的话讲述经历。角色卡要求的变量更新保留在正文之外。"), at: 0)
                 }
                 if targetMinChars > currentCount {
                     self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
@@ -3080,7 +3084,7 @@ final class TavernStore: ObservableObject {
         if let personaId = session.personaId {
             workspace.activePersonaId = personaId
         }
-        if let themeId = session.themeId {
+        if !session.instantChat, let themeId = session.themeId, regularThemes.contains(where: { $0.id == themeId }) {
             workspace.activeThemeId = themeId
         }
         workspace.defaultSessionConfig = SessionDefaultsConfig(

@@ -12,11 +12,12 @@ struct ThemeListView: View {
     var body: some View {
         List {
             Section {
+                NavigationLink("主题搭配") { ThemeMixer(sessionID: nil) }
                 Toggle("深色背景下柔化亮色气泡", isOn: $softenBrightChatSurfaces)
             } footer: {
                 Text("降低浅色消息和输入框的亮度，保留主题原色供编辑和导出。")
             }
-            ForEach(store.workspace.themes) { theme in
+            ForEach(store.regularThemes) { theme in
                 let isActive = store.workspace.activeThemeId == theme.id
                 HStack(spacing: 12) {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -67,7 +68,9 @@ struct ThemeListView: View {
                             Label("设为全局主题", systemImage: "checkmark.circle")
                         }
 
-                        if theme.isBuiltIn {
+                        if theme.mix?.bubbles == .blue {
+                            Label("即时聊天 · 整套锁定", systemImage: "lock.fill")
+                        } else if theme.isBuiltIn {
                             Button {
                                 let copy = store.duplicateTheme(theme)
                                 editingTheme = copy

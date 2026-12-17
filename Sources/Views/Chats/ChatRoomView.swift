@@ -53,7 +53,7 @@ struct ChatRoomView: View {
                             let visibleSlice = hiddenEarlierCount > 0 ? Array(branchMessages.suffix(visibleMessageLimit)) : branchMessages
 
                             ScrollView(showsIndicators: false) {
-                                VStack(spacing: session.useListStyle ? 12 : 16) {
+                                VStack(spacing: (session.useListStyle && theme.mix?.bubbles != .blue) ? 12 : 16) {
                                     if hiddenEarlierCount > 0 {
                                         Button {
                                             visibleMessageLimit += 30
@@ -102,7 +102,7 @@ struct ChatRoomView: View {
                                             avatarFileName: msg.role == .user ? store.resolvedPersona(for: session).avatarFileName : speakerCard?.avatarFileName,
                                             theme: theme,
                                             fontScale: fontScale,
-                                            useListStyle: session.useListStyle,
+                                            useListStyle: (session.useListStyle && theme.mix?.bubbles != .blue),
                                             enableRichHTMLRendering: session.enableRichHTMLRendering,
                                             chatVariables: msg.stateSnapshot?.chatVariables ?? session.chatVariables,
                                             messageFloorIndex: globalIdx,
@@ -266,6 +266,7 @@ struct ChatRoomView: View {
                 } message: {
                     Text("将同步回滚该节点之后的所有消息、群聊角色生死/场景位置、好感度等会话变量，以及关联的长记忆摘要。")
                 }
+                .environment(\.colorScheme, session.instantChat ? .light : .dark)
                 .task(id: theme.backgroundImageFileName) {
                     if let name = theme.backgroundImageFileName,
                        let data = store.storage.loadMediaData(fileName: name) {
@@ -767,7 +768,7 @@ private struct ChatFloatingComposerView: View {
                     .focused($isComposerFocused)
                     .lineLimit(1...5)
                     .font(.system(size: 15.5))
-                    .foregroundColor(Color(hex: theme.assistantTextHex))
+                    .foregroundColor(Color(hex: theme.mix?.composer.palette.assistantTextHex ?? theme.assistantTextHex))
                     .padding(.vertical, 7)
 
                 if isGenerating {
@@ -813,7 +814,7 @@ private struct ChatFloatingComposerView: View {
                             .background(
                                 Group {
                                     if canSend {
-                                        TavoPalette.primaryGradient
+                                        if theme.mix != nil { theme.inputAccent } else { TavoPalette.primaryGradient }
                                     } else {
                                         Color.white.opacity(0.08)
                                     }
@@ -828,16 +829,16 @@ private struct ChatFloatingComposerView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(
-                Color(hex: theme.assistantBubbleHex)
+                theme.inputColor
                     .opacity(0.88)
                     .background(.ultraThinMaterial)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: theme.inputRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .stroke(isComposerFocused ? TavoPalette.champagne.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 1)
+                RoundedRectangle(cornerRadius: theme.inputRadius, style: .continuous)
+                    .stroke(isComposerFocused ? theme.inputAccent.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 1)
             )
-            .shadow(color: TavoPalette.champagne.opacity(isComposerFocused ? 0.13 : 0), radius: 10)
+            .shadow(color: theme.inputAccent.opacity(isComposerFocused ? 0.13 : 0), radius: 10)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isComposerFocused)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)

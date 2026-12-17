@@ -7,6 +7,7 @@ struct CharacterDetailView: View {
     let characterId: UUID
     let onStartSession: (ChatSession) -> Void
 
+    @State private var pendingLaunch: ChatLaunch?
     @State private var selectedGreetingIndex: Int = 0
     @State private var showingEditor: Bool = false
     @State private var showingLorebookBinder: Bool = false
@@ -53,6 +54,7 @@ struct CharacterDetailView: View {
                     .padding(16)
                 }
                 .background(Color(UIColor.systemGroupedBackground))
+                .chatLaunchSheet($pendingLaunch)
                 .navigationTitle(card.displayName)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -170,8 +172,9 @@ struct CharacterDetailView: View {
             }
 
             ChampagnePillButton(title: "以当前开场白开始新对话", icon: "bubble.left.and.bubble.right.fill") {
-                let session = store.createSession(for: card, greetingIndex: selectedGreetingIndex)
-                onStartSession(session)
+                pendingLaunch = ChatLaunch { start in
+                    onStartSession(store.createSession(for: card, greetingIndex: selectedGreetingIndex, start: start))
+                }
             }
         }
         .padding(14)

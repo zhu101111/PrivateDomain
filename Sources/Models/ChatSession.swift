@@ -526,6 +526,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var apiRouteId: UUID?
     var personaId: UUID?
     var themeId: UUID?
+    private(set) var instantChat = false
     var attachedLorebookIds: [UUID]
     var attachedRegexIds: [UUID]?
     var longMemoryEnabled: Bool
@@ -576,6 +577,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         apiRouteId: UUID? = nil,
         personaId: UUID? = nil,
         themeId: UUID? = nil,
+        instantChat: Bool = false,
         attachedLorebookIds: [UUID] = [],
         attachedRegexIds: [UUID]? = nil,
         longMemoryEnabled: Bool = true,
@@ -627,6 +629,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.apiRouteId = apiRouteId
         self.personaId = personaId
         self.themeId = themeId
+        self.instantChat = instantChat
         self.attachedLorebookIds = attachedLorebookIds
         self.attachedRegexIds = attachedRegexIds
         self.longMemoryEnabled = longMemoryEnabled
@@ -685,6 +688,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.apiRouteId = try c.decodeIfPresent(UUID.self, forKey: .apiRouteId)
         self.personaId = try c.decodeIfPresent(UUID.self, forKey: .personaId)
         self.themeId = try c.decodeIfPresent(UUID.self, forKey: .themeId)
+        self.instantChat = try c.decodeIfPresent(Bool.self, forKey: .instantChat) ?? false
         self.attachedLorebookIds = try c.decodeIfPresent([UUID].self, forKey: .attachedLorebookIds) ?? []
         self.attachedRegexIds = try c.decodeIfPresent([UUID].self, forKey: .attachedRegexIds)
         self.longMemoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .longMemoryEnabled) ?? true

@@ -236,17 +236,17 @@ struct MainTabView: View {
             }
         }
         .sheet(isPresented: $showingNewChatPicker) {
-            DrawerPickCharacterSheet { card in
-                _ = store.createSession(for: card)
+            DrawerPickCharacterSheet { card, start in
+                _ = store.createSession(for: card, start: start)
             }
             .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showingGroupCreator) {
-            DrawerCreateGroupSheet { title, cards, initialPresentIds in
+            DrawerCreateGroupSheet { title, cards, initialPresentIds, start in
                 _ = store.createGroupSession(
                     title: title,
                     characters: cards,
-                    initiallyPresentCharacterIds: initialPresentIds
+                    initiallyPresentCharacterIds: initialPresentIds, start: start
                 )
             }
             .preferredColorScheme(.dark)
@@ -297,6 +297,7 @@ private enum LeftChatFilter: String, CaseIterable {
 
 private struct LeftDrawerView: View {
     @EnvironmentObject private var store: TavernStore
+    @State private var pendingLaunch: ChatLaunch?
     @State private var filter: LeftChatFilter = .all
 
     let onSelectSession: (UUID) -> Void
@@ -499,7 +500,9 @@ private struct LeftDrawerView: View {
                                         Label(session.isPinned ? "取消置顶" : "置顶会话", systemImage: session.isPinned ? "pin.slash" : "pin")
                                     }
                                     Button {
-                                        _ = store.restartSession(session.id)
+                                        pendingLaunch = ChatLaunch { start in
+                                            if let created = store.restartSession(session.id, start: start) { onSelectSession(created.id) }
+                                        }
                                     } label: {
                                         Label("重开一轮对话", systemImage: "arrow.counterclockwise")
                                     }
@@ -549,6 +552,7 @@ private struct LeftDrawerView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
         }
+        .chatLaunchSheet($pendingLaunch)
     }
 
     private func drawerBottomShortcut(icon: String, title: String, action: @escaping () -> Void) -> some View {
@@ -577,14 +581,17 @@ private struct LeftDrawerView: View {
 private struct DrawerPickCharacterSheet: View {
     @EnvironmentObject private var store: TavernStore
     @Environment(\.dismiss) private var dismiss
-    let onSelect: (CharacterCard) -> Void
+    @State private var pendingLaunch: ChatLaunch?
+    let onSelect: (CharacterCard, ChatStart) -> Void
 
     var body: some View {
         NavigationStack {
             List(store.workspace.characters) { card in
                 Button {
-                    dismiss()
-                    onSelect(card)
+                    pendingLaunch = ChatLaunch { start in
+                        dismiss()
+                        onSelect(card, start)
+                    }
                 } label: {
                     HStack(spacing: 12) {
                         AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 44, shape: .rounded)
@@ -607,6 +614,7 @@ private struct DrawerPickCharacterSheet: View {
                     }
                 }
             }
+            .chatLaunchSheet($pendingLaunch)
             .navigationTitle("选择角色开聊")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -625,7 +633,8 @@ private struct DrawerCreateGroupSheet: View {
     @State private var groupTitle: String = ""
     @State private var selectedIds: Set<UUID> = []
     @State private var offStageIds: Set<UUID> = []
-    let onCreate: (String, [CharacterCard], Set<UUID>) -> Void
+    @State private var pendingLaunch: ChatLaunch?
+    let onCreate: (String, [CharacterCard], Set<UUID>, ChatStart) -> Void
 
     var body: some View {
         NavigationStack {
@@ -726,12 +735,15 @@ private struct DrawerCreateGroupSheet: View {
                     Button("创建") {
                         let chosen = store.workspace.characters.filter { selectedIds.contains($0.id) }
                         let initialPresent = selectedIds.subtracting(offStageIds)
-                        dismiss()
-                        onCreate(groupTitle, chosen, initialPresent)
+                        pendingLaunch = ChatLaunch { start in
+                            dismiss()
+                            onCreate(groupTitle, chosen, initialPresent, start)
+                        }
                     }
                     .disabled(selectedIds.count < 2)
                 }
             }
+            .chatLaunchSheet($pendingLaunch)
         }
     }
 }

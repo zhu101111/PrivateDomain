@@ -10,6 +10,7 @@ struct CharacterLibraryView: View {
     @State private var searchText: String = ""
     @State private var selectedTag: String = "全部"
     @State private var showingCreateHub: Bool = false
+    @State private var pendingLaunch: ChatLaunch?
     @State private var editingCard: CharacterCard?
 
     private var allTags: [String] {
@@ -159,8 +160,9 @@ struct CharacterLibraryView: View {
                                             onStartSession(chat)
                                         },
                                         onStartChat: {
-                                            let s = store.createSession(for: card)
-                                            onStartSession(s)
+                                            pendingLaunch = ChatLaunch { start in
+                                                onStartSession(store.createSession(for: card, start: start))
+                                            }
                                         },
                                         onEdit: {
                                             editingCard = card
@@ -216,6 +218,7 @@ struct CharacterLibraryView: View {
             .sheet(isPresented: $showingCreateHub) {
                 CreateCharacterHubView()
             }
+            .chatLaunchSheet($pendingLaunch)
             .sheet(item: $editingCard) { card in
                 CharacterEditorView(existingCard: card)
             }

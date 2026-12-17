@@ -44,6 +44,7 @@ struct RightSessionDrawerView: View {
     let onCloseDrawer: () -> Void
     let onJumpToMessage: (UUID) -> Void
 
+    @State private var pendingLaunch: ChatLaunch?
     @State private var activeSheet: RightDrawerSheet?
 
     private var sessionIndex: Int? {
@@ -190,8 +191,10 @@ struct RightSessionDrawerView: View {
                     // Bottom 3 structured action tiles
                     HStack(spacing: 8) {
                         bottomAction(icon: "arrow.counterclockwise", title: "重启") {
-                            _ = store.restartSession(sessionId)
-                            onCloseDrawer()
+                            pendingLaunch = ChatLaunch { start in
+                                _ = store.restartSession(sessionId, start: start)
+                                onCloseDrawer()
+                            }
                         }
                         bottomAction(icon: "chart.bar", title: "统计") {
                             activeSheet = .statsDialog
@@ -203,6 +206,7 @@ struct RightSessionDrawerView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                 }
+                .chatLaunchSheet($pendingLaunch)
                 .sheet(item: $activeSheet) { sheet in
                     switch sheet {
                     case .personaPicker:
@@ -844,10 +848,15 @@ private struct SessionThemeOverrideSheet: View {
             if let idx = store.workspace.sessions.firstIndex(where: { $0.id == sessionId }) {
                 Form {
                     Section {
-                        Picker("主题", selection: $store.workspace.sessions[idx].themeId) {
-                            Text("跟随全局默认").tag(UUID?.none)
-                            ForEach(store.workspace.themes) { t in
-                                Text(t.name).tag(Optional(t.id))
+                        if store.workspace.sessions[idx].instantChat {
+                            Label("④ 即时聊天 · 本对话已锁定", systemImage: "lock.fill")
+                        } else {
+                            NavigationLink("主题搭配") { ThemeMixer(sessionID: sessionId) }
+                            Picker("主题", selection: $store.workspace.sessions[idx].themeId) {
+                                Text("跟随全局默认").tag(UUID?.none)
+                                ForEach(store.regularThemes) { t in
+                                    Text(t.name).tag(Optional(t.id))
+                                }
                             }
                         }
                     }
@@ -885,7 +894,11 @@ private struct SessionThemeOverrideSheet: View {
                             }
                         }
 
-                        Toggle("列表样式（沉浸全宽排版）", isOn: $store.workspace.sessions[idx].useListStyle)
+                        if store.resolvedTheme(for: store.workspace.sessions[idx]).mix?.bubbles == .blue {
+                            Label("即时聊天已锁定气泡样式", systemImage: "lock.fill")
+                        } else {
+                            Toggle("列表样式（沉浸全宽排版）", isOn: $store.workspace.sessions[idx].useListStyle)
+                        }
                         Toggle("显示背景", isOn: $store.workspace.sessions[idx].enableBackground)
                     } header: {
                         Text("当前聊天样式")

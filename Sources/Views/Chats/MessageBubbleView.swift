@@ -92,7 +92,17 @@ struct MessageBubbleView: View, Equatable {
         Color(hex: theme.accentHex)
     }
 
+    private var paragraphParts: [String]? {
+        guard theme.mix?.bubbles == .blue, message.role == .assistant,
+              !waitingForStory, !useListStyle else { return nil }
+        if isStreaming, let frame = preview.latest {
+            return ChatParagraphs.parts((frame.paragraphs + [preview.text]).joined(separator: "\n"), streaming: true)
+        }
+        return ChatParagraphs.parts(displayedText)
+    }
+
     var body: some View {
+        let parts = paragraphParts
         HStack(alignment: .top, spacing: 10) {
             if isUser && !useListStyle {
                 Spacer(minLength: 42)
@@ -152,7 +162,7 @@ struct MessageBubbleView: View, Equatable {
                         thinkingSection
                     }
 
-                    if !currentThought.isEmpty {
+                    if parts == nil && !currentThought.isEmpty {
                         privateThoughtSection
                     }
 
@@ -162,6 +172,24 @@ struct MessageBubbleView: View, Equatable {
 
                     if waitingForStory {
                         EmptyView()
+                    } else if let parts {
+                        LazyVStack(alignment: .leading, spacing: 5) {
+                            ForEach(parts.indices, id: \.self) { index in
+                                Group {
+                                    if isStreaming {
+                                        Text(verbatim: parts[index])
+                                            .font(.system(size: resolvedFontSize, design: theme.readingDesign))
+                                            .foregroundColor(textColor)
+                                            .lineSpacing(theme.lineSpacing)
+                                    } else {
+                                        markdownContentView(parts[index])
+                                    }
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 9)
+                                .background(bubbleColor, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                            }
+                        }
+                        .padding(.trailing, 32)
                     } else if isStreaming {
                         VStack(alignment: .leading, spacing: theme.lineSpacing) {
                             if let frame = preview.latest {
@@ -173,7 +201,7 @@ struct MessageBubbleView: View, Equatable {
                                 Text(verbatim: displayedText)
                             }
                         }
-                        .font(.system(size: resolvedFontSize))
+                        .font(.system(size: resolvedFontSize, design: theme.readingDesign))
                         .foregroundColor(textColor)
                         .lineSpacing(theme.lineSpacing)
                     } else if enableRichHTMLRendering && AutoContinueMerger.requiresRichHTMLRendering(displayedText) {
@@ -290,21 +318,26 @@ struct MessageBubbleView: View, Equatable {
                         )
                     }
                 }
-                .padding(.horizontal, 15)
-                .padding(.vertical, 12)
-                .frame(maxWidth: (useListStyle || !isUser) ? .infinity : nil, alignment: .leading)
-                .background(bubbleColor)
+                .padding(.horizontal, parts == nil ? 15 : 0)
+                .padding(.vertical, parts == nil ? 12 : 0)
+                .frame(maxWidth: (useListStyle || (!isUser && theme.mix?.bubbles != .blue)) ? .infinity : nil, alignment: .leading)
+                .background(parts == nil ? bubbleColor : Color.clear)
+                .overlay(alignment: .leading) {
+                    if theme.mix?.bubbles == .ink && !isUser {
+                        Rectangle().fill(accentColor.opacity(0.65)).frame(width: 2)
+                    }
+                }
                 .overlay {
-                    LinearGradient(colors: [accentColor.opacity(isUser ? 0.09 : 0.035), .clear],
+                    LinearGradient(colors: [accentColor.opacity(parts != nil ? 0 : (isUser ? 0.09 : 0.035)), .clear],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                         .allowsHitTesting(false)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: parts == nil ? theme.bubbleCornerRadius : 0, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous)
                         .stroke(
                             isHighlighted ? TavoPalette.champagne : Color.white.opacity(isUser ? 0.12 : 0.08),
-                            lineWidth: isHighlighted ? 1.8 : 0.65
+                            lineWidth: isHighlighted ? 1.8 : (parts == nil ? 0.65 : 0)
                         )
                 )
                 .contextMenu {
@@ -558,13 +591,13 @@ struct MessageBubbleView: View, Equatable {
             options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) {
             Text(attributed)
-                .font(.system(size: resolvedFontSize))
+                .font(.system(size: resolvedFontSize, design: theme.readingDesign))
                 .foregroundColor(textColor)
                 .lineSpacing(theme.lineSpacing)
                 .textSelection(.enabled)
         } else {
             Text(raw)
-                .font(.system(size: resolvedFontSize))
+                .font(.system(size: resolvedFontSize, design: theme.readingDesign))
                 .foregroundColor(textColor)
                 .lineSpacing(theme.lineSpacing)
                 .textSelection(.enabled)

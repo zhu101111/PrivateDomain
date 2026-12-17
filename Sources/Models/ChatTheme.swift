@@ -51,6 +51,7 @@ struct ChatTheme: Identifiable, Codable, Hashable, Sendable {
     var assistantBubbleHex: String
     var assistantTextHex: String
     var accentHex: String
+    var mix: ChatMix? = nil
     var bubbleOpacity: Double
     var bubbleCornerRadius: Double
     var fontSize: Double
@@ -112,6 +113,7 @@ struct ChatTheme: Identifiable, Codable, Hashable, Sendable {
         self.assistantBubbleHex = try c.decodeIfPresent(String.self, forKey: .assistantBubbleHex) ?? "#232036"
         self.assistantTextHex = try c.decodeIfPresent(String.self, forKey: .assistantTextHex) ?? "#F2EFFA"
         self.accentHex = try c.decodeIfPresent(String.self, forKey: .accentHex) ?? "#E8B968"
+        self.mix = try c.decodeIfPresent(ChatMix.self, forKey: .mix)
         self.bubbleOpacity = try c.decodeIfPresent(Double.self, forKey: .bubbleOpacity) ?? 0.92
         self.bubbleCornerRadius = try c.decodeIfPresent(Double.self, forKey: .bubbleCornerRadius) ?? 18
         self.fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 15.5
@@ -119,6 +121,13 @@ struct ChatTheme: Identifiable, Codable, Hashable, Sendable {
         self.avatarShape = try c.decodeIfPresent(AvatarShapeStyle.self, forKey: .avatarShape) ?? .circle
         self.customCSS = try c.decodeIfPresent(String.self, forKey: .customCSS) ?? ""
         self.isBuiltIn = try c.decodeIfPresent(Bool.self, forKey: .isBuiltIn) ?? false
+        if let mix = self.mix, mix != mix.normalized || mix.bubbles == .blue {
+            var fixed = mix.normalized.theme
+            fixed.id = id
+            fixed.name = name
+            fixed.isBuiltIn = isBuiltIn
+            self = fixed
+        }
     }
 }
 
