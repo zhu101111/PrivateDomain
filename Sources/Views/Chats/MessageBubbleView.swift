@@ -161,7 +161,7 @@ struct MessageBubbleView: View, Equatable {
                     }
 
                     if displayedText.isEmpty && isStreaming {
-                        ThinkingConstellation(tint: accentColor, hasReasoning: !currentReasoning.isEmpty || !currentThought.isEmpty)
+                        ThinkingMochi(tint: accentColor, hasReasoning: !currentReasoning.isEmpty || !currentThought.isEmpty)
                     } else if isStreaming {
                         VStack(alignment: .leading, spacing: theme.lineSpacing) {
                             if let frame = preview.latest {
