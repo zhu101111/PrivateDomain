@@ -40,6 +40,26 @@ final class AvatarImageCache: @unchecked Sendable {
     }
 }
 
+/// Only view code sees a bundled reference. Never persist one into a card or an export.
+enum DemoPortrait: String {
+    case wanqing = "bundle://Wanqing"
+    case chenzhou = "bundle://Chenzhou"
+
+    var asset: String { self == .wanqing ? "Wanqing" : "Chenzhou" }
+}
+
+extension CharacterCard {
+    var displayPortrait: String? {
+        if let file = avatarFileName, !file.isEmpty { return file }
+        guard sourceFormat == "builtin", creator == "私人邻域" else { return nil }
+        switch name {
+        case "苏晚晴": return DemoPortrait.wanqing.rawValue
+        case "陆沉舟": return DemoPortrait.chenzhou.rawValue
+        default: return nil
+        }
+    }
+}
+
 struct AvatarView: View {
     let fileName: String?
     let fallbackTitle: String
@@ -57,7 +77,7 @@ struct AvatarView: View {
             } else if fillContainer {
                 content
                     .clipped()
-                    .task(id: fileName) { loadImage() }
+                    .task(id: fileName) { await loadImage() }
             } else {
                 content
                     .frame(width: size, height: size)
@@ -66,14 +86,18 @@ struct AvatarView: View {
                         clipShape
                             .stroke(Color.white.opacity(0.14), lineWidth: 0.7)
                     )
-                    .task(id: fileName) { loadImage() }
+                    .task(id: fileName) { await loadImage() }
             }
         }
     }
 
     @ViewBuilder
     private var content: some View {
-        if let image = uiImage {
+        if let portrait = DemoPortrait(rawValue: fileName ?? "") {
+            Image(portrait.asset)
+                .resizable()
+                .scaledToFill()
+        } else if let image = uiImage {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -116,8 +140,8 @@ struct AvatarView: View {
         }
     }
 
-    private func loadImage() {
-        guard let name = fileName, !name.isEmpty else {
+    @MainActor private func loadImage() async {
+        guard let name = fileName, !name.isEmpty, DemoPortrait(rawValue: name) == nil else {
             uiImage = nil
             return
         }
@@ -130,7 +154,8 @@ struct AvatarView: View {
             return
         }
         let svc = storage
-        Task.detached(priority: .userInitiated) {
+        uiImage = nil
+        let result = await Task.detached(priority: .userInitiated) {
             let loaded: UIImage?
             if let data = svc.loadMediaData(fileName: name) {
                 loaded = AvatarImageCache.downsample(data: data, maxPixelSize: targetMaxPx)
@@ -140,10 +165,10 @@ struct AvatarView: View {
             if let img = loaded {
                 AvatarImageCache.shared.setImage(img, forKey: cacheKey)
             }
-            await MainActor.run { [loaded] in
-                self.uiImage = loaded
-            }
-        }
+            return loaded
+        }.value
+        guard !Task.isCancelled else { return }
+        uiImage = result
     }
 
     private struct EditorialPalette {
@@ -161,7 +186,9 @@ struct AvatarView: View {
             EditorialPalette(top: Color(hex: "#282722"), bottom: Color(hex: "#151513"), glow: Color(hex: "#CFA15E"), ink: Color(hex: "#EFE2CB")),
             EditorialPalette(top: Color(hex: "#1C2E2B"), bottom: Color(hex: "#101A19"), glow: Color(hex: "#7EC4B6"), ink: Color(hex: "#D6F0EA"))
         ]
-        return palettes[abs(name.hashValue) % palettes.count]
+        // Swift's hashValue changes at each launch. Keep a character's monogram recognizable.
+        let index = name.utf8.reduce(0) { ($0 * 31 + Int($1)) % palettes.count }
+        return palettes[index]
     }
 }
 
@@ -260,7 +287,9 @@ private struct ZoomableImagePage: View {
             }
         }
         .task(id: fileName) {
-            if let data = StorageService.shared.loadMediaData(fileName: fileName) {
+            if let portrait = DemoPortrait(rawValue: fileName) {
+                image = UIImage(named: portrait.asset)
+            } else if let data = StorageService.shared.loadMediaData(fileName: fileName) {
                 image = UIImage(data: data)
             }
         }

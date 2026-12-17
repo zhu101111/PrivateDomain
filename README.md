@@ -1,5 +1,7 @@
 # 私人邻域 (PrivateDomain)
 
+2.17.0 优化聊天、角色库与侧栏。普通气泡模式下，角色名和候选切换放到正文上方。即时聊天继续按段显示对白。内置「丝绒午夜」使用雾港夜景，可在会话设置中关闭背景。苏晚晴与陆沉舟使用内置插画，用户选择的头像优先。原有角色卡、主题和备份格式保持不变。
+
 2.16.0 新建或重开单聊、群聊时可选择④即时聊天，按段显示对白，整个会话锁定模式。普通会话仍可在主题搭配中组合①与③。
 
 2.15.0 在「更多 → 设置、备份与最近删除 → 思考动效」选择每轮随机、固定动效或圆润团子。支持实时预览、大小和速度调节。绘制代码来自 [ThinkingAnimations](https://github.com/chiziigam/thinking-animations/tree/9582dea9556c3437f18aa5686e8cdcf4309149d2)，MIT 许可见 Sources/ThinkingAnimations/ThinkingAnimations-MIT.txt。

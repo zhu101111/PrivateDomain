@@ -5,9 +5,24 @@
         "color-space" : "srgb",
         "components" : {
           "alpha" : "1.000",
-          "blue" : "0.451",
-          "green" : "0.690",
-          "red" : "0.851"
+          "blue" : "0.875",
+          "green" : "0.333",
+          "red" : "0.259"
+        }
+      },
+      "idiom" : "universal"
+    },
+    {
+      "appearances" : [
+        { "appearance" : "luminosity", "value" : "dark" }
+      ],
+      "color" : {
+        "color-space" : "srgb",
+        "components" : {
+          "alpha" : "1.000",
+          "blue" : "0.812",
+          "green" : "0.894",
+          "red" : "0.529"
         }
       },
       "idiom" : "universal"

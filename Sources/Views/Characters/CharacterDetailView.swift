@@ -27,11 +27,11 @@ struct CharacterDetailView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         headerSection(card: card)
                         greetingSection(card: card)
-                        infoBlock(title: "角色设定 (Description)", content: card.description)
-                        infoBlock(title: "角色性格 (Personality)", content: card.personality)
-                        infoBlock(title: "情景背景 (Scenario)", content: card.scenario)
-                        infoBlock(title: "角色深度设定 (Depth Prompt)", content: card.depthPrompt)
-                        infoBlock(title: "对话示例 (Examples)", content: card.messageExample)
+                        infoBlock(title: "角色设定", content: card.description)
+                        infoBlock(title: "角色性格", content: card.personality)
+                        infoBlock(title: "情景背景", content: card.scenario)
+                        infoBlock(title: "角色深度设定", content: card.depthPrompt)
+                        infoBlock(title: "对话示例", content: card.messageExample)
                         infoBlock(title: "创作者备注", content: card.creatorNotes)
 
                         // Persistent character bindings: auto-activated on every new single/group chat & isolated per character in group mode!
@@ -53,9 +53,9 @@ struct CharacterDetailView: View {
                     }
                     .padding(16)
                 }
-                .background(Color(UIColor.systemGroupedBackground))
+                .background(TavoPalette.surfaceDark)
                 .chatLaunchSheet($pendingLaunch)
-                .navigationTitle(card.displayName)
+                .navigationTitle("角色详情")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
@@ -115,7 +115,7 @@ struct CharacterDetailView: View {
                     ShareFileSheet(url: item.url)
                 }
                 .fullScreenCover(isPresented: $showingAvatarPreview) {
-                    if let avatar = card.avatarFileName {
+                    if let avatar = card.displayPortrait {
                         FullscreenImageGalleryView(fileNames: [avatar], initialIndex: 0)
                     }
                 }
@@ -137,9 +137,9 @@ struct CharacterDetailView: View {
     private func headerSection(card: CharacterCard) -> some View {
         VStack(spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
-                AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 96, shape: .rounded)
+                AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 96, shape: .rounded)
                     .onTapGesture {
-                        if card.avatarFileName != nil {
+                        if card.displayPortrait != nil {
                             showingAvatarPreview = true
                         }
                     }
@@ -171,14 +171,14 @@ struct CharacterDetailView: View {
                 Spacer()
             }
 
-            ChampagnePillButton(title: "以当前开场白开始新对话", icon: "bubble.left.and.bubble.right.fill") {
+            ChampagnePillButton(title: "开始新对话", icon: "bubble.left.and.bubble.right.fill") {
                 pendingLaunch = ChatLaunch { start in
                     onStartSession(store.createSession(for: card, greetingIndex: selectedGreetingIndex, start: start))
                 }
             }
         }
         .padding(14)
-        .background(Color(UIColor.secondarySystemGroupedBackground))
+        .background(TavoPalette.cardDark)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -209,11 +209,12 @@ struct CharacterDetailView: View {
                 }
 
                 Text(greetings[safeIdx])
-                    .font(.subheadline)
+                    .font(.body)
+                    .lineSpacing(5)
                     .foregroundColor(.primary)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(UIColor.secondarySystemGroupedBackground))
+                    .background(TavoPalette.cardDark)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
@@ -228,11 +229,12 @@ struct CharacterDetailView: View {
                     .font(.headline)
                 Text(trimmed)
                     .font(.subheadline)
+                    .lineSpacing(4)
                     .foregroundColor(.secondary)
                     .textSelection(.enabled)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(UIColor.secondarySystemGroupedBackground))
+                    .background(TavoPalette.cardDark)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
@@ -290,7 +292,7 @@ struct CharacterDetailView: View {
                 }
             }
             .padding(12)
-            .background(Color(UIColor.secondarySystemGroupedBackground))
+            .background(TavoPalette.cardDark)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             // Bound Regex Scripts Card
@@ -332,7 +334,7 @@ struct CharacterDetailView: View {
                 }
             }
             .padding(12)
-            .background(Color(UIColor.secondarySystemGroupedBackground))
+            .background(TavoPalette.cardDark)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }

@@ -10,110 +10,89 @@ struct MoreHubView: View {
     var body: some View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 14) {
-                    // Dedicated iOS Files Folder hero card
-                    DedicatedFolderCard()
-
-                    // Core resources
-                    VelvetCard(padding: 0) {
-                        VStack(spacing: 0) {
-                            navRow(icon: "cpu", title: "模型与服务", detail: store.resolvedAPIDisplayLabel()) {
-                                APIConnectionListView()
-                            }
-                            hairline
-                            navRow(icon: "magnifyingglass", title: "联网搜索", detail: "查询问题与来源") {
-                                WebSearchView()
-                            }
-                            hairline
-                            navRow(icon: "wand.and.stars", title: "新对话默认模型与规则", detail: store.workspace.defaultSessionConfig.narrativePOV == .firstPerson ? "已自动记住" : "自定义") {
-                                GlobalSessionDefaultsView()
-                            }
-                            hairline
-                            navRow(icon: "person.2", title: "角色库", detail: "\(store.workspace.characters.count) 位") {
-                                CharacterLibraryView(onStartSession: onStartSession)
-                            }
-                            hairline
-                            navRow(icon: "person.text.rectangle", title: "用户身份 (Persona)", detail: store.resolvedPersona().name) {
-                                PersonaListView()
-                            }
-                            hairline
-                            navRow(icon: "paintpalette", title: "主题与样式 (.thm)", detail: store.resolvedTheme().name) {
-                                ThemeListView()
-                            }
+                VStack(alignment: .leading, spacing: 20) {
+                    if store.pendingFolderImportCount > 0 { DedicatedFolderCard() }
+                    section("对话", tint: TavoPalette.champagne) {
+                        navRow(icon: "cpu", title: "模型与服务", detail: store.resolvedAPIDisplayLabel()) {
+                            APIConnectionListView()
+                        }
+                        hairline
+                        navRow(icon: "globe", title: "联网搜索", detail: "回答与来源") {
+                            WebSearchView()
+                        }
+                        hairline
+                        navRow(icon: "wand.and.stars", title: "新对话默认设置", detail: "") {
+                            GlobalSessionDefaultsView()
+                        }
+                        hairline
+                        navRow(icon: "paintpalette", title: "主题与样式", detail: store.resolvedTheme().name) {
+                            ThemeListView()
                         }
                     }
 
-                    // Tavern workshop tools
-                    VelvetCard(padding: 0) {
-                        VStack(spacing: 0) {
-                            navRow(icon: "sliders", title: "聊天预设 (Preset)", detail: store.resolvedPreset().name) {
-                                PresetListView()
-                            }
-                            hairline
-                            navRow(icon: "book.closed", title: "世界书 (Lorebook)", detail: "\(store.workspace.lorebooks.count) 本") {
-                                LorebookListView()
-                            }
-                            hairline
-                            navRow(icon: "chevron.left.forwardslash.chevron.right", title: "正则脚本 (Regex)", detail: "\(store.workspace.regexScripts.count) 条") {
-                                RegexListView()
-                            }
-                            hairline
-                            navRow(icon: "bolt", title: "快捷输入短语", detail: "\(store.workspace.quickPhrases.count) 条") {
-                                QuickPhrasesEditorView()
-                            }
+                    section("角色与创作", tint: Color(hex: "#AEBFFA")) {
+                        navRow(icon: "person.2", title: "角色库", detail: "\(store.workspace.characters.count) 位") {
+                            CharacterLibraryView(onStartSession: onStartSession)
+                        }
+                        hairline
+                        navRow(icon: "person.text.rectangle", title: "用户身份", detail: store.resolvedPersona().name) {
+                            PersonaListView()
+                        }
+                        hairline
+                        navRow(icon: "slider.horizontal.3", title: "聊天预设", detail: store.resolvedPreset().name) {
+                            PresetListView()
+                        }
+                        hairline
+                        navRow(icon: "book.closed", title: "世界书", detail: "\(store.workspace.lorebooks.count) 本") {
+                            LorebookListView()
+                        }
+                        hairline
+                        navRow(icon: "chevron.left.forwardslash.chevron.right", title: "正则脚本", detail: "\(store.workspace.regexScripts.count) 条") {
+                            RegexListView()
+                        }
+                        hairline
+                        navRow(icon: "bolt", title: "快捷短语", detail: "\(store.workspace.quickPhrases.count) 条") {
+                            QuickPhrasesEditorView()
                         }
                     }
 
-                    // Import & Settings
-                    VelvetCard(padding: 0) {
-                        VStack(spacing: 0) {
-                            Button {
-                                showingUniversalImporter = true
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "tray.and.arrow.down")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundColor(TavoPalette.champagne)
-                                        .frame(width: 24)
-                                    Text("从系统文件导入任意酒馆格式")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundColor(TavoPalette.textPrimary)
-                                    Spacer()
-                                    Text("PNG / CHARX / JSON")
-                                        .font(.caption2)
-                                        .foregroundColor(TavoPalette.textTertiary)
-                                }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 14)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
-                            hairline
-
-                            navRow(icon: "terminal", title: "运行日志（API / 导演 / MVU / 前端）", detail: "\(AppLogStore.shared.snapshotEntries().count) 条") {
-                                RuntimeLogConsoleView()
-                            }
-
-                            hairline
-
-                            navRow(icon: "gearshape", title: "设置、备份与最近删除", detail: "") {
-                                AppSettingsSubView()
-                            }
+                    section("数据与设置", tint: TavoPalette.lamplight) {
+                        navRow(icon: "gearshape", title: "设置、备份与最近删除", detail: "") {
+                            AppSettingsSubView()
                         }
+                        hairline
+                        navRow(icon: "terminal", title: "运行日志", detail: "\(AppLogStore.shared.snapshotEntries().count) 条") {
+                            RuntimeLogConsoleView()
+                        }
+                        hairline
+                        Button { showingUniversalImporter = true } label: {
+                            row(icon: "tray.and.arrow.down", title: "从文件导入", detail: "选择文件")
+                        }.buttonStyle(ScalePressButtonStyle(scale: 0.986))
                     }
+
+                    if store.pendingFolderImportCount == 0 { DedicatedFolderCard() }
                 }
                 .padding(16)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
             }
             .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
             .navigationTitle("更多")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(TavoPalette.surfaceDark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button(action: onDismiss) {
                         Image(systemName: "chevron.left")
                             .foregroundColor(TavoPalette.textPrimary)
                     }
+                    .accessibilityLabel("返回对话")
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { showingUniversalImporter = true } label: {
+                        Image(systemName: "tray.and.arrow.down")
+                    }
+                    .accessibilityLabel("从文件导入")
                 }
             }
             .sheet(isPresented: $showingUniversalImporter) {
@@ -131,44 +110,59 @@ struct MoreHubView: View {
         }
     }
 
+    private func section<Content: View>(_ title: String, tint: Color, @ViewBuilder rows: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.weight(.semibold))
+                .foregroundColor(TavoPalette.textSecondary)
+                .padding(.leading, 5)
+                .accessibilityAddTraits(.isHeader)
+            let content = rows()
+            VelvetCard(padding: 0) {
+                VStack(spacing: 0) { content }
+                    .foregroundColor(tint)
+            }
+        }
+    }
+
     private var hairline: some View {
-        Rectangle()
-            .fill(TavoPalette.dividerDark)
-            .frame(height: 0.6)
-            .padding(.leading, 52)
+        Rectangle().fill(TavoPalette.dividerDark).frame(height: 0.6).padding(.leading, 52)
     }
 
     private func navRow<Destination: View>(
-        icon: String,
-        title: String,
-        detail: String,
+        icon: String, title: String, detail: String,
         @ViewBuilder destination: @escaping () -> Destination
     ) -> some View {
         NavigationLink(destination: destination) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(TavoPalette.champagne)
-                    .frame(width: 24)
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(TavoPalette.textPrimary)
-                Spacer()
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundColor(TavoPalette.textSecondary)
-                        .lineLimit(1)
-                }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(TavoPalette.textTertiary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .contentShape(Rectangle())
+            row(icon: icon, title: title, detail: detail)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ScalePressButtonStyle(scale: 0.986))
+    }
+
+    private func row(icon: String, title: String, detail: String) -> some View {
+        HStack(spacing: 11) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .medium))
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.body)
+                .foregroundColor(TavoPalette.textPrimary)
+                .layoutPriority(1)
+            Spacer(minLength: 0)
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundColor(TavoPalette.textSecondary)
+                    .lineLimit(1)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(TavoPalette.textTertiary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .frame(minHeight: 50)
+        .contentShape(Rectangle())
     }
 }
 
@@ -427,7 +421,7 @@ private struct TrashBinView: View {
                     Section("已删除的角色（\(store.workspace.deletedCharacters.count)）") {
                         ForEach(store.workspace.deletedCharacters) { card in
                             HStack {
-                                AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 36, shape: .circle)
+                                AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 36, shape: .circle)
                                 Text(card.displayName).font(.subheadline.weight(.semibold))
                                 Spacer()
                                 Button("还原") {

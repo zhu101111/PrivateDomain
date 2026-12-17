@@ -42,7 +42,7 @@ struct CharacterEditorView: View {
                                             .frame(width: 84, height: 84)
                                             .clipShape(Circle())
                                     } else {
-                                        AvatarView(fileName: existingCard?.avatarFileName, fallbackTitle: name.isEmpty ? "新" : name, size: 84, shape: .circle)
+                                        AvatarView(fileName: existingCard?.displayPortrait, fallbackTitle: name.isEmpty ? "新" : name, size: 84, shape: .circle)
                                     }
                                     Image(systemName: "plus.circle.fill")
                                         .font(.title3)

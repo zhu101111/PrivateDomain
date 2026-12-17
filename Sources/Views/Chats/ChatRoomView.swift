@@ -99,7 +99,7 @@ struct ChatRoomView: View {
                                             preview: streaming ? store.storyPreview(for: sessionId) : .idle,
                                             message: store.bubbleMessage(msg, in: session),
                                             renderedDisplayContent: displayText,
-                                            avatarFileName: msg.role == .user ? store.resolvedPersona(for: session).avatarFileName : speakerCard?.avatarFileName,
+                                            avatarFileName: msg.role == .user ? store.resolvedPersona(for: session).avatarFileName : speakerCard?.displayPortrait,
                                             theme: theme,
                                             fontScale: fontScale,
                                             useListStyle: (session.useListStyle && theme.mix?.bubbles != .blue),
@@ -172,9 +172,12 @@ struct ChatRoomView: View {
                                     }
                                     Color.clear.frame(height: 18).id("bottom_anchor")
                                 }
-                                .padding(.horizontal, 15)
-                                .padding(.top, 12)
+                                .padding(.horizontal, 16)
+                                .padding(.top, 16)
+                                .frame(maxWidth: 740)
+                                .frame(maxWidth: .infinity)
                             }
+                            .scrollDismissesKeyboard(.interactively)
                             // Only scroll to bottom when the active leaf message ID actually changes (never when loading earlier history or scrolling up!)
                             .onChange(of: branchMessages.last?.id) { _ in
                                 DispatchQueue.main.async {
@@ -266,7 +269,7 @@ struct ChatRoomView: View {
                 } message: {
                     Text("将同步回滚该节点之后的所有消息、群聊角色生死/场景位置、好感度等会话变量，以及关联的长记忆摘要。")
                 }
-                .environment(\.colorScheme, session.instantChat ? .light : .dark)
+                .environment(\.colorScheme, theme.canvasIsLight ? .light : .dark)
                 .task(id: theme.backgroundImageFileName) {
                     if let name = theme.backgroundImageFileName,
                        let data = store.storage.loadMediaData(fileName: name) {
@@ -336,36 +339,29 @@ struct ChatRoomView: View {
             return parts.joined(separator: " · ")
         }()
 
-        return HStack(spacing: 10) {
-            Button(action: onOpenLeftDrawer) {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundColor(Color(hex: theme.assistantTextHex))
-                    .frame(width: 44, height: 44)
-                    .background(Color(hex: theme.assistantTextHex).opacity(0.075))
-                    .clipShape(Circle())
-            }
-            .buttonStyle(ScalePressButtonStyle())
-
-            Spacer()
-
+        return HStack(spacing: 8) {
+            barButton(icon: "sidebar.left", label: "会话列表", theme: theme, action: onOpenLeftDrawer)
             Button { showDetails = true } label: {
-                VStack(spacing: 4) {
-                HStack(spacing: 5) {
-                    Image(systemName: "chevron.down").font(.caption2).foregroundColor(Color(hex: theme.accentHex))
-                    Text(session.title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(Color(hex: theme.assistantTextHex))
-                    .lineLimit(1)
+                VStack(spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(session.title)
+                            .font(.headline)
+                            .foregroundColor(theme.canvasInk)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(theme.canvasAccent)
+                    }
+                    if !subtitleText.isEmpty {
+                        Text(subtitleText)
+                            .font(.caption)
+                            .foregroundColor(theme.canvasInk.opacity(0.74))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
-                if !subtitleText.isEmpty {
-                    Text(subtitleText)
-                        .font(.system(size: 12))
-                        .foregroundColor(Color(hex: theme.assistantTextHex).opacity(0.75))
-                        .lineLimit(1)
-                }
-            }
-
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(ScalePressButtonStyle())
             .accessibilityHint("查看会话和上下文详情")
@@ -377,61 +373,44 @@ struct ChatRoomView: View {
                 Text("\(subtitleText)\n上下文上限 \(cap) tokens\n\(session.maxContextTokensOverride == nil ? "跟随预设" : "会话单独设置")")
             }
 
-            Spacer()
-
-            Button(action: onOpenRightDrawer) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(Color(hex: theme.assistantTextHex))
-                    .frame(width: 44, height: 44)
-                    .background(Color(hex: theme.assistantTextHex).opacity(0.075))
-                    .clipShape(Circle())
-            }
-            .buttonStyle(ScalePressButtonStyle())
+            barButton(icon: "slider.horizontal.3", label: "会话设置", theme: theme, action: onOpenRightDrawer)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
-        .background(
-            Color(hex: theme.backgroundHex)
-                .opacity(0.72)
-                .background(.ultraThinMaterial)
-        )
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(hex: theme.backgroundHex).opacity(0.78).background(.ultraThinMaterial))
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.white.opacity(0.06))
-                .frame(height: 0.5)
+            Rectangle().fill(theme.canvasInk.opacity(0.09)).frame(height: 0.5)
         }
     }
 
-    @ViewBuilder
-    private func backgroundLayer(theme: ChatTheme, enableBackground: Bool) -> some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(hex: theme.backgroundHex), Color(hex: theme.backgroundSecondaryHex)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            // Very subtle ambient top-right warm glow for dark canvas depth
-            RadialGradient(
-                colors: [Color(hex: theme.accentHex).opacity(0.06), .clear],
-                center: .topTrailing,
-                startRadius: 10,
-                endRadius: 340
-            )
-            .ignoresSafeArea()
-
-            if enableBackground, let bg = bgImage {
-                Image(uiImage: bg)
-                    .resizable()
-                    .scaledToFill()
-                    .ignoresSafeArea()
-                Color.black.opacity(theme.backgroundDimOpacity)
-                    .ignoresSafeArea()
-            }
+    private func barButton(icon: String, label: String, theme: ChatTheme, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundColor(theme.canvasInk)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(ScalePressButtonStyle())
+        .accessibilityLabel(label)
+    }
+
+    private func backgroundLayer(theme: ChatTheme, enableBackground: Bool) -> some View {
+        // Bound aspect-fill to the viewport so wide wallpapers cannot push controls offscreen.
+        LinearGradient(colors: [Color(hex: theme.backgroundHex), Color(hex: theme.backgroundSecondaryHex)],
+                       startPoint: .top, endPoint: .bottom)
+            .overlay {
+                if enableBackground, let bg = bgImage, theme.backgroundImageFileName != nil {
+                    Image(uiImage: bg).resizable().scaledToFill()
+                        .overlay(Color.black.opacity(theme.backgroundDimOpacity))
+                } else if enableBackground && theme.showsHarbor {
+                    Image("MistHarbor").resizable().scaledToFill()
+                        .overlay(Color(hex: "#051221").opacity(theme.backgroundDimOpacity))
+                }
+            }
+            .clipped()
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 
     private func groupSpeakerStrip(session: ChatSession, characters: [CharacterCard], isGenerating: Bool, theme: ChatTheme) -> some View {
@@ -478,12 +457,12 @@ struct ChatRoomView: View {
                         Text("\(ChatSession.displayName(forScene: session.userCurrentScene)) · \(currentHeadcount.total)人")
                             .font(.caption2.weight(.semibold))
                     }
-                    .foregroundColor(TavoPalette.champagne)
+                    .foregroundColor(theme.canvasAccent)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(TavoPalette.champagne.opacity(0.14))
+                    .background(theme.canvasAccent.opacity(0.14))
                     .clipShape(Capsule())
-                    .overlay(Capsule().stroke(TavoPalette.champagne.opacity(0.32), lineWidth: 0.6))
+                    .overlay(Capsule().stroke(theme.canvasAccent.opacity(0.32), lineWidth: 0.6))
                 }
 
                 ForEach(characters) { card in
@@ -493,7 +472,7 @@ struct ChatRoomView: View {
                     let statusTint: Color = {
                         if !st.isActive { return .gray }
                         switch st.status {
-                        case .alive: return inCurrentScene ? TavoPalette.champagne : TavoPalette.textTertiary
+                        case .alive: return inCurrentScene ? theme.canvasAccent : theme.canvasInk.opacity(0.65)
                         case .unconscious: return Color.blue.opacity(0.85)
                         case .dead: return Color.red.opacity(0.85)
                         case .muted: return Color.orange.opacity(0.85)
@@ -504,12 +483,12 @@ struct ChatRoomView: View {
                         store.triggerGroupSpeakerReply(in: sessionId, speakerId: card.id)
                     } label: {
                         HStack(spacing: 5) {
-                            AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 22, shape: .circle)
+                            AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 22, shape: .circle)
                                 .opacity(canSpeakNow ? 1.0 : 0.45)
                             Text(card.displayName)
                                 .font(.caption.weight(.medium))
                                 .strikethrough(st.status == .dead, color: Color.red.opacity(0.85))
-                                .foregroundColor(canSpeakNow ? TavoPalette.textPrimary : TavoPalette.textTertiary)
+                                .foregroundColor(canSpeakNow ? theme.canvasInk : theme.canvasInk.opacity(0.65))
                             if st.status != .alive {
                                 Image(systemName: st.status.systemIcon)
                                     .font(.system(size: 10, weight: .semibold))
@@ -521,16 +500,16 @@ struct ChatRoomView: View {
                             } else if !inCurrentScene {
                                 Text("[\(st.currentScene == ChatSession.offStageSceneId ? "场外" : ChatSession.displayName(forScene: st.currentScene))]")
                                     .font(.system(size: 9.5))
-                                    .foregroundColor(TavoPalette.textTertiary)
+                                    .foregroundColor(theme.canvasInk.opacity(0.65))
                             }
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(TavoPalette.cardDark.opacity(canSpeakNow ? 0.94 : 0.58))
+                        .background(Color(hex: theme.backgroundSecondaryHex).opacity(canSpeakNow ? 0.94 : 0.68))
                         .clipShape(Capsule())
                         .overlay(
                             Capsule().stroke(
-                                canSpeakNow ? TavoPalette.champagne.opacity(0.32) : statusTint.opacity(0.35),
+                                canSpeakNow ? theme.canvasAccent.opacity(0.32) : statusTint.opacity(0.35),
                                 lineWidth: 0.6
                             )
                         )
@@ -589,11 +568,11 @@ private struct ChatFloatingComposerView: View {
                 Text(mode ? "上帝模式" : "角色代入").lineLimit(1).minimumScaleFactor(0.8)
             }
             .font(.caption.weight(.semibold))
-            .foregroundColor(selected ? TavoPalette.champagneInk : Color(hex: theme.assistantTextHex))
+            .foregroundColor(selected ? theme.sendInk : theme.canvasInk)
             .frame(maxWidth: .infinity, minHeight: 38)
             .background {
                 if selected {
-                    Capsule().fill(TavoPalette.primaryGradient)
+                    Capsule().fill(theme.inputAccent)
                         .matchedGeometryEffect(id: "mode", in: modeIndicator)
                 }
             }
@@ -720,56 +699,65 @@ private struct ChatFloatingComposerView: View {
                 }
             }
 
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 0) {
                 if !observing {
-                Menu {
-                    if !studioCards.isEmpty {
-                        Button { showStudioGallery = true } label: {
-                            Label("角色剧情素材", systemImage: "photo.stack")
+                    Menu {
+                        if !studioCards.isEmpty {
+                            Button { showStudioGallery = true } label: {
+                                Label("角色剧情素材", systemImage: "photo.stack")
+                            }
                         }
-                    }
-                    Button {
-                        showingPhotoPicker = true
-                    } label: {
-                        Label("发送图片（多模态视觉）", systemImage: "photo")
-                    }
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            showingQuickPhrases.toggle()
-                        }
-                    } label: {
-                        Label(showingQuickPhrases ? "收起快捷短语" : "展开快捷短语", systemImage: "bolt")
-                    }
-                    if canContinueLast && !isGenerating {
-                        Divider()
                         Button {
-                            store.continueLastMessage(in: sessionId)
+                            showingPhotoPicker = true
                         } label: {
-                            Label("让角色继续续写", systemImage: "text.append")
+                            Label("发送图片（多模态视觉）", systemImage: "photo")
                         }
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                showingQuickPhrases.toggle()
+                            }
+                        } label: {
+                            Label(showingQuickPhrases ? "收起快捷短语" : "展开快捷短语", systemImage: "bolt")
+                        }
+                        if canContinueLast && !isGenerating {
+                            Divider()
+                            Button {
+                                store.continueLastMessage(in: sessionId)
+                            } label: {
+                                Label("让角色继续续写", systemImage: "text.append")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundColor(theme.inputInk)
+                            .frame(width: 32, height: 32)
+                            .background(theme.inputInk.opacity(0.09), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(Color(hex: theme.assistantTextHex).opacity(0.8))
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(Circle())
+                    .accessibilityLabel("图片、快捷短语和续写")
                 }
-
-                }
-                Button { showCognition = true } label: {
-                    Image(systemName: "brain.head.profile").font(.title3).frame(width: 36, height: 42)
-                }
-                .accessibilityLabel("认知修改")
-                .disabled(isGenerating)
-                TextField(observing ? "仅发给导演，角色不会收到原文…" : "随便聊聊…", text: observing ? $directorDraft : $inputText, axis: .vertical)
+                TextField(observing ? "仅发给导演…" : "输入消息…", text: observing ? $directorDraft : $inputText, axis: .vertical)
                     .id(observing ? -1 : composerResetToken)
                     .focused($isComposerFocused)
                     .lineLimit(1...5)
-                    .font(.system(size: 15.5))
-                    .foregroundColor(Color(hex: theme.mix?.composer.palette.assistantTextHex ?? theme.assistantTextHex))
-                    .padding(.vertical, 7)
+                    .font(.body)
+                    .foregroundColor(theme.inputInk)
+                    .tint(theme.inputAccent)
+                    .padding(.leading, observing ? 14 : 5)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 44)
+
+                Button { showCognition = true } label: {
+                    Image(systemName: "brain.head.profile")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundColor(theme.inputInk.opacity(isGenerating ? 0.35 : 0.76))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("认知修改")
+                .disabled(isGenerating)
 
                 if isGenerating {
                     Button {
@@ -780,9 +768,11 @@ private struct ChatFloatingComposerView: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(.white)
                             .frame(width: 34, height: 34)
-                            .background(Color.red.opacity(0.85))
-                            .clipShape(Circle())
+                            .background(Color.red.opacity(0.85), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("停止生成")
                 } else {
                     Button {
                         if observing {
@@ -809,40 +799,35 @@ private struct ChatFloatingComposerView: View {
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(canSend ? TavoPalette.champagneInk : TavoPalette.textTertiary)
-                            .frame(width: 34, height: 34)
-                            .background(
-                                Group {
-                                    if canSend {
-                                        if theme.mix != nil { theme.inputAccent } else { TavoPalette.primaryGradient }
-                                    } else {
-                                        Color.white.opacity(0.08)
-                                    }
-                                }
-                            )
-                            .clipShape(Circle())
+                            .foregroundColor(canSend ? theme.sendInk : theme.inputInk.opacity(0.48))
+                            .frame(width: 35, height: 35)
+                            .background(canSend ? theme.inputAccent : theme.inputInk.opacity(0.10), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel(observing ? "发给导演" : "发送消息")
                     .disabled(!canSend)
                     .buttonStyle(ScalePressButtonStyle())
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 4)
             .background(
                 theme.inputColor
-                    .opacity(0.88)
+                    .opacity(0.96)
                     .background(.ultraThinMaterial)
             )
             .clipShape(RoundedRectangle(cornerRadius: theme.inputRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: theme.inputRadius, style: .continuous)
-                    .stroke(isComposerFocused ? theme.inputAccent.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 1)
+                    .stroke(isComposerFocused ? theme.inputAccent.opacity(0.85) : theme.inputInk.opacity(0.14), lineWidth: 1)
             )
             .shadow(color: theme.inputAccent.opacity(isComposerFocused ? 0.13 : 0), radius: 10)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isComposerFocused)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 13)
             .padding(.bottom, 8)
-            .padding(.top, 4)
+            .padding(.top, 6)
+            .frame(maxWidth: 740)
         }
         .sheet(isPresented: $showCognition) { CognitionSheet(sessionId: sessionId).environmentObject(store) }
         .sheet(isPresented: $showStudioGallery) {

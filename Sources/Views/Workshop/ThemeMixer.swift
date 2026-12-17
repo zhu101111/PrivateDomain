@@ -77,7 +77,11 @@ extension ChatTheme {
     static let instantPreset = ChatMix(.blue).theme
     var inputRadius: CGFloat { mix?.composer.radius ?? 26 }
     var inputColor: Color { Color(hex: mix?.composer.palette.assistantBubbleHex ?? assistantBubbleHex) }
-    var inputAccent: Color { mix.map { Color(hex: $0.composer.palette.accentHex) } ?? TavoPalette.champagne }
+    var inputAccent: Color { mix.map { Color(hex: $0.composer.palette.accentHex) } ?? canvasAccent }
+    var inputInk: Color { Color(hex: mix?.composer.palette.assistantTextHex ?? assistantTextHex) }
+    var sendInk: Color {
+        Self.hasLightFill(mix?.composer.palette.accentHex ?? accentHex) ? TavoPalette.champagneInk : .white
+    }
     var readingDesign: Font.Design { mix?.type.design ?? .default }
 }
 

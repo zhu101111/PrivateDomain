@@ -66,8 +66,8 @@ struct RightSessionDrawerView: View {
                     // Refined character header card
                     HStack(spacing: 12) {
                         AvatarView(
-                            fileName: primaryChar?.avatarFileName,
-                            fallbackTitle: session.title,
+                            fileName: primaryChar?.displayPortrait,
+                            fallbackTitle: primaryChar?.displayName ?? session.title,
                             size: 46,
                             shape: .rounded
                         )
@@ -87,11 +87,12 @@ struct RightSessionDrawerView: View {
                             Image(systemName: "person.badge.plus")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(TavoPalette.champagne)
-                                .frame(width: 32, height: 32)
-                                .background(TavoPalette.cardDark)
-                                .clipShape(Circle())
-                                .overlay(Circle().stroke(TavoPalette.hairline, lineWidth: 0.6))
+                                .frame(width: 36, height: 36)
+                                .background(TavoPalette.champagne.opacity(0.12), in: Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("添加角色")
                         .buttonStyle(ScalePressButtonStyle())
                     }
                     .padding(.horizontal, 16)
@@ -111,7 +112,7 @@ struct RightSessionDrawerView: View {
                                         activeSheet = .apiPicker
                                     }
                                     hairlineInset
-                                    drawerItemRow(icon: "sliders", title: "预设", value: preset.name) {
+                                    drawerItemRow(icon: "slider.horizontal.3", title: "预设", value: preset.name) {
                                         activeSheet = .presetPicker
                                     }
                                 }
@@ -137,7 +138,7 @@ struct RightSessionDrawerView: View {
                                     hairlineInset
                                     drawerItemRow(
                                         icon: "text.badge.plus",
-                                        title: "长文续写与 HTML 渲染",
+                                        title: "续写与渲染",
                                         value: {
                                             let target = session.targetMinWordCountOverride ?? (preset.autoContinueEnabled ? preset.targetMinWordCount : 0)
                                             return target > 0 ? "\(target) 字" : (session.enableRichHTMLRendering ? "HTML 开启" : "基础")
@@ -152,13 +153,13 @@ struct RightSessionDrawerView: View {
                                 VStack(spacing: 0) {
                                     drawerItemRow(
                                         icon: "theatermasks",
-                                        title: "叙事人称 / 群聊导演台",
+                                        title: session.isGroupChat ? "人称与导演" : "叙事人称",
                                         value: {
                                             if session.isGroupChat {
                                                 let alive = session.sessionCharacters.filter { $0.isActive && $0.status == .alive }.count
                                                 return "\(session.narrativePOV == .firstPerson ? "第一人称" : "限知") · \(alive) 活"
                                             }
-                                            return session.narrativePOV.displayTitle
+                                            return String(session.narrativePOV.displayTitle.prefix { $0 != "（" })
                                         }()
                                     ) {
                                         activeSheet = .groupDirectorControl
@@ -166,17 +167,17 @@ struct RightSessionDrawerView: View {
                                     hairlineInset
                                     drawerItemRow(
                                         icon: "text.alignleft",
-                                        title: "上下文窗口与视角透视",
+                                        title: "上下文与视角",
                                         value: "\(max(8192, session.maxContextTokensOverride ?? preset.maxContextTokens) / 1024)K"
                                     ) {
                                         activeSheet = .contextInspector
                                     }
                                     hairlineInset
-                                    drawerItemRow(icon: "doc.text", title: "作者注释与 .jsonl 导出", value: "") {
+                                    drawerItemRow(icon: "doc.text", title: "作者注释与导出", value: "") {
                                         activeSheet = .advancedConfig
                                     }
                                     hairlineInset
-                                    drawerItemRow(icon: "terminal", title: "运行日志（API / MVU / 前端）", value: "\(AppLogStore.shared.snapshotEntries().count) 条") {
+                                    drawerItemRow(icon: "terminal", title: "运行日志", value: "\(AppLogStore.shared.snapshotEntries().count) 条") {
                                         activeSheet = .runtimeLogs
                                     }
                                 }
@@ -190,16 +191,16 @@ struct RightSessionDrawerView: View {
 
                     // Bottom 3 structured action tiles
                     HStack(spacing: 8) {
-                        bottomAction(icon: "arrow.counterclockwise", title: "重启") {
+                        DrawerShortcut(icon: "arrow.counterclockwise", title: "重启") {
                             pendingLaunch = ChatLaunch { start in
                                 _ = store.restartSession(sessionId, start: start)
                                 onCloseDrawer()
                             }
                         }
-                        bottomAction(icon: "chart.bar", title: "统计") {
+                        DrawerShortcut(icon: "chart.bar", title: "统计") {
                             activeSheet = .statsDialog
                         }
-                        bottomAction(icon: "magnifyingglass", title: "搜索") {
+                        DrawerShortcut(icon: "magnifyingglass", title: "搜索") {
                             activeSheet = .searchHistory
                         }
                     }
@@ -277,7 +278,8 @@ struct RightSessionDrawerView: View {
                 Text(title)
                     .font(.subheadline.weight(.medium))
                     .foregroundColor(TavoPalette.textPrimary)
-                Spacer()
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
                 if !value.isEmpty {
                     Text(value)
                         .font(.caption)
@@ -289,33 +291,12 @@ struct RightSessionDrawerView: View {
                     .foregroundColor(TavoPalette.textTertiary)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 13)
+            .frame(minHeight: 46)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ScalePressButtonStyle(scale: 0.986))
     }
 
-    private func bottomAction(icon: String, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(TavoPalette.textPrimary)
-                Text(title)
-                    .font(.caption2.weight(.medium))
-                    .foregroundColor(TavoPalette.textSecondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(TavoPalette.cardDark)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(TavoPalette.hairline, lineWidth: 0.5)
-            )
-        }
-        .buttonStyle(ScalePressButtonStyle())
-    }
 }
 
 // MARK: - 1. Persona Picker
@@ -1113,7 +1094,7 @@ private struct AddCharacterToSessionSheet: View {
                                 dismiss()
                             } label: {
                                 HStack(spacing: 12) {
-                                    AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 40, shape: .circle)
+                                    AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 40, shape: .circle)
                                     Text(card.displayName)
                                         .foregroundColor(TavoPalette.textPrimary)
                                     Spacer()
@@ -1155,7 +1136,7 @@ private struct SessionStatsSheet: View {
                     Image(systemName: "sparkles")
                         .font(.title3)
                         .foregroundColor(TavoPalette.champagne)
-                    AvatarView(fileName: primaryChar?.avatarFileName, fallbackTitle: session.title, size: 58, shape: .circle)
+                    AvatarView(fileName: primaryChar?.displayPortrait, fallbackTitle: primaryChar?.displayName ?? session.title, size: 58, shape: .circle)
                 }
 
                 VelvetCard {
@@ -1687,7 +1668,7 @@ private struct SessionGroupDirectorSheet: View {
                                 let st = session.characterState(for: card.id)
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack(spacing: 10) {
-                                        AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 34, shape: .circle)
+                                        AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 34, shape: .circle)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(card.displayName)
                                                 .font(.subheadline.weight(.semibold))

@@ -101,61 +101,59 @@ struct MessageBubbleView: View, Equatable {
         return ChatParagraphs.parts(displayedText)
     }
 
-    var body: some View {
-        let parts = paragraphParts
-        HStack(alignment: .top, spacing: 10) {
-            if isUser && !useListStyle {
-                Spacer(minLength: 42)
-            } else if (!isUser || useListStyle) && theme.avatarShape != .hidden {
-                AvatarView(
-                    fileName: avatarFileName,
-                    fallbackTitle: message.senderName,
-                    size: 36,
-                    shape: theme.avatarShape
-                )
-                .onTapGesture {
-                    if let avatar = avatarFileName {
-                        onPreviewImages([avatar], 0)
-                    }
+    private var storyLayout: Bool { !isUser && !useListStyle && theme.mix?.bubbles != .blue }
+
+    private var portrait: some View {
+        AvatarView(fileName: avatarFileName, fallbackTitle: message.senderName,
+                   size: storyLayout ? 38 : 34, shape: theme.avatarShape)
+            .onTapGesture {
+                if let avatar = avatarFileName { onPreviewImages([avatar], 0) }
+            }
+            .accessibilityHidden(avatarFileName == nil)
+            .accessibilityLabel("查看\(message.senderName)的头像")
+    }
+
+    private var byline: some View {
+        HStack(spacing: 8) {
+            if storyLayout && theme.avatarShape != .hidden { portrait }
+            Text(message.senderName)
+                .font(storyLayout ? .subheadline.weight(.semibold) : .caption.weight(.semibold))
+                .foregroundColor(storyLayout ? theme.canvasInk : accentColor)
+                .lineLimit(1)
+                .layoutPriority(1)
+            if isGroupChat {
+                Text(ChatSession.displayName(forScene: message.sceneId))
+                    .font(.caption2)
+                    .foregroundColor(theme.canvasInk.opacity(0.8))
+                    .lineLimit(1)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(theme.canvasInk.opacity(0.08), in: Capsule())
+                let count = message.visibleTo.filter { $0 != "user" }.count
+                if !message.visibleTo.isEmpty && count < totalGroupParticipants {
+                    Label("仅 \(count) 位可见", systemImage: "eye.slash")
+                        .font(.caption2.weight(.medium))
+                        .foregroundColor(accentColor)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
+            if storyLayout && !isGroupChat && message.swipes.count > 1 {
+                Spacer(minLength: 2)
+                candidatePicker
+            }
+        }
+    }
 
-            VStack(alignment: (isUser && !useListStyle) ? .trailing : .leading, spacing: 6) {
-                if !isUser || useListStyle || isGroupChat {
-                    HStack(spacing: 6) {
-                        Text(message.senderName)
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(isUser ? TavoPalette.plumMuted : accentColor)
-                        if isGroupChat {
-                            Text(ChatSession.displayName(forScene: message.sceneId))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(TavoPalette.textSecondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.white.opacity(0.06))
-                                .clipShape(Capsule())
-                            let visibleCharCount = message.visibleTo.filter { $0 != "user" }.count
-                            if !message.visibleTo.isEmpty && visibleCharCount < totalGroupParticipants {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "eye.slash")
-                                        .font(.system(size: 9))
-                                    Text("仅 \(visibleCharCount) 位在场可见")
-                                        .font(.system(size: 9.5, weight: .medium))
-                                }
-                                .foregroundColor(TavoPalette.champagne.opacity(0.85))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(TavoPalette.champagne.opacity(0.12))
-                                .clipShape(Capsule())
-                            }
-                        }
-                        if message.swipes.count > 1 {
-                            Text("\(message.currentSwipeIndex + 1) / \(message.swipes.count)")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundColor(TavoPalette.textTertiary)
-                        }
-                    }
-                }
+    var body: some View {
+        let parts = paragraphParts
+        HStack(alignment: .top, spacing: 8) {
+            if isUser && !useListStyle {
+                Spacer(minLength: 34)
+            } else if !storyLayout && theme.avatarShape != .hidden {
+                portrait
+            }
+
+            VStack(alignment: (isUser && !useListStyle) ? .trailing : .leading, spacing: storyLayout ? 9 : 5) {
+                if !isUser || useListStyle || isGroupChat { byline }
 
                 VStack(alignment: .leading, spacing: 9) {
                     if waitingForStory || !currentReasoning.isEmpty {
@@ -318,8 +316,8 @@ struct MessageBubbleView: View, Equatable {
                         )
                     }
                 }
-                .padding(.horizontal, parts == nil ? 15 : 0)
-                .padding(.vertical, parts == nil ? 12 : 0)
+                .padding(.horizontal, parts == nil ? (storyLayout ? 17 : 14) : 0)
+                .padding(.vertical, parts == nil ? (storyLayout ? 15 : 10) : 0)
                 .frame(maxWidth: (useListStyle || (!isUser && theme.mix?.bubbles != .blue)) ? .infinity : nil, alignment: .leading)
                 .background(parts == nil ? bubbleColor : Color.clear)
                 .overlay(alignment: .leading) {
@@ -336,7 +334,7 @@ struct MessageBubbleView: View, Equatable {
                 .overlay(
                     RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous)
                         .stroke(
-                            isHighlighted ? TavoPalette.champagne : Color.white.opacity(isUser ? 0.12 : 0.08),
+                            isHighlighted ? accentColor : theme.canvasInk.opacity(isUser ? 0.10 : 0.08),
                             lineWidth: isHighlighted ? 1.8 : (parts == nil ? 0.65 : 0)
                         )
                 )
@@ -380,33 +378,27 @@ struct MessageBubbleView: View, Equatable {
 
                 if isUser {
                     HStack(spacing: 5) {
-                        circleActionButton(icon: "pencil", title: "编辑", action: onEdit)
+                        messageAction(icon: "pencil", title: "编辑", action: onEdit)
                         if canReplyToUser {
-                            circleActionButton(icon: "forward.circle", title: "继续生成", action: onContinue)
+                            messageAction(icon: "forward.circle", title: "继续生成", action: onContinue)
                                 .accessibilityHint("从本条继续，保留原有后续分支，不重复发送")
                         }
                     }
                     .disabled(isGenerating)
                 }
-                if siblingBranchIds.count > 1 || (!isUser && message.swipes.count > 1) {
+                if siblingBranchIds.count > 1 || showCandidateBelow {
                     actionBar
                 }
                 if !isUser && isLastAssistant && !isGenerating {
-                    HStack(spacing: 5) {
-                        circleActionButton(icon: "arrow.counterclockwise", title: "重新生成", action: onRegenerate)
-                        circleActionButton(icon: "forward.circle", title: "继续生成", action: onContinue)
-                        if allowPlayerTurn {
-                            circleActionButton(icon: "bubble.left.and.bubble.right.fill", title: "AI 替我发一轮", action: onPlayerTurn)
-                                .accessibilityHint("自动发送一条玩家剧情，再让角色回应。不会发送输入框草稿。")
-                        } else {
-                            circleActionButton(icon: "pencil", title: "编辑", action: onEdit)
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        responseActions(horizontalLabels: true)
+                        responseActions(horizontalLabels: false)
                     }
                 }
             }
 
-            if !isUser && !useListStyle {
-                Spacer(minLength: 14)
+            if !isUser && !useListStyle && !storyLayout {
+                Spacer(minLength: 8)
             }
         }
         .onAppear {
@@ -511,73 +503,81 @@ struct MessageBubbleView: View, Equatable {
         }
     }
 
-    private var actionBar: some View {
-        HStack(spacing: 7) {
-            if siblingBranchIds.count > 1,
-               let currentBranchIdx = siblingBranchIds.firstIndex(of: message.id),
-               let onSwitchBranch = onSwitchBranch {
-                HStack(spacing: 2) {
-                    Button {
-                        let prev = (currentBranchIdx - 1 + siblingBranchIds.count) % siblingBranchIds.count
-                        onSwitchBranch(siblingBranchIds[prev])
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 10, weight: .bold))
-                            .frame(width: 22, height: 24)
-                    }
-                    Text("分支 \(currentBranchIdx + 1)/\(siblingBranchIds.count)")
-                        .font(.caption2.monospacedDigit())
-                    Button {
-                        let next = (currentBranchIdx + 1) % siblingBranchIds.count
-                        onSwitchBranch(siblingBranchIds[next])
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .bold))
-                            .frame(width: 22, height: 24)
-                    }
-                }
-                .foregroundColor(TavoPalette.champagne)
-                .padding(.horizontal, 6)
-                .background(TavoPalette.champagne.opacity(0.12))
-                .clipShape(Capsule())
-            }
-
-            if !isUser && message.swipes.count > 1 {
-                HStack(spacing: 2) {
-                    Button { onSwipe(-1) } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 10, weight: .bold))
-                            .frame(width: 24, height: 24)
-                    }
-                    Text("\(message.currentSwipeIndex + 1)/\(message.swipes.count)")
-                        .font(.caption2.monospacedDigit())
-                    Button { onSwipe(1) } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .bold))
-                            .frame(width: 24, height: 24)
-                    }
-                }
-                .foregroundColor(TavoPalette.textSecondary)
-                .padding(.horizontal, 4)
-                .background(Color.white.opacity(0.07))
-                .clipShape(Capsule())
-            }
-
-        }
-        .padding(.top, 1)
+    private var showCandidateBelow: Bool {
+        !isUser && message.swipes.count > 1 && (!storyLayout || isGroupChat)
     }
 
-    private func circleActionButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(width: 36, height: 36)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
+    private var candidatePicker: some View {
+        pageControl("候选", index: message.currentSwipeIndex, count: message.swipes.count, move: onSwipe)
+    }
+
+    @ViewBuilder private var branchPicker: some View {
+        if siblingBranchIds.count > 1, let index = siblingBranchIds.firstIndex(of: message.id),
+           let onSwitchBranch {
+            let count = siblingBranchIds.count
+            pageControl("分支", index: index, count: count) { offset in
+                onSwitchBranch(siblingBranchIds[(index + offset + count) % count])
             }
-            .foregroundColor(.primary)
-            .padding(.horizontal, 3)
+        }
+    }
+
+    private var actionBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                branchPicker
+                if showCandidateBelow { candidatePicker }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                branchPicker
+                if showCandidateBelow { candidatePicker }
+            }
+        }
+    }
+
+    private func pageControl(_ title: String, index: Int, count: Int, move: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 0) {
+            Button { move(-1) } label: {
+                Image(systemName: "chevron.left").frame(width: 34, height: 34).contentShape(Rectangle())
+            }.accessibilityLabel("上一个\(title)")
+            Text("\(title) \(index + 1)/\(count)").monospacedDigit().lineLimit(1)
+            Button { move(1) } label: {
+                Image(systemName: "chevron.right").frame(width: 34, height: 34).contentShape(Rectangle())
+            }.accessibilityLabel("下一个\(title)")
+        }
+        .buttonStyle(.plain)
+        .font(.caption.weight(.medium))
+        .foregroundColor(theme.canvasInk.opacity(0.88))
+        .background(Color(hex: theme.backgroundSecondaryHex).opacity(0.85), in: Capsule())
+        .overlay(Capsule().stroke(theme.canvasInk.opacity(0.11), lineWidth: 0.7))
+    }
+
+    private func responseActions(horizontalLabels: Bool) -> some View {
+        HStack(spacing: 0) {
+            messageAction(icon: "arrow.counterclockwise", title: "重新生成", inline: horizontalLabels, action: onRegenerate)
+            messageAction(icon: "text.append", title: "继续生成", inline: horizontalLabels, action: onContinue)
+            if allowPlayerTurn {
+                messageAction(icon: "wand.and.stars", title: "AI 替我发一轮", inline: horizontalLabels, action: onPlayerTurn)
+                    .accessibilityHint("自动发送一条玩家剧情，再让角色回应。不会发送输入框草稿。")
+            } else {
+                messageAction(icon: "pencil", title: "编辑", inline: horizontalLabels, action: onEdit)
+            }
+        }
+        .background(Color(hex: theme.backgroundSecondaryHex).opacity(0.88), in: Capsule())
+        .overlay(Capsule().stroke(theme.canvasInk.opacity(0.10), lineWidth: 0.7))
+    }
+
+    private func messageAction(icon: String, title: String, inline: Bool = true, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            let layout = inline ? AnyLayout(HStackLayout(spacing: 5)) : AnyLayout(VStackLayout(spacing: 3))
+            layout {
+                Image(systemName: icon).font(.system(size: 14, weight: .medium))
+                    .foregroundColor(accentColor)
+                Text(title).font(.caption.weight(.medium)).lineLimit(inline ? 1 : 2)
+            }
+            .foregroundColor(theme.canvasInk.opacity(0.88))
+            .padding(.horizontal, inline ? 10 : 6)
+            .padding(.vertical, inline ? 0 : 6)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(ScalePressButtonStyle())

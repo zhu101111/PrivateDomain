@@ -17,6 +17,14 @@ enum MainFullScreenRoute: Identifiable {
 struct MainTabView: View {
     @EnvironmentObject private var store: TavernStore
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var canvasStyle: ColorScheme {
+        guard !isAnyDrawerOpen, let id = activeSessionId,
+              let session = store.workspace.sessions.first(where: { $0.id == id }) else { return .dark }
+        return store.resolvedTheme(for: session).canvasIsLight ? .light : .dark
+    }
+
     @State private var showLeftDrawer: Bool = false
     @State private var showRightDrawer: Bool = false
     @State private var activeModalRoute: MainFullScreenRoute?
@@ -38,7 +46,7 @@ struct MainTabView: View {
             let drawerWidth = min(geo.size.width * 0.82, 326)
 
             ZStack {
-                TavoPalette.surfaceDark.ignoresSafeArea()
+                (canvasStyle == .light ? Color.white : TavoPalette.surfaceDark).ignoresSafeArea()
 
                 // Primary chat canvas with subtle physical scale-back when a drawer opens
                 Group {
@@ -52,15 +60,20 @@ struct MainTabView: View {
                     } else {
                         NavigationStack {
                             EmptyStateCard(
-                                icon: "sparkles",
-                                title: "私人邻域",
+                                icon: "moon.stars.fill",
+                                title: "开启新对话",
                                 subtitle: "选择一个角色开启对话，或把角色卡放入「文件 › 我的 iPhone › 私人邻域 › 角色卡」一键扫描导入。",
                                 actionTitle: "浏览角色库"
                             ) {
                                 activeModalRoute = .characters
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
+                            .background {
+                                Color.clear.overlay {
+                                    Image("MistHarbor").resizable().scaledToFill()
+                                        .overlay(TavoPalette.surfaceDark.opacity(0.62))
+                                }.clipped().ignoresSafeArea()
+                            }
                             .navigationTitle("私人邻域")
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar {
@@ -74,15 +87,14 @@ struct MainTabView: View {
                         }
                     }
                 }
-                .scaleEffect(isAnyDrawerOpen ? 0.96 : 1.0)
-                .clipShape(RoundedRectangle(cornerRadius: isAnyDrawerOpen ? 24 : 0, style: .continuous))
-                .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isAnyDrawerOpen)
+                .scaleEffect(isAnyDrawerOpen && !reduceMotion ? 0.97 : 1.0)
+                .accessibilityHidden(isAnyDrawerOpen)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 36, coordinateSpace: .local)
                         .onEnded { value in
                             let dx = value.translation.width
                             let dy = abs(value.translation.height)
-                            let screenWidth = UIScreen.main.bounds.width
+                            let screenWidth = geo.size.width
                             let startedAtLeftEdge = value.startLocation.x < 44
                             let startedAtRightEdge = value.startLocation.x > screenWidth - 44
                             guard abs(dx) > 64 && abs(dx) > dy * 2.0 else { return }
@@ -197,7 +209,7 @@ struct MainTabView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(canvasStyle)
         .fullScreenCover(item: $activeModalRoute) { route in
             switch route {
             case .apiConnections:
@@ -264,7 +276,7 @@ struct MainTabView: View {
 
     private func openLeftDrawer() {
         store.refreshPendingFolderCount()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
             showRightDrawer = false
             showLeftDrawer = true
         }
@@ -272,7 +284,7 @@ struct MainTabView: View {
     }
 
     private func openRightDrawer() {
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
             showLeftDrawer = false
             showRightDrawer = true
         }
@@ -280,7 +292,7 @@ struct MainTabView: View {
     }
 
     private func closeDrawers() {
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.88)) {
             showLeftDrawer = false
             showRightDrawer = false
         }
@@ -290,9 +302,9 @@ struct MainTabView: View {
 // MARK: - Left Drawer
 
 private enum LeftChatFilter: String, CaseIterable {
-    case all = "全部聊天"
-    case pinned = "置顶聊天"
-    case group = "群聊会话"
+    case all = "全部"
+    case pinned = "置顶"
+    case group = "群聊"
 }
 
 struct LeftDrawerView: View {
@@ -322,29 +334,51 @@ struct LeftDrawerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Editorial serif brand header
-            HStack(alignment: .center, spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(TavoPalette.champagne.opacity(0.14))
-                        .frame(width: 32, height: 32)
-                    Image(systemName: "moon.stars.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(TavoPalette.champagne)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("私人邻域")
-                        .font(.system(size: 20, weight: .semibold, design: .serif))
-                        .foregroundStyle(TavoPalette.brandTextGradient)
-                    Text("v2.0 · 本地私密酒馆")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(TavoPalette.textTertiary)
-                }
+            HStack(spacing: 10) {
+                Image(systemName: "moon.stars.fill")
+                    .font(.title2).foregroundColor(TavoPalette.lamplight)
+                Text("私人邻域")
+                    .font(.system(.title2, design: .serif, weight: .semibold))
+                    .foregroundColor(TavoPalette.textPrimary)
                 Spacer()
+                Menu {
+                    Button(action: onNewSingleChat) {
+                        Label("新建单人对话", systemImage: "plus.bubble")
+                    }
+                    Button(action: onNewGroupChat) {
+                        Label("新建多角色群聊", systemImage: "person.3")
+                    }
+                    Divider()
+                    Button(action: onImportHistory) {
+                        Label("导入聊天记录 (.jsonl)", systemImage: "square.and.arrow.down")
+                    }
+                    Button {
+                        _ = store.scanDedicatedFolders()
+                    } label: {
+                        Label("扫描「私人邻域」专属文件夹", systemImage: "folder.badge.gearshape")
+                    }
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundColor(TavoPalette.champagneInk)
+                        .frame(width: 36, height: 36)
+                        .background(TavoPalette.primaryGradient, in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("新建对话或导入")
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 16)
-            .padding(.bottom, 14)
+            .padding(.leading, 19).padding(.trailing, 12)
+            .padding(.top, 12).padding(.bottom, 18)
+            .background {
+                Color.clear.overlay {
+                    Image("MistHarbor").resizable().scaledToFill()
+                }
+                .clipped()
+                .overlay(LinearGradient(colors: [TavoPalette.drawerDark.opacity(0.3), TavoPalette.drawerDark],
+                                        startPoint: .top, endPoint: .bottom))
+                .ignoresSafeArea(edges: .top)
+            }
 
             // Quick notification banner when new files are dropped into Files › 私人邻域
             if store.pendingFolderImportCount > 0 {
@@ -381,73 +415,34 @@ struct LeftDrawerView: View {
                 .padding(.bottom, 10)
             }
 
-            // Filter & New chat bar
-            HStack {
-                Menu {
-                    ForEach(LeftChatFilter.allCases, id: \.self) { item in
-                        Button {
-                            filter = item
-                            Haptics.selection()
-                        } label: {
-                            HStack {
-                                Text(item.rawValue)
-                                if filter == item { Image(systemName: "checkmark") }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(filter.rawValue)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(TavoPalette.textSecondary)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(TavoPalette.textTertiary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(TavoPalette.cardDark)
-                    .clipShape(Capsule())
-                }
-
-                Spacer()
-
-                Menu {
-                    Button(action: onNewSingleChat) {
-                        Label("新建单人对话", systemImage: "plus.bubble")
-                    }
-                    Button(action: onNewGroupChat) {
-                        Label("新建多角色群聊", systemImage: "person.3")
-                    }
-                    Divider()
-                    Button(action: onImportHistory) {
-                        Label("导入聊天记录 (.jsonl)", systemImage: "square.and.arrow.down")
-                    }
+            HStack(spacing: 0) {
+                ForEach(LeftChatFilter.allCases, id: \.self) { item in
+                    let selected = filter == item
                     Button {
-                        _ = store.scanDedicatedFolders()
+                        filter = item
+                        Haptics.selection()
                     } label: {
-                        Label("扫描「私人邻域」专属文件夹", systemImage: "folder.badge.gearshape")
+                        Text(item.rawValue)
+                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                            .foregroundColor(selected ? TavoPalette.champagne : TavoPalette.textSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                if selected { Capsule().fill(TavoPalette.champagne).frame(width: 30, height: 3) }
+                            }
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(TavoPalette.champagne)
-                        .frame(width: 30, height: 30)
-                        .background(TavoPalette.cardDark)
-                        .clipShape(Circle())
-                        .overlay(Circle().stroke(TavoPalette.hairline, lineWidth: 0.6))
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
-
+            .padding(.horizontal, 12)
             Divider().overlay(TavoPalette.dividerDark)
 
             // Session list
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 6) {
                     if filteredSessions.isEmpty {
-                        Text("暂无会话")
+                        Text(filter == .all ? "点右上角新建对话" : "暂无\(filter.rawValue)会话")
                             .font(.caption)
                             .foregroundColor(TavoPalette.textTertiary)
                             .padding(.top, 42)
@@ -455,21 +450,16 @@ struct LeftDrawerView: View {
                         ForEach(filteredSessions) { session in
                             let isCurrent = store.currentActiveSessionId == session.id
                             let primaryChar = store.character(for: session.primaryCharacterId)
-                            HStack(spacing: 11) {
-                                // Subtle warm gold bar for active session
-                                Capsule()
-                                    .fill(isCurrent ? TavoPalette.champagne : Color.clear)
-                                    .frame(width: 3, height: 26)
-
+                            HStack(spacing: 0) {
                                 Button {
                                     onSelectSession(session.id)
                                 } label: {
                                     HStack(spacing: 10) {
                                         AvatarView(
-                                            fileName: primaryChar?.avatarFileName,
-                                            fallbackTitle: session.title,
-                                            size: 40,
-                                            shape: .rounded
+                                            fileName: primaryChar?.displayPortrait,
+                                            fallbackTitle: primaryChar?.displayName ?? session.title,
+                                            size: 46,
+                                            shape: .circle
                                         )
                                         VStack(alignment: .leading, spacing: 3) {
                                             HStack(spacing: 4) {
@@ -483,15 +473,17 @@ struct LeftDrawerView: View {
                                                     .foregroundColor(isCurrent ? TavoPalette.champagneSoft : TavoPalette.textPrimary)
                                                     .lineLimit(1)
                                             }
-                                            Text(session.lastPreviewText)
+                                            Text(session.lastPreviewText.trimmingCharacters(in: CharacterSet(charactersIn: "*_")))
                                                 .font(.caption)
                                                 .foregroundColor(TavoPalette.textSecondary)
                                                 .lineLimit(1)
                                         }
                                         Spacer(minLength: 4)
                                     }
+                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(ScalePressButtonStyle(scale: 0.986))
+                                .accessibilityAddTraits(isCurrent ? .isSelected : [])
 
                                 Menu {
                                     Button {
@@ -516,17 +508,18 @@ struct LeftDrawerView: View {
                                     Image(systemName: "ellipsis")
                                         .font(.caption)
                                         .foregroundColor(TavoPalette.textTertiary)
-                                        .frame(width: 26, height: 30)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                 }
+                                .accessibilityLabel("会话操作")
                             }
-                            .padding(.trailing, 8)
-                            .padding(.leading, 6)
-                            .padding(.vertical, 8)
-                            .background(isCurrent ? TavoPalette.cardDark : Color.clear)
+                            .padding(.leading, 11)
+                            .padding(.vertical, 10)
+                            .background(isCurrent ? TavoPalette.champagne.opacity(0.11) : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(isCurrent ? TavoPalette.hairline : Color.clear, lineWidth: 0.6)
+                                    .stroke(isCurrent ? TavoPalette.champagne.opacity(0.24) : Color.clear, lineWidth: 0.6)
                             )
                         }
                     }
@@ -539,13 +532,13 @@ struct LeftDrawerView: View {
 
             // Bottom 3 clean shortcuts
             HStack(spacing: 8) {
-                drawerBottomShortcut(icon: "link", title: "聊天 API") {
+                DrawerShortcut(icon: "cpu", title: "模型") {
                     onOpenRoute(.apiConnections)
                 }
-                drawerBottomShortcut(icon: "person.2", title: "角色") {
+                DrawerShortcut(icon: "person.2", title: "角色库") {
                     onOpenRoute(.characters)
                 }
-                drawerBottomShortcut(icon: "square.grid.2x2", title: "更多") {
+                DrawerShortcut(icon: "square.grid.2x2", title: "更多") {
                     onOpenRoute(.moreHub)
                 }
             }
@@ -555,27 +548,6 @@ struct LeftDrawerView: View {
         .chatLaunchSheet($pendingLaunch)
     }
 
-    private func drawerBottomShortcut(icon: String, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(TavoPalette.textPrimary)
-                Text(title)
-                    .font(.caption2.weight(.medium))
-                    .foregroundColor(TavoPalette.textSecondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(TavoPalette.cardDark)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(TavoPalette.hairline, lineWidth: 0.5)
-            )
-        }
-        .buttonStyle(ScalePressButtonStyle())
-    }
 }
 
 private struct DrawerPickCharacterSheet: View {
@@ -594,7 +566,7 @@ private struct DrawerPickCharacterSheet: View {
                     }
                 } label: {
                     HStack(spacing: 12) {
-                        AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 44, shape: .rounded)
+                        AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 44, shape: .rounded)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(card.displayName)
                                 .font(.headline)
@@ -671,7 +643,7 @@ private struct DrawerCreateGroupSheet: View {
                                 Haptics.selection()
                             } label: {
                                 HStack(spacing: 12) {
-                                    AvatarView(fileName: card.avatarFileName, fallbackTitle: card.displayName, size: 38, shape: .circle)
+                                    AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 38, shape: .circle)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(card.displayName)
                                             .foregroundColor(TavoPalette.textPrimary)

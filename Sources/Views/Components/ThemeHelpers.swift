@@ -30,21 +30,22 @@ extension Color {
 
 enum TavoPalette {
     // Midnight ocean surfaces and sea-glass accents
-    static let surfaceDark = Color(hex: "#081217")
-    static let drawerDark = Color(hex: "#0D1C23")
-    static let cardDark = Color(hex: "#14262E")
-    static let cardElevated = Color(hex: "#203841")
+    static let surfaceDark = Color(hex: "#09131F")
+    static let drawerDark = Color(hex: "#0E1B29")
+    static let cardDark = Color(hex: "#172737")
+    static let cardElevated = Color(hex: "#22394B")
     static let dividerDark = Color.white.opacity(0.07)
     static let hairline = Color.white.opacity(0.09)
 
-    static let champagne = Color(hex: "#81E4CB")
+    static let champagne = Color(hex: "#87E4CF")
     static let champagneSoft = Color(hex: "#B9F7E3")
     static let champagneInk = Color(hex: "#062522")
+    static let lamplight = Color(hex: "#FFD497")
     static let plumMuted = Color(hex: "#91A9CD")
 
     static let textPrimary = Color(hex: "#EDF7F6")
-    static let textSecondary = Color(hex: "#A3BAC0")
-    static let textTertiary = Color(hex: "#839EA7")
+    static let textSecondary = Color(hex: "#B3C5D4")
+    static let textTertiary = Color(hex: "#90A8BB")
 
     static let primaryGradient = LinearGradient(
         colors: [Color(hex: "#A5F5D9"), Color(hex: "#61CAD1")],
@@ -53,16 +54,56 @@ enum TavoPalette {
     )
 
     static let brandTextGradient = LinearGradient(
-        colors: [Color(hex: "#D4FFF1"), Color(hex: "#81E4CB")],
+        colors: [Color(hex: "#D4FFF1"), Color(hex: "#87E4CF")],
         startPoint: .leading,
         endPoint: .trailing
     )
 
     static let ambientCanvasGradient = LinearGradient(
-        colors: [Color(hex: "#081217"), Color(hex: "#122B34"), Color(hex: "#09151F")],
+        colors: [Color(hex: "#09131F"), Color(hex: "#102231"), Color(hex: "#0B1624")],
         startPoint: .top,
         endPoint: .bottom
     )
+}
+
+extension ChatTheme {
+    var showsHarbor: Bool {
+        isBuiltIn && name == "丝绒午夜" && backgroundImageFileName == nil && mix == nil
+    }
+
+    static func hasLightFill(_ color: String) -> Bool {
+        let hex = color.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        guard hex.count == 6 || hex.count == 8, let rgb = Int(hex.prefix(6), radix: 16) else { return false }
+        let luma = 299 * (rgb >> 16) + 587 * ((rgb >> 8) & 255) + 114 * (rgb & 255)
+        return luma >= 150_000
+    }
+
+    var canvasIsLight: Bool { Self.hasLightFill(backgroundHex) }
+    var canvasInk: Color { canvasIsLight ? Color(hex: "#20283B") : TavoPalette.textPrimary }
+    var canvasAccent: Color { Color(hex: accentHex) }
+}
+
+struct DrawerShortcut: View {
+    let icon: String
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(height: 21)
+                    .foregroundColor(TavoPalette.champagne)
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(TavoPalette.textPrimary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ScalePressButtonStyle())
+    }
 }
 
 struct ScalePressButtonStyle: ButtonStyle {

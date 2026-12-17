@@ -56,26 +56,7 @@ struct CharacterLibraryView: View {
         let recent = latestSoloChats()
         NavigationStack {
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text("\(results.count) 位角色")
-                            .font(.subheadline.weight(.medium)).monospacedDigit()
-                            .foregroundColor(TavoPalette.textSecondary)
-                        Spacer()
-                        Button {
-                            Haptics.selection()
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)) {
-                                compact.toggle()
-                            }
-                        } label: {
-                            Label(compact ? "大图" : "紧凑", systemImage: compact ? "square.grid.2x2" : "square.grid.3x3")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundColor(TavoPalette.champagne)
-                                .frame(minHeight: 44)
-                        }
-                        .buttonStyle(ScalePressButtonStyle())
-                    }
-                    .padding(.horizontal, 16)
+                VStack(alignment: .leading, spacing: 4) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(allTags, id: \.self) { tag in
@@ -84,61 +65,34 @@ struct CharacterLibraryView: View {
                                     selectedTag = tag
                                     Haptics.selection()
                                 } label: {
-                                    Text(tag)
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 13)
-                                        .padding(.vertical, 6)
-                                        .background(active ? TavoPalette.champagne : TavoPalette.cardDark)
-                                        .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.textSecondary)
-                                        .clipShape(Capsule())
-                                        .overlay(
-                                            Capsule().stroke(active ? Color.clear : TavoPalette.hairline, lineWidth: 0.5)
-                                        )
+                                    HStack(spacing: 4) {
+                                        if tag == "收藏" {
+                                            Image(systemName: "star.fill")
+                                                .font(.caption2)
+                                                .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.lamplight)
+                                        }
+                                        Text(tag).font(.subheadline.weight(active ? .semibold : .regular))
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 32)
+                                    .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.textSecondary)
+                                    .background(active ? TavoPalette.champagne : TavoPalette.cardDark, in: Capsule())
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(ScalePressButtonStyle())
+                                .accessibilityAddTraits(active ? .isSelected : [])
                             }
                         }
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
                     }
 
-                    // Dedicated folder one-tap import strip
-                    Button {
-                        _ = store.scanDedicatedFolders()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "folder.fill")
-                                .font(.subheadline)
-                                .foregroundColor(TavoPalette.champagne)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("扫描「文件 › 私人邻域 › 角色卡」")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundColor(TavoPalette.textPrimary)
-                                Text(store.pendingFolderImportCount > 0 ? "发现 \(store.pendingFolderImportCount) 个待导入新文件，点击立即同步" : "拖入 PNG / JSON / CHARX 后点此一键批量导入")
-                                    .font(.caption2)
-                                    .foregroundColor(TavoPalette.textSecondary)
-                            }
-                            Spacer()
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(TavoPalette.champagne)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .background(TavoPalette.cardDark)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(store.pendingFolderImportCount > 0 ? TavoPalette.champagne.opacity(0.45) : TavoPalette.hairline, lineWidth: 0.7)
-                        )
-                    }
-                    .buttonStyle(ScalePressButtonStyle())
-                    .padding(.horizontal, 14)
-
+                    libraryControls(count: results.count)
                     if results.isEmpty {
                         EmptyStateCard(
                             icon: "person.crop.rectangle.stack",
                             title: "还没有匹配的角色",
-                            subtitle: filtering ? "试试其他关键词，或清除搜索和标签。" : "点击右上角「新建」自建角色，或导入 JSON / PNG / CHARX 角色卡。",
+                            subtitle: filtering ? "试试其他关键词，或清除搜索和标签。" : "点击右上角「＋」新建角色，或导入 JSON / PNG / CHARX 角色卡。",
                             actionTitle: filtering ? "清除筛选" : "新建或导入角色"
                         ) {
                             if filtering {
@@ -184,12 +138,16 @@ struct CharacterLibraryView: View {
                         .padding(.horizontal, 14)
                     }
                 }
-                .padding(.vertical, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: 1060)
+                .frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索名字、标签或设定")
-            .navigationTitle("角色")
+            .navigationTitle("角色库")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(TavoPalette.surfaceDark, for: .navigationBar)
             .toolbar {
                 if let onDismiss = onDismiss {
                     ToolbarItem(placement: .navigationBarLeading) {
@@ -197,6 +155,7 @@ struct CharacterLibraryView: View {
                             Image(systemName: "chevron.left")
                                 .foregroundColor(TavoPalette.textPrimary)
                         }
+                        .accessibilityLabel("返回对话")
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -204,14 +163,13 @@ struct CharacterLibraryView: View {
                         showingCreateHub = true
                         Haptics.light()
                     } label: {
-                        Text("+ 新建")
-                            .font(.caption.weight(.bold))
+                        Image(systemName: "plus")
+                            .font(.body.weight(.semibold))
                             .foregroundColor(TavoPalette.champagneInk)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6)
-                            .background(TavoPalette.primaryGradient)
-                            .clipShape(Capsule())
+                            .frame(width: 30, height: 30)
+                            .background(TavoPalette.primaryGradient, in: Circle())
                     }
+                    .accessibilityLabel("新建或导入角色")
                     .buttonStyle(ScalePressButtonStyle())
                 }
             }
@@ -226,6 +184,38 @@ struct CharacterLibraryView: View {
                 store.refreshPendingFolderCount()
             }
         }
+    }
+
+    private func libraryControls(count: Int) -> some View {
+        let pending = store.pendingFolderImportCount
+        return HStack(spacing: 12) {
+            Text("\(count) 位角色")
+                .font(.subheadline.weight(.medium)).monospacedDigit()
+                .foregroundColor(TavoPalette.textSecondary)
+            Spacer(minLength: 0)
+            Button {
+                _ = store.scanDedicatedFolders()
+            } label: {
+                Label(pending > 0 ? "导入 \(pending) 项" : "扫描文件夹", systemImage: "folder")
+                    .foregroundColor(pending > 0 ? TavoPalette.champagne : TavoPalette.textSecondary)
+                    .frame(minHeight: 44)
+            }
+            .accessibilityHint("从文件 App 中的私人邻域文件夹导入角色卡等资源")
+            Rectangle().fill(TavoPalette.hairline).frame(width: 1, height: 14)
+            Button {
+                Haptics.selection()
+                withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)) {
+                    compact.toggle()
+                }
+            } label: {
+                Label(compact ? "大图" : "紧凑", systemImage: compact ? "square.grid.2x2" : "square.grid.3x3")
+                    .foregroundColor(TavoPalette.champagne)
+                    .frame(minHeight: 44)
+            }
+        }
+        .font(.footnote.weight(.medium))
+        .buttonStyle(ScalePressButtonStyle())
+        .padding(.horizontal, 16)
     }
 }
 
@@ -258,7 +248,7 @@ private struct TavoPortraitCharacterCard: View {
         PortraitTile(compact: compact) {
             ZStack(alignment: .bottom) {
                 AvatarView(
-                    fileName: card.avatarFileName,
+                    fileName: card.displayPortrait,
                     fallbackTitle: card.displayName,
                     size: compact ? 158 : 228,
                     shape: .rounded,
@@ -269,7 +259,11 @@ private struct TavoPortraitCharacterCard: View {
                 .allowsHitTesting(false)
 
                 LinearGradient(
-                    colors: [.clear, Color.black.opacity(0.22), Color.black.opacity(0.84)],
+                    stops: [
+                        .init(color: .clear, location: 0.32),
+                        .init(color: Color.black.opacity(0.14), location: 0.55),
+                        .init(color: Color(hex: "#030A13").opacity(0.94), location: 1)
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -278,11 +272,12 @@ private struct TavoPortraitCharacterCard: View {
                     HStack {
                         if card.isFavorite {
                             Image(systemName: "star.fill")
-                                .font(.system(size: 9))
-                                .foregroundColor(TavoPalette.champagne)
-                                .padding(5)
-                                .background(Color.black.opacity(0.5))
-                                .clipShape(Circle())
+                                .font(.system(size: compact ? 11 : 13, weight: .medium))
+                                .foregroundColor(TavoPalette.lamplight)
+                                .frame(width: 27, height: 27)
+                                .background(Color.black.opacity(0.45), in: Circle())
+                                .padding(.leading, 9)
+                                .accessibilityLabel("已收藏")
                         }
                         Spacer()
                         Menu {
@@ -306,31 +301,32 @@ private struct TavoPortraitCharacterCard: View {
                             }
                         } label: {
                             Image(systemName: "ellipsis")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(.white.opacity(0.9))
-                                .padding(6)
-                                .background(Color.black.opacity(0.45))
-                                .clipShape(Circle())
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 28, height: 28)
+                                .background(Color.black.opacity(0.45), in: Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("角色操作")
                     }
-                    .padding(7)
 
                     Spacer()
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text(card.displayName)
-                            .font(compact ? .caption.weight(.semibold) : .headline)
+                            .font(compact ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
                             .foregroundColor(.white)
                             .lineLimit(2)
-                        if let firstTag = card.tags.first {
-                            Text(firstTag)
-                                .font(.system(size: 9.5))
-                                .foregroundColor(TavoPalette.champagneSoft.opacity(0.82))
+                        if !card.tags.isEmpty {
+                            Text(card.tags.prefix(compact ? 1 : 2).joined(separator: "  ·  "))
+                                .font(compact ? .caption2 : .caption)
+                                .foregroundColor(.white.opacity(0.86))
                                 .lineLimit(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(compact ? 9 : 14)
+                    .padding(compact ? 9 : 13)
                 }
             }
         }
