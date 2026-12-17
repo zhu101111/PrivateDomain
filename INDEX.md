@@ -1,5 +1,7 @@
 # 私人邻域（PrivateDomain）项目索引
 
+2.15.0 在「更多 → 设置、备份与最近删除 → 思考动效」选择每轮随机、固定动效或圆润团子。支持实时预览、大小和速度调节。绘制代码来自 [ThinkingAnimations](https://github.com/chiziigam/thinking-animations/tree/9582dea9556c3437f18aa5686e8cdcf4309149d2)，MIT 许可见 Sources/ThinkingAnimations/ThinkingAnimations-MIT.txt。
+
 2.14.12 「正在整理思绪…」左侧使用圆润版追星连跳团子，开启减弱动态效果时显示静态团子。
 
 2.14.11 思考栏标题左侧显示眨眼的小团子，正文出现后隐藏。
@@ -31,7 +33,7 @@
 - **项目名称**：私人邻域（`PrivateDomain`）
 - **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
 - **最后更新**：2026-12-13
-- **当前版本**：`2.14.12` (Build `53`)
+- **当前版本**：`2.15.0` (Build `54`)
 - **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
 
 ## 目录与关键文件

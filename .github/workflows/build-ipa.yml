@@ -52,6 +52,19 @@ jobs:
             exit 1
           fi
 
+      - name: Collect simulator animation preview
+        run: |
+          preview=$(find "$HOME/Library/Developer/CoreSimulator/Devices" -name PrivateDomain-ThinkingCatalog.gif -type f -print -quit 2>/dev/null || true)
+          if [ -n "$preview" ]; then cp "$preview" PrivateDomain-ThinkingCatalog.gif; fi
+
+      - name: Upload animation preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThinkingCatalog
+          path: PrivateDomain-ThinkingCatalog.gif
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Build unsigned Release app for iOS
         run: |
           xcodebuild build \

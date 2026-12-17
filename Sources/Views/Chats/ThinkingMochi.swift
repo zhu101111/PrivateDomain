@@ -3,7 +3,8 @@ import SwiftUI
 struct ThinkingMochi: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scene
-    @ScaledMetric(relativeTo: .caption) private var size: CGFloat = 19
+    var size: CGFloat = 19
+    var speed: Double = 1
     @State private var start = Date()
 
     // The approved loop has 80 transparent frames, 40 milliseconds each.
@@ -25,8 +26,8 @@ struct ThinkingMochi: View {
             if reduceMotion || scene != .active {
                 frameImage(0)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 25)) { tick in
-                    frameImage(Self.index(at: tick.date.timeIntervalSince(start)))
+                TimelineView(.animation(minimumInterval: 1.0 / (25 * speed))) { tick in
+                    frameImage(Self.index(at: tick.date.timeIntervalSince(start) * speed))
                 }
             }
         }

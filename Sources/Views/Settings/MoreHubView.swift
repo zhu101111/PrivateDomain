@@ -255,6 +255,11 @@ struct AppSettingsSubView: View {
     var body: some View {
         List {
             Section("通用") {
+                NavigationLink {
+                    ThinkingEffectSettings()
+                } label: {
+                    Label("思考动效", systemImage: "sparkles")
+                }
                 Toggle("自动折叠 <think> 思考过程", isOn: $store.workspace.autoCollapseThinking)
                     .onChange(of: store.workspace.autoCollapseThinking) { _ in store.scheduleSave() }
                 Toggle("聊天顶栏显示模型与 Token 估算", isOn: $store.workspace.showTokenCounter)

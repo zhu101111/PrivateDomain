@@ -1,5 +1,7 @@
 # 私人邻域 (PrivateDomain)
 
+2.15.0 在「更多 → 设置、备份与最近删除 → 思考动效」选择每轮随机、固定动效或圆润团子。支持实时预览、大小和速度调节。绘制代码来自 [ThinkingAnimations](https://github.com/chiziigam/thinking-animations/tree/9582dea9556c3437f18aa5686e8cdcf4309149d2)，MIT 许可见 Sources/ThinkingAnimations/ThinkingAnimations-MIT.txt。
+
 2.14.12 「正在整理思绪…」左侧使用圆润版追星连跳团子，开启减弱动态效果时显示静态团子。
 
 2.14.9 等待回复时显示眨眼的小兔团子和思考泡泡，收到思考内容后浮现小爱心。

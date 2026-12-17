@@ -393,7 +393,7 @@ struct MessageBubbleView: View, Equatable {
             } label: {
                 HStack(spacing: 6) {
                     if waitingForStory {
-                        ThinkingMochi()
+                        ThinkingEffect(tint: accentColor)
                         Text("正在整理思绪…").font(.caption.weight(.medium))
                     } else {
                         Image(systemName: "sparkles").font(.caption2)
