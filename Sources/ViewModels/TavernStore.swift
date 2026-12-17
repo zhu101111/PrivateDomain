@@ -24,6 +24,21 @@ final class TavernStore: ObservableObject {
     @Published var workspace: TavernWorkspaceData
     @Published var isLoaded: Bool = false
     // A session can still be busy with the director after its story has finished.
+    private var storyPreviews: [UUID: StoryPreview] = [:]
+
+    func storyPreview(for id: UUID) -> StoryPreview { storyPreviews[id] ?? .idle }
+
+    private func savePreview(_ id: UUID) {
+        guard let preview = storyPreviews[id], preview.latest != nil,
+              let messageID = streamingMessageIDs[id],
+              let i = workspace.sessions.firstIndex(where: { $0.id == id }),
+              let j = workspace.sessions[i].messages.firstIndex(where: { $0.id == messageID }) else { return }
+        var message = workspace.sessions[i].messages[j]
+        preview.commit(to: &message)
+        workspace.sessions[i].messages[j] = message
+        scheduleSave()
+    }
+
     @Published private(set) var streamingMessageIDs: [UUID: UUID] = [:]
     @Published var isGeneratingSessionIds: Set<UUID> = [] {
         didSet {
@@ -1890,6 +1905,8 @@ final class TavernStore: ObservableObject {
         pendingPlayerTurns.remove(sessionId)
         generationTasks[sessionId]?.cancel()
         generationTasks[sessionId] = nil
+        savePreview(sessionId)
+        storyPreviews.removeValue(forKey: sessionId)?.finish()
         if streamingMessageIDs.removeValue(forKey: sessionId) != nil { scheduleSave() }
         isGeneratingSessionIds.remove(sessionId)
         autoContinueProgressBySession.removeValue(forKey: sessionId)
@@ -2335,6 +2352,8 @@ final class TavernStore: ObservableObject {
         lastEstimatedTokensBySession[sessionId] = assembled.estimatedPromptTokens
         lastHistoryCoverageBySession[sessionId] = (assembled.includedHistoryCount, assembled.totalHistoryCount)
         lastLoreCountBySession[sessionId] = assembled.triggeredLorebookCount
+        let preview = StoryPreview()
+        storyPreviews[sessionId] = preview
         streamingMessageIDs[sessionId] = targetMessageId
         isGeneratingSessionIds.insert(sessionId)
 
@@ -2469,47 +2488,25 @@ final class TavernStore: ObservableObject {
                             guard shouldFlushUI else { continue }
                             lastUIUpdateTime = now
 
-                            let extracted = RegexEngine.extractThinking(from: roundRawContent, externalReasoning: roundRawReasoning)
-                            let streamedBody = extracted.visibleContent
-                            let mergedVisible = (round == 1 && prefixBeforeRound.isEmpty)
-                                ? streamedBody
-                                : AutoContinueMerger.merge(existing: prefixBeforeRound, continuation: streamedBody)
-                            let mergedReasoning = [reasoningBeforeRound, extracted.thinking]
-                                .filter { !$0.isEmpty }
-                                .joined(separator: "\n\n")
-                            let mergedThought = [thoughtBeforeRound, extracted.privateThought]
-                                .filter { !$0.isEmpty }
-                                .joined(separator: RegexEngine.monologueBoundary)
-
-                            accumulatedVisible = mergedVisible
-                            accumulatedReasoning = mergedReasoning
-                            accumulatedPrivateThought = mergedThought
-
-                            if let liveSIdx = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
-                               let liveMIdx = self.workspace.sessions[liveSIdx].messages.firstIndex(where: { $0.id == targetMessageId }) {
-                                var reply = self.workspace.sessions[liveSIdx].messages[liveMIdx]
-                                reply.content = mergedVisible
-                                reply.reasoning = mergedReasoning
-                                reply.privateThought = mergedThought
-                                self.workspace.sessions[liveSIdx].messages[liveMIdx] = reply
-                                if !mergedVisible.isEmpty, now - lastCheckpoint >= 5 {
-                                    lastCheckpoint = now
-                                    self.scheduleSave()
-                                }
-                            }
-                            if targetMinChars > 0 {
-                                self.autoContinueProgressBySession[sessionId] = AutoContinueProgress(
-                                    currentRound: round,
-                                    maxRounds: totalRounds,
-                                    currentCharacters: currentCount + AutoContinueMerger.visibleCharacterCount(String(mergedVisible.dropFirst(prefixBeforeRound.count))),
-                                    targetCharacters: targetMinChars
-                                )
+                            let progress = targetMinChars > 0 ? AutoContinueProgress(
+                                currentRound: round, maxRounds: totalRounds,
+                                currentCharacters: currentCount, targetCharacters: targetMinChars
+                            ) : nil
+                            let frame = await StoryFrame.parse(roundRawContent, reasoning: roundRawReasoning,
+                                prefix: prefixBeforeRound, priorReasoning: reasoningBeforeRound,
+                                priorThought: thoughtBeforeRound, progress: progress)
+                            guard !Task.isCancelled else { return }
+                            preview.present(frame)
+                            if !frame.content.isEmpty, now - lastCheckpoint >= 5 {
+                                lastCheckpoint = now
+                                self.savePreview(sessionId)
                             }
                         }
 
                         guard !Task.isCancelled else { return }
                         // Final exact flush after stream ends so not a single trailing character is missed
-                        let finalExtracted = RegexEngine.extractThinking(from: roundRawContent, externalReasoning: roundRawReasoning)
+                        let finalExtracted = await StoryFrame.extract(roundRawContent, reasoning: roundRawReasoning)
+                        guard !Task.isCancelled else { return }
                         let storyBody = finalExtracted.visibleContent
                         guard !RegexEngine.storyDisplay(storyBody).isEmpty else {
                             if !retryForEmptyStory && candidateConnections.count == 1 && !finalExtracted.thinking.isEmpty {
@@ -2539,6 +2536,7 @@ final class TavernStore: ObservableObject {
                             reply.privateThought = finalMergedThought
                             self.workspace.sessions[liveSIdx].messages[liveMIdx] = reply
                         }
+                        preview.finish()
                         roundSucceeded = true
                         let lowerFR = roundFinishReason?.lowercased() ?? ""
                         if (lowerFR == "length" || lowerFR == "max_tokens") && targetMinChars <= 0 {
@@ -2547,6 +2545,8 @@ final class TavernStore: ObservableObject {
                         break
                     } catch {
                         guard !Task.isCancelled else { return }
+                        self.savePreview(sessionId)
+                        preview.finish()
                         if let i = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
                            self.workspace.sessions[i].preserveInterruptedReply(targetMessageId, prefix: prefixBeforeRound, raw: roundRawContent) {
                             keptPartial = true
@@ -2715,14 +2715,12 @@ final class TavernStore: ObservableObject {
                                     )
                                     do {
                                         var lastFlush: CFAbsoluteTime = 0
-                                        @MainActor func flushContinuation() {
-                                            let ext = RegexEngine.extractThinking(from: contRaw)
-                                            let combined = AutoContinueMerger.merge(existing: storyPrefix, continuation: ext.visibleContent)
-                                            if let sIdx3 = self.workspace.sessions.firstIndex(where: { $0.id == sessionId }),
-                                               let mIdx3 = self.workspace.sessions[sIdx3].messages.firstIndex(where: { $0.id == targetMessageId }),
-                                               self.workspace.sessions[sIdx3].messages[mIdx3].content != combined {
-                                                self.workspace.sessions[sIdx3].messages[mIdx3].content = combined
-                                            }
+                                        @MainActor func flushContinuation(_ raw: String) async {
+                                            let frame = await StoryFrame.parse(raw, reasoning: "", prefix: storyPrefix,
+                                                priorReasoning: accumulatedReasoning, priorThought: accumulatedPrivateThought,
+                                                progress: nil)
+                                            guard !Task.isCancelled else { return }
+                                            preview.present(frame)
                                         }
                                         for try await delta in contStream {
                                             if Task.isCancelled { break }
@@ -2731,13 +2729,25 @@ final class TavernStore: ObservableObject {
                                             let now = CFAbsoluteTimeGetCurrent()
                                             guard now - lastFlush >= 0.08 else { continue }
                                             lastFlush = now
-                                            flushContinuation()
+                                            await flushContinuation(contRaw)
+                                            if now - lastCheckpoint >= 5 {
+                                                lastCheckpoint = now
+                                                self.savePreview(sessionId)
+                                            }
                                         }
-                                        if !Task.isCancelled { flushContinuation() }
-                                        self.scheduleSave()
+                                        guard !Task.isCancelled else { return }
+                                        await flushContinuation(contRaw)
+                                        guard !Task.isCancelled else { return }
+                                        self.savePreview(sessionId)
+                                        preview.finish()
                                         break
                                     } catch {
-                                        if Task.isCancelled { break }
+                                        if Task.isCancelled { return }
+                                        if !contRaw.isEmpty {
+                                            self.savePreview(sessionId)
+                                            preview.finish()
+                                            break
+                                        }
                                     }
                                 }
                             }
@@ -2812,6 +2822,7 @@ final class TavernStore: ObservableObject {
                 self.streamingMessageIDs.removeValue(forKey: sessionId)
             }
             self.isGeneratingSessionIds.remove(sessionId)
+            self.storyPreviews.removeValue(forKey: sessionId)?.finish()
             self.autoContinueProgressBySession.removeValue(forKey: sessionId)
             self.directorStatusBySession.removeValue(forKey: sessionId)
             self.generationTasks[sessionId] = nil

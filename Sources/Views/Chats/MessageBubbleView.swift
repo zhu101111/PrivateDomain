@@ -4,7 +4,7 @@ import UIKit
 struct MessageBubbleView: View, Equatable {
     // Actions target the same stable session/message IDs. Only redraw changed bubble inputs.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        guard lhs.message == rhs.message, lhs.renderedDisplayContent == rhs.renderedDisplayContent,
+        guard lhs.preview === rhs.preview, lhs.message == rhs.message, lhs.renderedDisplayContent == rhs.renderedDisplayContent,
               lhs.avatarFileName == rhs.avatarFileName, lhs.theme == rhs.theme,
               lhs.fontScale == rhs.fontScale, lhs.useListStyle == rhs.useListStyle,
               lhs.enableRichHTMLRendering == rhs.enableRichHTMLRendering,
@@ -18,6 +18,7 @@ struct MessageBubbleView: View, Equatable {
             && lhs.isHighlighted == rhs.isHighlighted && lhs.allowPlayerTurn == rhs.allowPlayerTurn
     }
 
+    @ObservedObject var preview: StoryPreview
     let message: ChatMessage
     var renderedDisplayContent: String? = nil
     let avatarFileName: String?
@@ -60,7 +61,9 @@ struct MessageBubbleView: View, Equatable {
     @State private var dedicatedHTMLHeight: CGFloat? = nil
 
     private var isUser: Bool { message.role == .user }
-    private var displayedText: String { renderedDisplayContent ?? message.content }
+    private var currentReasoning: String { preview.latest?.reasoning ?? message.reasoning }
+    private var currentThought: String { preview.latest?.thought ?? message.privateThought }
+    private var displayedText: String { preview.latest == nil ? (renderedDisplayContent ?? message.content) : (preview.latest?.display ?? "") }
     private var resolvedFontSize: CGFloat { CGFloat(theme.fontSize) * fontScale }
     private var mainWebHeightCacheKey: String {
         "main#\(message.id.uuidString)#\(message.currentSwipeIndex)#\(displayedText.hashValue)#\(Int(resolvedFontSize * 10))"
@@ -145,11 +148,11 @@ struct MessageBubbleView: View, Equatable {
                 }
 
                 VStack(alignment: .leading, spacing: 9) {
-                    if !message.reasoning.isEmpty {
+                    if !currentReasoning.isEmpty {
                         thinkingSection
                     }
 
-                    if !message.privateThought.isEmpty {
+                    if !currentThought.isEmpty {
                         privateThoughtSection
                     }
 
@@ -167,10 +170,19 @@ struct MessageBubbleView: View, Equatable {
                                 .foregroundColor(textColor.opacity(0.68))
                         }
                     } else if isStreaming {
-                        Text(verbatim: displayedText)
-                            .font(.system(size: resolvedFontSize))
-                            .foregroundColor(textColor)
-                            .lineSpacing(theme.lineSpacing)
+                        VStack(alignment: .leading, spacing: theme.lineSpacing) {
+                            if let frame = preview.latest {
+                                ForEach(frame.paragraphs.indices, id: \.self) { i in
+                                    StableStoryBlock(text: frame.paragraphs[i]).equatable()
+                                }
+                                Text(verbatim: preview.text)
+                            } else {
+                                Text(verbatim: displayedText)
+                            }
+                        }
+                        .font(.system(size: resolvedFontSize))
+                        .foregroundColor(textColor)
+                        .lineSpacing(theme.lineSpacing)
                     } else if enableRichHTMLRendering && AutoContinueMerger.requiresRichHTMLRendering(displayedText) {
                         RichMessageWebView(
                             content: displayedText,
@@ -196,7 +208,7 @@ struct MessageBubbleView: View, Equatable {
                         markdownContentView(displayedText)
                     }
 
-                    if isGenerating && isLastAssistant, let progress = autoContinueProgress {
+                    if isGenerating && isLastAssistant, let progress = preview.latest?.progress ?? autoContinueProgress {
                         HStack(spacing: 6) {
                             ProgressView()
                                 .scaleEffect(0.65)
@@ -387,7 +399,7 @@ struct MessageBubbleView: View, Equatable {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles")
                         .font(.caption2)
-                    Text(showThinking ? "收起内心推演" : "查看思考过程（\(message.reasoning.count) 字）")
+                    Text(showThinking ? "收起内心推演" : "查看思考过程（\(currentReasoning.count) 字）")
                         .font(.caption.weight(.medium))
                     Spacer()
                     Image(systemName: showThinking ? "chevron.up" : "chevron.down")
@@ -402,7 +414,7 @@ struct MessageBubbleView: View, Equatable {
             .buttonStyle(.plain)
 
             if showThinking {
-                Text(RegexEngine.storyDisplay(message.reasoning, reasoning: true))
+                Text(RegexEngine.storyDisplay(currentReasoning, reasoning: true))
                     .font(.system(size: max(12.0, resolvedFontSize - 2)))
                     .foregroundColor(textColor.opacity(0.68))
                     .lineSpacing(4)
@@ -415,7 +427,7 @@ struct MessageBubbleView: View, Equatable {
     }
 
     private var privateThoughtSection: some View {
-        let blocks = RegexEngine.monologues(message.privateThought)
+        let blocks = RegexEngine.monologues(currentThought)
         return VStack(alignment: .leading, spacing: 6) {
             ForEach(blocks.indices, id: \.self) { index in
                 let open = expandedMonologues.contains(index)
@@ -582,4 +594,9 @@ private struct MessageThumbnailView: View {
             }
         }
     }
+}
+
+private struct StableStoryBlock: View, Equatable {
+    let text: String
+    var body: some View { Text(verbatim: text) }
 }
