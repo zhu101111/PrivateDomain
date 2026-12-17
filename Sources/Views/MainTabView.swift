@@ -295,7 +295,7 @@ private enum LeftChatFilter: String, CaseIterable {
     case group = "群聊会话"
 }
 
-private struct LeftDrawerView: View {
+struct LeftDrawerView: View {
     @EnvironmentObject private var store: TavernStore
     @State private var pendingLaunch: ChatLaunch?
     @State private var filter: LeftChatFilter = .all

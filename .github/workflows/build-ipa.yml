@@ -65,6 +65,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Collect demo screen previews
+        run: |
+          mkdir -p ui-previews
+          find "$HOME/Library/Developer/CoreSimulator/Devices" -name 'PrivateDomain-UI-*.png' -type f -exec cp {} ui-previews/ \;
+
+      - name: Upload demo screen previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: InterfacePreviews
+          path: ui-previews/*.png
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Build unsigned Release app for iOS
         run: |
           xcodebuild build \
