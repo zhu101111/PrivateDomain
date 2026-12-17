@@ -148,7 +148,7 @@ struct MessageBubbleView: View, Equatable {
                 }
 
                 VStack(alignment: .leading, spacing: 9) {
-                    if !currentReasoning.isEmpty {
+                    if waitingForStory || !currentReasoning.isEmpty {
                         thinkingSection
                     }
 
@@ -160,8 +160,8 @@ struct MessageBubbleView: View, Equatable {
                         imageStrip
                     }
 
-                    if displayedText.isEmpty && isStreaming {
-                        ThinkingMochi(tint: accentColor, hasReasoning: !currentReasoning.isEmpty || !currentThought.isEmpty)
+                    if waitingForStory {
+                        EmptyView()
                     } else if isStreaming {
                         VStack(alignment: .leading, spacing: theme.lineSpacing) {
                             if let frame = preview.latest {
@@ -381,6 +381,8 @@ struct MessageBubbleView: View, Equatable {
         }
     }
 
+    private var waitingForStory: Bool { isStreaming && displayedText.isEmpty }
+
     private var thinkingSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -390,13 +392,19 @@ struct MessageBubbleView: View, Equatable {
                 Haptics.selection()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.caption2)
-                    Text(showThinking ? "收起内心推演" : "查看思考过程（\(currentReasoning.count) 字）")
-                        .font(.caption.weight(.medium))
+                    if waitingForStory {
+                        ThinkingMochi()
+                        Text("正在整理思绪…").font(.caption.weight(.medium))
+                    } else {
+                        Image(systemName: "sparkles").font(.caption2)
+                        Text(showThinking ? "收起内心推演" : "查看思考过程（\(currentReasoning.count) 字）")
+                            .font(.caption.weight(.medium))
+                    }
                     Spacer()
-                    Image(systemName: showThinking ? "chevron.up" : "chevron.down")
-                        .font(.caption2)
+                    if !currentReasoning.isEmpty {
+                        Image(systemName: showThinking ? "chevron.up" : "chevron.down")
+                            .font(.caption2)
+                    }
                 }
                 .foregroundColor(accentColor.opacity(0.92))
                 .padding(.horizontal, 10)
@@ -405,8 +413,9 @@ struct MessageBubbleView: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
+            .disabled(currentReasoning.isEmpty)
 
-            if showThinking {
+            if showThinking && !currentReasoning.isEmpty {
                 Text(RegexEngine.storyDisplay(currentReasoning, reasoning: true))
                     .font(.system(size: max(12.0, resolvedFontSize - 2)))
                     .foregroundColor(textColor.opacity(0.68))
