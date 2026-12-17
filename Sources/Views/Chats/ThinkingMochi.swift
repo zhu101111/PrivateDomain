@@ -18,6 +18,8 @@ struct ThinkingMochi: View {
                 }
             }
             .frame(width: 62, height: 43)
+            .scaleEffect(0.8)
+            .frame(width: 50, height: 35)
             .accessibilityHidden(true)
             Text(hasReasoning ? "把思绪揉成团…" : "唔，让我想想…")
                 .font(.system(.footnote, design: .rounded).weight(.medium))
