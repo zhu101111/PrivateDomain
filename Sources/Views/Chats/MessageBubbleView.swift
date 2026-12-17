@@ -161,14 +161,7 @@ struct MessageBubbleView: View, Equatable {
                     }
 
                     if displayedText.isEmpty && isStreaming {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .scaleEffect(0.75)
-                                .tint(accentColor)
-                            Text("正在落笔构思…")
-                                .font(.footnote)
-                                .foregroundColor(textColor.opacity(0.68))
-                        }
+                        ThinkingConstellation(tint: accentColor, hasReasoning: !currentReasoning.isEmpty || !currentThought.isEmpty)
                     } else if isStreaming {
                         VStack(alignment: .leading, spacing: theme.lineSpacing) {
                             if let frame = preview.latest {
@@ -208,7 +201,7 @@ struct MessageBubbleView: View, Equatable {
                         markdownContentView(displayedText)
                     }
 
-                    if isGenerating && isLastAssistant, let progress = preview.latest?.progress ?? autoContinueProgress {
+                    if isGenerating && isLastAssistant && !(isStreaming && displayedText.isEmpty), let progress = preview.latest?.progress ?? autoContinueProgress {
                         HStack(spacing: 6) {
                             ProgressView()
                                 .scaleEffect(0.65)
