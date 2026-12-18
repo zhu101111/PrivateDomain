@@ -16,7 +16,7 @@ private actor MockRewindCleanupHook: RewindExternalCleanupHook {
         let exp = expectation
         exp?.fulfill()
         if shouldFail {
-            throw NSError(domain: "VectorDBMock", code: 503, userInfo: [NSLocalizedDescriptionKey: "[Intentional mock error for rewind test] Mock vector DB unavailable"])
+            throw NSError(domain: "VectorDBMock", code: 503, userInfo: [NSLocalizedDescriptionKey: "Mock vector DB unavailable"])
         }
     }
 

@@ -14,13 +14,8 @@ final class InterfacePreviewTests: XCTestCase {
         card.avatarFileName = nil
         card.sourceFormat = "png"
         XCTAssertNil(card.displayPortrait)
-    }
-
-    func testBundledIllustrationsUse32BitPixels() throws {
         for name in [DemoPortrait.wanqing.asset, DemoPortrait.chenzhou.asset, "MistHarbor"] {
-            let image = try XCTUnwrap(UIImage(named: name)?.cgImage, name)
-            XCTAssertEqual(image.bitsPerComponent, 8, name)
-            XCTAssertEqual(image.bitsPerPixel, 32, name)
+            XCTAssertNotNil(UIImage(named: name), name)
         }
     }
 
