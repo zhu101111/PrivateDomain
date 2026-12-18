@@ -19,6 +19,11 @@ final class InterfacePreviewTests: XCTestCase {
         }
     }
 
+    func testGreetingShowsNamesWithoutRunningStoryMacros() {
+        let text = GreetingPreview.text("*{{char}}推开门。*\n\n你好，{{user}}。{{roll::1d6}}", character: "苏晚晴", user: "旅人")
+        XCTAssertEqual(String(text.characters), "苏晚晴推开门。\n\n你好，旅人。{{roll::1d6}}")
+    }
+
     func testChatAppearanceFollowsTheme() throws {
         var midnight = try XCTUnwrap(SampleDataFactory.makeInitialWorkspace().themes.first)
         XCTAssertTrue(midnight.showsHarbor)

@@ -1,5 +1,16 @@
 import SwiftUI
 
+enum GreetingPreview {
+    /// A preview substitutes names only. Leave dice, random choices and variables for the real conversation.
+    static func text(_ source: String, character: String, user: String) -> AttributedString {
+        let preview = source
+            .replacingOccurrences(of: "{{user}}", with: user, options: .caseInsensitive)
+            .replacingOccurrences(of: "{{char}}", with: character, options: .caseInsensitive)
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: preview, options: options)) ?? AttributedString(preview)
+    }
+}
+
 struct CharacterDetailView: View {
     @EnvironmentObject private var store: TavernStore
     @Environment(\.dismiss) private var dismiss
@@ -197,18 +208,20 @@ struct CharacterDetailView: View {
                             selectedGreetingIndex = (safeIdx - 1 + greetings.count) % greetings.count
                             Haptics.selection()
                         } label: {
-                            Image(systemName: "chevron.left.circle")
+                            Image(systemName: "chevron.left.circle").frame(width: 44, height: 44)
                         }
+                        .accessibilityLabel("上一条开场白")
                         Button {
                             selectedGreetingIndex = (safeIdx + 1) % greetings.count
                             Haptics.selection()
                         } label: {
-                            Image(systemName: "chevron.right.circle")
+                            Image(systemName: "chevron.right.circle").frame(width: 44, height: 44)
                         }
+                        .accessibilityLabel("下一条开场白")
                     }
                 }
 
-                Text(greetings[safeIdx])
+                Text(GreetingPreview.text(greetings[safeIdx], character: card.displayName, user: store.resolvedPersona().name))
                     .font(.body)
                     .lineSpacing(5)
                     .foregroundColor(.primary)

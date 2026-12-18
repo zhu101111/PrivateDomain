@@ -49,6 +49,7 @@ struct ChatRoomView: View {
 
                         ScrollViewReader { proxy in
                             let totalBranchCount = branchMessages.count
+                            let openingOnly = totalBranchCount == 1 && branchMessages.first?.role == .assistant
                             let hiddenEarlierCount = max(0, totalBranchCount - visibleMessageLimit)
                             let visibleSlice = hiddenEarlierCount > 0 ? Array(branchMessages.suffix(visibleMessageLimit)) : branchMessages
 
@@ -179,9 +180,13 @@ struct ChatRoomView: View {
                             }
                             .scrollDismissesKeyboard(.interactively)
                             // Only scroll to bottom when the active leaf message ID actually changes (never when loading earlier history or scrolling up!)
-                            .onChange(of: branchMessages.last?.id) { _ in
+                            .onChange(of: branchMessages.last?.id) { leaf in
                                 DispatchQueue.main.async {
-                                    proxy.scrollTo("bottom_anchor", anchor: .bottom)
+                                    if openingOnly, let leaf {
+                                        proxy.scrollTo(leaf, anchor: .top)
+                                    } else {
+                                        proxy.scrollTo("bottom_anchor", anchor: .bottom)
+                                    }
                                 }
                             }
                             .onChange(of: highlightedMessageId) { targetId in
@@ -207,7 +212,8 @@ struct ChatRoomView: View {
                             }
                             .onAppear {
                                 store.ensureMVUInitialized(forSessionId: sessionId)
-                                proxy.scrollTo("bottom_anchor", anchor: .bottom)
+                                // Read a single opening from its first line. Resume longer histories at the latest turn.
+                                if !openingOnly { proxy.scrollTo("bottom_anchor", anchor: .bottom) }
                             }
                         }
 
@@ -316,7 +322,6 @@ struct ChatRoomView: View {
         }
     }
 
-    // Single airy frosted top bar — removes the double dark strips
     private func minimalTopBar(session: ChatSession, theme: ChatTheme, isGroup: Bool) -> some View {
         let tokens = store.lastEstimatedTokensBySession[sessionId] ?? 0
         let loreCount = store.lastLoreCountBySession[sessionId] ?? 0
@@ -377,7 +382,7 @@ struct ChatRoomView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color(hex: theme.backgroundHex).opacity(0.78).background(.ultraThinMaterial))
+        .background(Color(hex: theme.backgroundHex).ignoresSafeArea(edges: .top))
         .overlay(alignment: .bottom) {
             Rectangle().fill(theme.canvasInk.opacity(0.09)).frame(height: 0.5)
         }
@@ -738,7 +743,9 @@ private struct ChatFloatingComposerView: View {
                     }
                     .accessibilityLabel("图片、快捷短语和续写")
                 }
-                TextField(observing ? "仅发给导演…" : "输入消息…", text: observing ? $directorDraft : $inputText, axis: .vertical)
+                TextField("", text: observing ? $directorDraft : $inputText,
+                          prompt: Text(observing ? "仅发给导演…" : "输入消息…").foregroundColor(theme.inputInk.opacity(0.58)),
+                          axis: .vertical)
                     .id(observing ? -1 : composerResetToken)
                     .focused($isComposerFocused)
                     .lineLimit(1...5)
