@@ -112,7 +112,7 @@ final class StudioNotebookTests: XCTestCase {
         XCTAssertEqual(messages.last?["content"], "追问")
         let standalone = StudioResearch.messages("天气", mode: .search, instructions: "简单", after: [])
         XCTAssertEqual(standalone.count, 2)
-        XCTAssertEqual(standalone.first?["content"], "简单")
+        XCTAssertTrue(standalone.first?["content"]?.hasPrefix("简单\n\n[设备当前时间]") == true)
         XCTAssertFalse(standalone.description.contains("角色卡"))
     }
 

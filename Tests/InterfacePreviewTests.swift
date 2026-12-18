@@ -135,5 +135,9 @@ final class InterfacePreviewTests: XCTestCase {
         store.workspace.sessions.append(group)
         store.workspace.activeSessionId = group.id
         try await capture("group", MainTabView())
+        let groupIndex = try XCTUnwrap(store.workspace.sessions.firstIndex { $0.id == group.id })
+        store.workspace.sessions[groupIndex].deviceTimeEnabled = true
+        try await capture("group-clock", RightSessionDrawerView(sessionId: group.id, onCloseDrawer: {},
+            onJumpToMessage: { _ in }).frame(width: width).background(TavoPalette.drawerDark.ignoresSafeArea()))
     }
 }

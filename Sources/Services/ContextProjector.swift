@@ -210,6 +210,10 @@ enum ContextProjector {
 
         // Stage B: Dynamic Context (placed near the tail so static prefix cache stays warm!)
         var dynamicSections: [String] = []
+        if session.deviceTimeEnabled {
+            // Use the same instant as time macros, outside the cached prefix and stored transcript.
+            dynamicSections.append(DeviceTimeContext.prompt(at: macroCtx.referenceDate))
+        }
 
         if isGroup {
             let sceneName = targetState.currentScene

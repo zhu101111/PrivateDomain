@@ -25,8 +25,10 @@ final class StudioResearchTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual((json["tools"] as? [[String: String]])?.first?["type"], "deepseek_web_search")
         let messages = try XCTUnwrap(json["messages"] as? [[String: String]])
-        XCTAssertEqual(messages.count, 1)
-        XCTAssertEqual(messages.first?["content"], "请联网搜索，直接回答。\n今天的天气")
+        XCTAssertEqual(messages.count, 2)
+        XCTAssertEqual(messages.first?["role"], "system")
+        XCTAssertTrue(messages.first?["content"]?.contains("[设备当前时间]") == true)
+        XCTAssertEqual(messages.last?["content"], "请联网搜索，直接回答。\n今天的天气")
         XCTAssertNil(StudioItem.web("file:///private"))
     }
 
@@ -84,7 +86,7 @@ final class SearchTurnTests: XCTestCase {
     func testSearchContextOmitsUnfinishedAndOlderTurns() {
         let turns = (1...5).map { SearchTurn(id: UUID(), question: "问题\($0)", answer: "回答\($0)", complete: $0 != 5) }
         let messages = StudioResearch.messages("追问", mode: .search, instructions: "", after: turns)
-        XCTAssertEqual(messages.compactMap { $0["role"] }, ["user", "assistant", "user", "assistant", "user", "assistant", "user"])
+        XCTAssertEqual(messages.compactMap { $0["role"] }, ["system", "user", "assistant", "user", "assistant", "user", "assistant", "user"])
         let text = messages.compactMap { $0["content"] }.joined(separator: "\n")
         XCTAssertFalse(text.contains("问题1"))
         XCTAssertFalse(text.contains("问题5"))

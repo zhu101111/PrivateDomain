@@ -31,7 +31,8 @@ struct StudioResearch: Codable {
             请按“姓名：、设定：、性格：、情景：、开场白：、对话示例：、标签：、备注：”分行写，标签用逗号分隔。
             """ + (system.isEmpty ? "" : "\n\n" + system)
         }
-        if !system.isEmpty { result.append(["role": "system", "content": system]) }
+        let context = [system, DeviceTimeContext.prompt()].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        result.append(["role": "system", "content": context])
         // Store full replies locally. Only send bounded, completed pairs from this conversation.
         let limit = mode == .card ? 6000 : 2500
         for turn in turns.lazy.filter({ $0.complete }).suffix(mode.contextLimit) {

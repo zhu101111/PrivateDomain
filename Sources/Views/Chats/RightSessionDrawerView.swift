@@ -115,6 +115,8 @@ struct RightSessionDrawerView: View {
                                     drawerItemRow(icon: "slider.horizontal.3", title: "预设", value: preset.name) {
                                         activeSheet = .presetPicker
                                     }
+                                    hairlineInset
+                                    deviceTimeToggle(enabled: session.deviceTimeEnabled)
                                 }
                             }
 
@@ -256,6 +258,27 @@ struct RightSessionDrawerView: View {
                 }
             }
         }
+    }
+
+    private func deviceTimeToggle(enabled: Bool) -> some View {
+        Toggle(isOn: Binding(get: { enabled }, set: { value in
+            guard let index = sessionIndex else { return }
+            store.workspace.sessions[index].deviceTimeEnabled = value
+            store.scheduleSave(immediately: true)
+            Haptics.selection()
+        })) {
+            HStack(spacing: 10) {
+                Image(systemName: "clock")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(TavoPalette.champagne).frame(width: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("读取系统时间").font(.subheadline.weight(.medium)).foregroundColor(TavoPalette.textPrimary)
+                    Text("仅此对话向模型发送本地时间").font(.caption2).foregroundColor(TavoPalette.textSecondary)
+                }
+            }
+        }
+        .tint(TavoPalette.champagne)
+        .padding(.horizontal, 14).padding(.vertical, 9)
     }
 
     private var hairlineInset: some View {

@@ -527,6 +527,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var personaId: UUID?
     var themeId: UUID?
     private(set) var instantChat = false
+    var deviceTimeEnabled = false
     var attachedLorebookIds: [UUID]
     var attachedRegexIds: [UUID]?
     var longMemoryEnabled: Bool
@@ -689,6 +690,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.personaId = try c.decodeIfPresent(UUID.self, forKey: .personaId)
         self.themeId = try c.decodeIfPresent(UUID.self, forKey: .themeId)
         self.instantChat = try c.decodeIfPresent(Bool.self, forKey: .instantChat) ?? false
+        self.deviceTimeEnabled = try c.decodeIfPresent(Bool.self, forKey: .deviceTimeEnabled) ?? false
         self.attachedLorebookIds = try c.decodeIfPresent([UUID].self, forKey: .attachedLorebookIds) ?? []
         self.attachedRegexIds = try c.decodeIfPresent([UUID].self, forKey: .attachedRegexIds)
         self.longMemoryEnabled = try c.decodeIfPresent(Bool.self, forKey: .longMemoryEnabled) ?? true

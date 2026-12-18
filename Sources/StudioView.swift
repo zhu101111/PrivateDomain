@@ -214,7 +214,8 @@ struct WebSearchView: View {
                 }
                 Section {
                     Label("切换连接会新建对话，旧记录留在历史中。", systemImage: "arrow.left.arrow.right")
-                    Label("本机保留完整对话。追问会附带本对话最近 \(chat.mode.contextLimit) 轮已完成的问答，长内容会截短。", systemImage: "clock")
+                    Label("每次提问都会附带设备的日期、星期、时间和时区偏移。", systemImage: "clock")
+                    Label("本机保留完整对话。追问会附带本对话最近 \(chat.mode.contextLimit) 轮已完成的问答，长内容会截短。", systemImage: "bubble.left.and.bubble.right")
                 }.font(.footnote).foregroundStyle(.secondary)
             }
             .navigationTitle(chat.mode.title).navigationBarTitleDisplayMode(.inline)
