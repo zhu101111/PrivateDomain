@@ -97,7 +97,7 @@ struct RichMessageWebView: UIViewRepresentable {
     var messageSenderName: String = ""
     var heightCacheKey: String = ""
     var onStatDataWrite: ((String) -> Void)? = nil
-    @Binding var measuredHeight: CGFloat
+    let onHeightChange: (CGFloat) -> Void
 
     private static let sharedProcessPool = WKProcessPool()
     /// Keep `nil` (`about:blank`) so BOTH `http://` and `https://` card images load with zero Mixed Content blocking,
@@ -105,7 +105,7 @@ struct RichMessageWebView: UIViewRepresentable {
     private static let sandboxBaseURL: URL? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(measuredHeight: $measuredHeight, cacheKey: heightCacheKey, onStatDataWrite: onStatDataWrite)
+        Coordinator()
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -137,10 +137,11 @@ struct RichMessageWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        context.coordinator.cacheKey = heightCacheKey
-        context.coordinator.onStatDataWrite = onStatDataWrite
-        let signature = "\(content.hashValue)#\(textHex)#\(accentHex)#\(fontSize)#\(lineSpacing)#\(customCSS.hashValue)#\(chatVariables.hashValue)#\(messageFloorIndex)#\(messageSenderName)"
         let coordinator = context.coordinator
+        coordinator.cacheKey = heightCacheKey
+        coordinator.onHeightChange = onHeightChange
+        coordinator.onStatDataWrite = onStatDataWrite
+        let signature = "\(content.hashValue)#\(textHex)#\(accentHex)#\(fontSize)#\(lineSpacing)#\(customCSS.hashValue)#\(chatVariables.hashValue)#\(messageFloorIndex)#\(messageSenderName)"
         if coordinator.lastSignature == signature {
             guard coordinator.lastFloor != lastMessageFloorIndex else { return }
             coordinator.lastFloor = lastMessageFloorIndex
@@ -165,6 +166,9 @@ struct RichMessageWebView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.onHeightChange = nil
+        coordinator.onStatDataWrite = nil
+        uiView.stopLoading()
         let ucc = uiView.configuration.userContentController
         ucc.removeScriptMessageHandler(forName: "heightUpdate")
         ucc.removeScriptMessageHandler(forName: "variableWrite")
@@ -172,43 +176,29 @@ struct RichMessageWebView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        @Binding var measuredHeight: CGFloat
-        var cacheKey: String
+        var cacheKey = ""
+        var onHeightChange: ((CGFloat) -> Void)?
         var onStatDataWrite: ((String) -> Void)?
         var lastSignature: String = ""
         var lastFloor = -1
 
-        init(measuredHeight: Binding<CGFloat>, cacheKey: String, onStatDataWrite: ((String) -> Void)?) {
-            self._measuredHeight = measuredHeight
-            self.cacheKey = cacheKey
-            self.onStatDataWrite = onStatDataWrite
+        // WebKit delivers these on the main thread. Publish in order, even when the
+        // cache already contains this value. The cache cannot invalidate a SwiftUI frame.
+        func publishHeight(_ value: CGFloat) {
+            guard value.isFinite, value > 0, let onHeightChange else { return }
+            let height = max(24, min(value, 500000))
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { onHeightChange(height) }
+            if !cacheKey.isEmpty {
+                WebViewHeightCache.shared.setHeight(height, forKey: cacheKey)
+            }
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == "heightUpdate" {
-                let val: CGFloat
-                if let num = message.body as? NSNumber {
-                    val = CGFloat(num.doubleValue)
-                } else if let d = message.body as? Double {
-                    val = CGFloat(d)
-                } else {
-                    return
-                }
-                // Long stories with embedded status cards routinely exceed 14,000 points.
-                guard val.isFinite else { return }
-                let clamped = max(24, min(val, 500000))
-                if !cacheKey.isEmpty {
-                    WebViewHeightCache.shared.setHeight(clamped, forKey: cacheKey)
-                }
-                if abs(clamped - measuredHeight) > 2.0 {
-                    DispatchQueue.main.async {
-                        var tx = Transaction()
-                        tx.disablesAnimations = true
-                        withTransaction(tx) {
-                            self.measuredHeight = clamped
-                        }
-                    }
-                }
+                guard message.frameInfo.isMainFrame, let number = message.body as? NSNumber else { return }
+                publishHeight(CGFloat(number.doubleValue))
             } else if message.name == "variableWrite", let jsonStr = message.body as? String, !jsonStr.isEmpty {
                 DispatchQueue.main.async {
                     self.onStatDataWrite?(jsonStr)
@@ -244,7 +234,7 @@ struct RichMessageWebView: UIViewRepresentable {
           const msgFloorId = Number.isFinite(ctx.floorId) ? ctx.floorId : 0;
           const lastFloorId = Number.isFinite(ctx.lastFloorId) ? ctx.lastFloorId : msgFloorId;
           const senderName = ctx.senderName || '';
-          const iframeId = ctx.iframeId || null;
+          const iframeId = ctx.iframeId ?? null;
 
           function sendDiag(msg) {
             try {
@@ -1154,7 +1144,7 @@ struct RichMessageWebView: UIViewRepresentable {
           let lastReportedHeight = 0;
           function reportHeight() {
             const root = document.getElementById('root');
-            if (!root) return;
+            if (!root || !root.clientWidth) return;
             // Measure #root directly (NOT document.body.scrollHeight) so collapsing panels/iframes shrink cleanly!
             const h = Math.ceil(Math.max(root.getBoundingClientRect().height, root.offsetHeight));
             if (h === lastReportedHeight) return;
@@ -1236,7 +1226,7 @@ struct RichMessageWebView: UIViewRepresentable {
                 new MutationObserver(schedule).observe(doc.body, {childList:true, subtree:true, attributes:true, characterData:true});
                 doc.addEventListener('load', schedule, true);
                 doc.addEventListener('transitionend', schedule, true);
-                schedule();
+                fitFrame(frame);
               });
               frame.srcdoc = buildIframeSrcdoc(sandboxDocs[fid], fid);
             }

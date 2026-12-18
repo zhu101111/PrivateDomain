@@ -57,8 +57,12 @@ struct MessageBubbleView: View, Equatable {
     @State private var showThinking: Bool = false
     @State private var expandedMonologues: Set<Int> = []
     @State private var showVisualFacts: Bool = false
-    @State private var webViewHeight: CGFloat? = nil
-    @State private var dedicatedHTMLHeight: CGFloat? = nil
+    private struct CardHeight {
+        let key: String
+        let points: CGFloat
+    }
+    @State private var webViewHeight: CardHeight? = nil
+    @State private var dedicatedHTMLHeight: CardHeight? = nil
 
     private var isUser: Bool { message.role == .user }
     private var currentReasoning: String { preview.latest?.reasoning ?? message.reasoning }
@@ -71,15 +75,30 @@ struct MessageBubbleView: View, Equatable {
     private var dedicatedWebHeightCacheKey: String {
         "ded#\(message.id.uuidString)#\(message.currentSwipeIndex)#\(message.renderedHTML.hashValue)#\(Int(resolvedFontSize * 10))"
     }
-    private var effectiveMainWebHeight: CGFloat {
-        webViewHeight
-            ?? WebViewHeightCache.shared.height(forKey: mainWebHeightCacheKey)
-            ?? WebViewHeightCache.estimatedInitialHeight(for: displayedText, fontSize: resolvedFontSize, lineSpacing: CGFloat(theme.lineSpacing))
-    }
-    private var effectiveDedicatedWebHeight: CGFloat {
-        dedicatedHTMLHeight
-            ?? WebViewHeightCache.shared.height(forKey: dedicatedWebHeightCacheKey)
-            ?? WebViewHeightCache.estimatedInitialHeight(for: message.renderedHTML, fontSize: max(13, resolvedFontSize - 1), lineSpacing: CGFloat(theme.lineSpacing))
+    private func htmlCard(_ html: String, key: String, fontSize: CGFloat, measurement: Binding<CardHeight?>) -> some View {
+        let spacing = CGFloat(theme.lineSpacing)
+        let measured = measurement.wrappedValue
+        let height = (measured?.key == key ? measured?.points : nil)
+            ?? WebViewHeightCache.shared.height(forKey: key)
+            ?? WebViewHeightCache.estimatedInitialHeight(for: html, fontSize: fontSize, lineSpacing: spacing)
+        return RichMessageWebView(
+            content: html,
+            textHex: isUser ? theme.userTextHex : theme.assistantTextHex,
+            accentHex: theme.accentHex,
+            fontSize: fontSize,
+            lineSpacing: spacing,
+            customCSS: theme.customCSS,
+            chatVariables: chatVariables,
+            messageFloorIndex: messageFloorIndex,
+            lastMessageFloorIndex: lastMessageFloorIndex,
+            messageSenderName: message.senderName,
+            heightCacheKey: key,
+            onStatDataWrite: onStatDataWrite,
+            onHeightChange: { measurement.wrappedValue = CardHeight(key: key, points: $0) }
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .id(key)
     }
     private var bubbleColor: Color {
         Color(hex: isUser ? theme.userBubbleHex : theme.assistantBubbleHex)
@@ -203,26 +222,8 @@ struct MessageBubbleView: View, Equatable {
                         .foregroundColor(textColor)
                         .lineSpacing(theme.lineSpacing)
                     } else if enableRichHTMLRendering && AutoContinueMerger.requiresRichHTMLRendering(displayedText) {
-                        RichMessageWebView(
-                            content: displayedText,
-                            textHex: isUser ? theme.userTextHex : theme.assistantTextHex,
-                            accentHex: theme.accentHex,
-                            fontSize: resolvedFontSize,
-                            lineSpacing: CGFloat(theme.lineSpacing),
-                            customCSS: theme.customCSS,
-                            chatVariables: chatVariables,
-                            messageFloorIndex: messageFloorIndex,
-                            lastMessageFloorIndex: lastMessageFloorIndex,
-                            messageSenderName: message.senderName,
-                            heightCacheKey: mainWebHeightCacheKey,
-                            onStatDataWrite: onStatDataWrite,
-                            measuredHeight: Binding(
-                                get: { effectiveMainWebHeight },
-                                set: { webViewHeight = $0 }
-                            )
-                        )
-                        .frame(maxWidth: .infinity)
-                        .frame(height: effectiveMainWebHeight)
+                        htmlCard(displayedText, key: mainWebHeightCacheKey, fontSize: resolvedFontSize,
+                                 measurement: $webViewHeight)
                     } else {
                         markdownContentView(displayedText)
                     }
@@ -287,25 +288,8 @@ struct MessageBubbleView: View, Equatable {
                                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
 
-                            RichMessageWebView(
-                                content: message.renderedHTML,
-                                textHex: isUser ? theme.userTextHex : theme.assistantTextHex,
-                                accentHex: theme.accentHex,
-                                fontSize: max(13, resolvedFontSize - 1),
-                                lineSpacing: CGFloat(theme.lineSpacing),
-                                customCSS: theme.customCSS,
-                                chatVariables: chatVariables,
-                                messageFloorIndex: messageFloorIndex,
-                                lastMessageFloorIndex: lastMessageFloorIndex,
-                                messageSenderName: message.senderName,
-                                heightCacheKey: dedicatedWebHeightCacheKey,
-                                onStatDataWrite: onStatDataWrite,
-                                measuredHeight: Binding(
-                                    get: { effectiveDedicatedWebHeight },
-                                    set: { dedicatedHTMLHeight = $0 }
-                                )
-                            )
-                            .frame(height: effectiveDedicatedWebHeight)
+                            htmlCard(message.renderedHTML, key: dedicatedWebHeightCacheKey,
+                                     fontSize: max(13, resolvedFontSize - 1), measurement: $dedicatedHTMLHeight)
                         }
                         .padding(10)
                         .background(Color.black.opacity(0.22))
@@ -313,6 +297,7 @@ struct MessageBubbleView: View, Equatable {
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .stroke(accentColor.opacity(0.22), lineWidth: 0.6)
+                                .allowsHitTesting(false)
                         )
                     }
                 }
@@ -337,6 +322,7 @@ struct MessageBubbleView: View, Equatable {
                             isHighlighted ? accentColor : theme.canvasInk.opacity(isUser ? 0.10 : 0.08),
                             lineWidth: isHighlighted ? 1.8 : (parts == nil ? 0.65 : 0)
                         )
+                        .allowsHitTesting(false)
                 )
                 .contextMenu {
                     Button {
