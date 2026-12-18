@@ -134,6 +134,9 @@ struct ChatMediaSheet: View {
                 }
             }
             .onChange(of: job.busy) { busy in if busy { savedTo = []; inserted = false } }
+            .onChange(of: content) { _ in
+                if draft.kind == .speech { job.clear() }
+            }
             .onDisappear { job.clear() }
         }
     }
@@ -184,7 +187,7 @@ struct ChatMediaSheet: View {
             HStack {
                 Text("音色").fixedSize()
                 TextField(endpoint.voice.isEmpty ? "音色 ID 或路径" : endpoint.voice,
-                          text: Binding(get: { voice ?? endpoint.voice(for: character?.id) }, set: { voice = $0 }))
+                          text: Binding(get: { voice ?? endpoint.voice(for: character?.id) }, set: { job.clear(); voice = $0 }))
                     .textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.trailing)
             }
             if let card = character {
@@ -192,6 +195,7 @@ struct ChatMediaSheet: View {
                 let custom = endpoint.characterVoices[card.id.uuidString] != nil
                 if changed || custom {
                     Button(changed ? "记住此角色音色" : "恢复接口默认音色") {
+                        if !changed { job.clear() }
                         var updated = endpoint
                         updated.setVoice(changed ? resolved(endpoint).voice : "", for: card.id)
                         store.workspace.mediaServices.save(updated)
@@ -216,7 +220,7 @@ struct ChatMediaSheet: View {
                         Haptics.selection()
                     } catch { job.error = error.localizedDescription }
                 } label: {
-                    Label(inserted ? "已放在这条剧情下方" : "插入剧情 · 仅自己可见",
+                    Label(inserted ? "已放在这条剧情下方" : "插入剧情 · 不发给聊天模型",
                           systemImage: inserted ? "checkmark.circle.fill" : "photo.artframe")
                 }
                 .disabled(inserted)
@@ -261,9 +265,11 @@ struct SceneIllustration: View {
             if let image {
                 Button(action: open) {
                     Image(uiImage: image).resizable().scaledToFit()
+                        .frame(maxHeight: 288)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel("查看剧情插图")
             } else if loaded {
                 Text("找不到原图，可尝试恢复含媒体的备份。").font(.caption)

@@ -162,7 +162,7 @@ enum MediaClient {
         guard var raw = paths.lazy.compactMap({ field($0, in: object) }).first(where: { !$0.isEmpty }) else {
             throw MediaFailure("找不到媒体字段。请检查返回路径，异步任务 ID 不能直接播放或显示。")
         }
-        if raw.lowercased().hasPrefix("http"), let url = webURL(raw) { return .link(url) }
+        if raw.prefix(4).lowercased() == "http", let url = webURL(raw) { return .link(url) }
         if raw.hasPrefix("data:"), let comma = raw.firstIndex(of: ",") {
             raw = String(raw[raw.index(after: comma)...])
         }
@@ -226,8 +226,9 @@ enum MediaClient {
         throw MediaFailure("等待生成结果超时。请先查看服务端任务记录，避免重复计费。")
     }
 
-    static func generate(_ endpoint: MediaEndpoint, input: String) async throws -> Data {
-        let output = try await result(endpoint, input: input, fetch: download, wait: {
+    static func generate(_ endpoint: MediaEndpoint, input: String,
+                         fetch: (URLRequest) async throws -> Data = download) async throws -> Data {
+        let output = try await result(endpoint, input: input, fetch: fetch, wait: {
             try await Task.sleep(nanoseconds: 2_000_000_000)
         })
         try Task.checkCancellation()
@@ -238,7 +239,7 @@ enum MediaClient {
             guard !endpoint.url.lowercased().trimmingCharacters(in: .whitespaces).hasPrefix("https:") || url.scheme?.lowercased() == "https" else {
                 throw MediaFailure("HTTPS 接口返回了未加密的下载地址。")
             }
-            media = try await download(URLRequest(url: url, timeoutInterval: 120))
+            media = try await fetch(URLRequest(url: url, timeoutInterval: 120))
         }
         try Task.checkCancellation()
         return endpoint.kind == .image ? try imageData(media) : media

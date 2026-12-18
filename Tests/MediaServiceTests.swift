@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import AVFoundation
 @testable import PrivateDomain
 
 final class MediaServiceTests: XCTestCase {
@@ -170,6 +171,54 @@ final class MediaServiceTests: XCTestCase {
             }, wait: { throw CancellationError() })
             XCTFail("Expected cancellation")
         } catch is CancellationError { XCTAssertEqual(calls, 1) }
+    }
+
+    func testSpeechDownloadDoesNotForwardKeysAndDecodesAsWAV() async throws {
+        // A tenth of a second of 8 kHz mono PCM silence.
+        var wav = Data("RIFF".utf8)
+        wav.append(contentsOf: [0x64, 0x06, 0, 0])
+        wav.append(Data("WAVEfmt ".utf8))
+        wav.append(contentsOf: [16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0])
+        wav.append(Data("data".utf8))
+        wav.append(contentsOf: [0x40, 0x06, 0, 0])
+        wav.append(Data(repeating: 0, count: 1600))
+        var service = MediaTemplate.siliconFlow.make(.speech)
+        service.key = "private-fixture"
+        service.headers = #"{"X-API-Key":"{{key}}","Authorization":"Bearer {{key}}"}"#
+        var calls = 0
+        let data = try await MediaClient.generate(service, input: "海边") { request in
+            calls += 1
+            if calls == 1 {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), "private-fixture")
+                return Data(#"{"audio_url":"https://cdn.example.org/clip.wav"}"#.utf8)
+            }
+            XCTAssertEqual(request.url?.host, "cdn.example.org")
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-API-Key"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(request.httpBody)
+            return wav
+        }
+        XCTAssertEqual(calls, 2)
+        let player = try AVAudioPlayer(data: data)
+        XCTAssertEqual(player.duration, 0.1, accuracy: 0.01)
+    }
+
+    func testCloudImageServiceToPreviewAndNoInsecureDownload() async throws {
+        let service = MediaTemplate.siliconFlow.make(.image)
+        let sample = try XCTUnwrap(UIImage(named: "MistHarbor")?.jpegData(compressionQuality: 0.75))
+        let result = try await MediaClient.generate(service, input: "港口") { request in
+            if request.url?.host == "cdn.example.org" { return sample }
+            return Data(#"{"images":[{"url":"https://cdn.example.org/scene.jpg"}]}"#.utf8)
+        }
+        XCTAssertNotNil(UIImage(data: result))
+        var count = 0
+        do {
+            _ = try await MediaClient.generate(service, input: "港口") { _ in
+                count += 1
+                return Data(#"{"images":[{"url":"http://cdn.example.org/scene.jpg"}]}"#.utf8)
+            }
+            XCTFail("Expected insecure URL rejection")
+        } catch is MediaFailure { XCTAssertEqual(count, 1) }
     }
 
     func testSceneUsesVisualFactsAndSpeechExcludesHiddenContent() {

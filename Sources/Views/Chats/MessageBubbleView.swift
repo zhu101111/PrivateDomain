@@ -161,7 +161,34 @@ struct MessageBubbleView: View, Equatable {
                 Spacer(minLength: 2)
                 candidatePicker
             }
+            if isLastAssistant, !isGenerating, !isStreaming, !displayedText.isEmpty, let onMedia {
+                Spacer(minLength: 0)
+                ViewThatFits(in: .horizontal) {
+                    mediaButtons(onMedia).fixedSize()
+                    mediaButtons(onMedia).labelStyle(.iconOnly).fixedSize()
+                    Color.clear.frame(width: 0, height: 0)
+                }
+                .layoutPriority(-1)
+            }
         }
+    }
+
+    private func mediaButtons(_ open: @escaping (MediaKind, String) -> Void) -> some View {
+        HStack(spacing: 6) {
+            Button { open(.speech, displayedText) } label: {
+                Label("朗读", systemImage: "speaker.wave.2")
+                    .padding(.horizontal, 9).frame(minWidth: 36, minHeight: 32)
+                    .background(accentColor.opacity(0.08), in: Capsule())
+            }
+            Button { open(.image, displayedText) } label: {
+                Label("配图", systemImage: "photo.artframe")
+                    .padding(.horizontal, 9).frame(minWidth: 36, minHeight: 32)
+                    .background(accentColor.opacity(0.08), in: Capsule())
+            }
+        }
+        .font(.caption.weight(.medium))
+        .foregroundColor(accentColor)
+        .buttonStyle(ScalePressButtonStyle())
     }
 
     var body: some View {

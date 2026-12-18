@@ -109,6 +109,8 @@ struct MediaRunSection: View {
                         .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Color(hex: "#126C61"))
+                .foregroundColor(.white)
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if job.audioReady {
