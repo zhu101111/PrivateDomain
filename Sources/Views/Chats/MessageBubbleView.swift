@@ -53,6 +53,8 @@ struct MessageBubbleView: View, Equatable {
     let onDelete: () -> Void
     let onPreviewImages: ([String], Int) -> Void
     var onStatDataWrite: ((String) -> Void)? = nil
+    var onMedia: ((MediaKind, String) -> Void)? = nil
+    var onRemoveScene: ((String) -> Void)? = nil
 
     @State private var showThinking: Bool = false
     @State private var expandedMonologues: Set<Int> = []
@@ -300,6 +302,12 @@ struct MessageBubbleView: View, Equatable {
                                 .allowsHitTesting(false)
                         )
                     }
+                    if let file = message.sceneFiles.first {
+                        SceneIllustration(file: file, count: message.sceneFiles.count,
+                                          open: { onPreviewImages(message.sceneFiles, 0) },
+                                          remove: { onRemoveScene?(file) })
+                            .id(file)
+                    }
                 }
                 .padding(.horizontal, parts == nil ? (storyLayout ? 17 : 14) : 0)
                 .padding(.vertical, parts == nil ? (storyLayout ? 15 : 10) : 0)
@@ -330,6 +338,16 @@ struct MessageBubbleView: View, Equatable {
                         Haptics.selection()
                     } label: {
                         Label("复制文本", systemImage: "doc.on.doc")
+                    }
+                    if let onMedia, !isStreaming, !displayedText.isEmpty {
+                        if message.role == .assistant {
+                            Button { onMedia(.speech, displayedText) } label: {
+                                Label("朗读回复", systemImage: "speaker.wave.2")
+                            }
+                        }
+                        Button { onMedia(.image, displayedText) } label: {
+                            Label("给这条剧情配图", systemImage: "photo.artframe")
+                        }
                     }
                     Button(action: onEdit) {
                         Label("编辑此消息", systemImage: "pencil")

@@ -35,6 +35,12 @@ struct BackupStorageView: View {
 
             Section("完整数据备份（含角色、聊天、世界书、预设、正则、主题与图片）") {
                 Toggle("备份中包含 API 密钥", isOn: $includeAPIKeysInBackup)
+                if !store.workspace.mediaServices.endpoints.isEmpty {
+                    Text(includeAPIKeysInBackup
+                         ? "备份会包含语音和生图接口的地址、密钥、请求模板与角色音色，请妥善保管。"
+                         : "已排除语音和生图配置及角色音色，避免自定义参数中含有密钥。已保存的剧情素材仍会备份。")
+                        .font(.caption).foregroundColor(.secondary)
+                }
 
                 Button {
                     do {

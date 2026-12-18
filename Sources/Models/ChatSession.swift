@@ -212,6 +212,9 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     var revisedUserTurn: Bool? = nil
     var promptContentOverride: String?
     var imageFileNames: [String]
+    // Reader-only scene art belongs to a specific candidate. Only imageFileNames goes to the model.
+    var sceneArt: [String: [String]] = [:]
+    var sceneFiles: [String] { sceneArt[String(currentSwipeIndex)] ?? [] }
     var createdAt: Date
     var isHiddenFromPrompt: Bool
 
@@ -332,6 +335,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         self.promptContentOverride = try c.decodeIfPresent(String.self, forKey: .promptContentOverride)
 
         self.imageFileNames = try c.decodeIfPresent([String].self, forKey: .imageFileNames) ?? []
+        self.sceneArt = try c.decodeIfPresent([String: [String]].self, forKey: .sceneArt) ?? [:]
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.isHiddenFromPrompt = try c.decodeIfPresent(Bool.self, forKey: .isHiddenFromPrompt) ?? false
     }
@@ -348,6 +352,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
                 privateThoughtSwipes = [""]
                 renderedHTMLSwipes = [""]
                 stateDigestSwipes = [""]
+                sceneArt = [:]
                 stateSnapshotSwipes = [nil]
                 currentSwipeIndex = 0
             } else {

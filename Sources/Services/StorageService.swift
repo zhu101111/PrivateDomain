@@ -269,9 +269,12 @@ final class StorageService: @unchecked Sendable {
     func exportBackupData(workspace: TavernWorkspaceData, includeAPIKeys: Bool) throws -> Data {
         var sanitized = workspace
         if !includeAPIKeys {
+            // Custom URLs, headers and JSON templates can all contain literal credentials.
+            sanitized.mediaServices = MediaServices()
             sanitized.apiConnections = sanitized.apiConnections.map { conn in
                 var copy = conn
                 copy.apiKey = ""
+                copy.customHeaders = [:]
                 return copy
             }
         }
@@ -343,6 +346,7 @@ final class StorageService: @unchecked Sendable {
         for session in workspace.sessions + workspace.deletedSessions {
             for msg in session.messages {
                 for img in msg.imageFileNames { set.insert(img) }
+                for files in msg.sceneArt.values { set.formUnion(files) }
             }
         }
         return set

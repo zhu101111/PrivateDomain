@@ -17,6 +17,7 @@ struct ChatRoomView: View {
     let onOpenRightDrawer: () -> Void
 
     @State private var editingMessage: ChatMessage?
+    @State private var mediaDraft: MediaDraft?
     @State private var editingDraft: String = ""
     @State private var pendingRewind: PendingRewindRequest?
     @State private var previewGallery: (files: [String], index: Int)?
@@ -165,6 +166,13 @@ struct ChatRoomView: View {
                                             },
                                             onStatDataWrite: { statJSON in
                                                 store.applyInteractiveStatDataWrite(in: sessionId, messageId: msg.id, statDataJSON: statJSON)
+                                            },
+                                            onMedia: { kind, text in
+                                                mediaDraft = kind == .image ? .scene(msg, displayed: text)
+                                                    : MediaDraft(kind: .speech, text: MediaDraft.visibleText(text), characterID: speakerCard?.id)
+                                            },
+                                            onRemoveScene: { file in
+                                                store.removeScene(file, sessionID: sessionId, target: SceneTarget(msg))
                                             }
                                         )
                                         .equatable()
@@ -243,11 +251,13 @@ struct ChatRoomView: View {
                             theme: theme,
                             isGenerating: isGenerating,
                             canContinueLast: branchMessages.last?.role == .assistant,
-                            groupSession: isGroup ? session : nil
+                            groupSession: isGroup ? session : nil,
+                            mediaDraft: $mediaDraft
                         )
                         .id(sessionId)
                     }
                 }
+                .onChange(of: sessionId) { _ in mediaDraft = nil }
                 .confirmationDialog(
                     pendingRewind?.deleteTarget == true ? "删除并回溯至此楼层之前？" : "回溯至此楼层并清空后续？",
                     isPresented: Binding(
@@ -548,6 +558,7 @@ private struct ChatFloatingComposerView: View {
     let isGenerating: Bool
     let canContinueLast: Bool
     let groupSession: ChatSession?
+    @Binding var mediaDraft: MediaDraft?
     @State private var directorDraft = ""
     @State private var nextPerspective: Bool?
     private var observing: Bool { nextPerspective ?? (groupSession?.observing == true) }
@@ -707,6 +718,12 @@ private struct ChatFloatingComposerView: View {
             HStack(alignment: .bottom, spacing: 0) {
                 if !observing {
                     Menu {
+                        Button {
+                            isComposerFocused = false
+                            mediaDraft = sceneDraft()
+                        } label: {
+                            Label("生成剧情插图", systemImage: "photo.artframe")
+                        }
                         if !studioCards.isEmpty {
                             Button { showStudioGallery = true } label: {
                                 Label("角色剧情素材", systemImage: "photo.stack")
@@ -837,6 +854,11 @@ private struct ChatFloatingComposerView: View {
             .frame(maxWidth: 740)
         }
         .sheet(isPresented: $showCognition) { CognitionSheet(sessionId: sessionId).environmentObject(store) }
+        .sheet(item: $mediaDraft) { draft in
+            ChatMediaSheet(sessionID: sessionId, draft: draft, attach: observing ? nil : { data in
+                pendingImageData.append(data)
+            })
+        }
         .sheet(isPresented: $showStudioGallery) {
             StudioGallery(cards: studioCards) { data in pendingImageData.append(data) }
         }
@@ -854,5 +876,16 @@ private struct ChatFloatingComposerView: View {
                 selectedPhotoItems = []
             }
         }
+    }
+
+    private func sceneDraft() -> MediaDraft {
+        guard let room = store.workspace.sessions.first(where: { $0.id == sessionId }),
+              let last = room.activeBranchMessages().last(where: { $0.role == .assistant && $0.cognition == nil }),
+              last.id != store.streamingMessageIDs[sessionId] else {
+            return MediaDraft(kind: .image, text: inputText, characterID: groupSession?.primaryCharacterId)
+        }
+        var draft = MediaDraft.scene(last, displayed: store.renderedDisplayContent(for: last, in: room))
+        if !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.text = inputText }
+        return draft
     }
 }

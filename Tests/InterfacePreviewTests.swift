@@ -129,6 +129,18 @@ final class InterfacePreviewTests: XCTestCase {
             onJumpToMessage: { _ in }).frame(width: width).background(TavoPalette.drawerDark.ignoresSafeArea()))
         store.workspace.activeSessionId = instant.id
         try await capture("instant", MainTabView())
+        store.workspace.mediaServices.save(MediaTemplate.siliconFlow.make(.speech))
+        store.workspace.mediaServices.save(MediaTemplate.local.make(.speech))
+        store.workspace.mediaServices.save(MediaTemplate.siliconFlow.make(.image))
+        try await capture("media-services", NavigationStack { APIConnectionListView(mediaKind: .speech) })
+        try await capture("media-custom", MediaEndpointEditor(MediaTemplate.custom.make(.image)))
+        try await capture("media-voice", ChatMediaSheet(sessionID: instant.id,
+            draft: MediaDraft(kind: .speech, text: reply.content, characterID: reply.speakerCharacterId), attach: nil))
+        try await capture("media-prompt", ChatMediaSheet(sessionID: instant.id,
+            draft: MediaDraft.scene(reply, displayed: "夜雾笼罩着旧码头，远处几盏灯把倒影投在平静的海面上。"), attach: nil))
+        let harbor = try XCTUnwrap(UIImage(named: "MistHarbor")?.jpegData(compressionQuality: 0.78))
+        try store.addScene(harbor, sessionID: instant.id, target: SceneTarget(reply))
+        try await capture("media-scene", MainTabView())
         let group = ChatSession(title: "雨夜的星灯酒馆", characterIds: store.workspace.characters.map(\.id),
                                 isGroupChat: true, messages: sample.messages,
                                 themeId: store.workspace.themes[1].id)

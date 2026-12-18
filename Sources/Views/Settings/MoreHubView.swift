@@ -13,7 +13,7 @@ struct MoreHubView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     if store.pendingFolderImportCount > 0 { DedicatedFolderCard() }
                     section("对话", tint: TavoPalette.champagne) {
-                        navRow(icon: "cpu", title: "模型与服务", detail: store.resolvedAPIDisplayLabel()) {
+                        navRow(icon: "cpu", title: "模型与服务", detail: "聊天 · 语音 · 生图") {
                             APIConnectionListView()
                         }
                         hairline
@@ -371,6 +371,7 @@ private struct GlobalUsageStatsView: View {
                 statRow("累计互动字数", "\(totalChars) 字")
                 statRow("世界书 / 预设 / 正则", "\(store.workspace.lorebooks.count) / \(store.workspace.presets.count) / \(store.workspace.regexScripts.count)")
                 statRow("聊天 API / 智能路由", "\(store.workspace.apiConnections.count) / \(store.workspace.apiRoutes.count)")
+                statRow("语音 API / 生图 API", "\(store.workspace.mediaServices.items(.speech).count) / \(store.workspace.mediaServices.items(.image).count)")
                 statRow("专属文件夹文件数", "\(store.storageStats.dropFolderFileCount) 个")
             }
         }

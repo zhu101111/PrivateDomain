@@ -1,5 +1,7 @@
 # 私人邻域（PrivateDomain）项目索引
 
+2.19.0 在「更多 → 模型与服务」加入语音和生图。长按回复朗读，按接口和角色保存音色。场景插图按消息候选独立存放，仅供阅读，可另存到角色剧情素材。接口模板见 `Sources/Models/MediaEndpoint.swift`，请求和结果解析见 `Sources/Services/MediaClient.swift`，入口见 `ChatMediaSheet.swift`、`MediaEndpointEditor.swift`。回归测试在 `Tests/MediaServiceTests.swift`。
+
 2.18.2 修复聊天 HTML 首次测量后仍停在预估高度的问题。正文和独立场景卡片共用高度更新逻辑，按消息候选与内容隔离。修复首个内嵌文档编号丢失。`Tests/HTMLCardTests.swift` 覆盖滑出屏幕再返回、点击详情和手动折叠。
 
 2.18.1 联网制卡和联网搜索每轮自动附带手机本地日期、星期、时分秒与 UTC 偏移，始终开启。单聊和群聊在右侧栏用「读取系统时间」单独设置，默认关闭，旧会话升级后也默认关闭。共用 `Sources/Services/DeviceTimeContext.swift`，不写入对话记录，不改动角色静态提示词与剧情时间。
@@ -43,7 +45,7 @@
 - **项目名称**：私人邻域（`PrivateDomain`）
 - **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
 - **最后更新**：2026-12-18
-- **当前版本**：`2.18.2` (Build `60`)
+- **当前版本**：`2.19.0` (Build `61`)
 - **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
 
 ## 目录与关键文件

@@ -6,6 +6,12 @@ struct APIConnectionListView: View {
     @State private var showingCreateMenu: Bool = false
     @State private var editingConnection: APIConnection?
     @State private var editingRoute: APIRoute?
+    @State private var mediaKind: MediaKind?
+    @State private var editingMedia: MediaEndpoint?
+
+    init(mediaKind: MediaKind? = nil) {
+        _mediaKind = State(initialValue: mediaKind)
+    }
 
     private var filteredConnections: [APIConnection] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -15,8 +21,8 @@ struct APIConnectionListView: View {
         }
     }
 
-    var body: some View {
-        List {
+    @ViewBuilder private var chatSections: some View {
+        Group {
             Section("快捷模板") {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -145,13 +151,37 @@ struct APIConnectionListView: View {
                 }
             }
         }
-        .searchable(text: $searchText, prompt: "搜索聊天 API")
-        .navigationTitle("聊天 API")
+    }
+
+    var body: some View {
+        List {
+            Picker("接口类型", selection: $mediaKind) {
+                Text("聊天").tag(nil as MediaKind?)
+                ForEach(MediaKind.allCases, id: \.self) { kind in
+                    Text(kind.title).tag(Optional(kind))
+                }
+            }
+            .pickerStyle(.segmented)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            if let kind = mediaKind {
+                MediaSettingsList(kind: kind, query: searchText, editing: $editingMedia)
+            } else {
+                chatSections
+            }
+        }
+        .onChange(of: mediaKind) { _ in searchText = "" }
+        .searchable(text: $searchText, prompt: "搜索接口名或模型")
+        .navigationTitle("模型与服务")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
-                    showingCreateMenu = true
+                    if let kind = mediaKind {
+                        editingMedia = MediaTemplate.custom.make(kind)
+                    } else {
+                        showingCreateMenu = true
+                    }
                     Haptics.light()
                 } label: {
                     Text("+ 新建")
@@ -183,6 +213,9 @@ struct APIConnectionListView: View {
         }
         .sheet(item: $editingRoute) { route in
             APIRouteEditorSheet(route: route)
+        }
+        .sheet(item: $editingMedia) { item in
+            MediaEndpointEditor(item)
         }
     }
 

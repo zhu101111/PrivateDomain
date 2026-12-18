@@ -48,6 +48,8 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>连接你在局域网中配置的聊天、语音或生图服务。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>需要向您的相册保存角色卡 PNG 图片与聊天导出图片。</string>
 	<key>NSPhotoLibraryUsageDescription</key>

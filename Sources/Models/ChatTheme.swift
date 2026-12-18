@@ -228,6 +228,7 @@ struct SessionDefaultsConfig: Codable, Hashable, Sendable {
 
 struct TavernWorkspaceData: Codable, Sendable {
     var studio = StudioNotebook()
+    var mediaServices = MediaServices()
     var schemaVersion: Int
     var characters: [CharacterCard]
     var sessions: [ChatSession]
@@ -309,6 +310,7 @@ struct TavernWorkspaceData: Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         self.studio = try c.decodeIfPresent(StudioNotebook.self, forKey: .studio) ?? StudioNotebook()
+        self.mediaServices = try c.decodeIfPresent(MediaServices.self, forKey: .mediaServices) ?? MediaServices()
         self.characters = try c.decodeIfPresent([CharacterCard].self, forKey: .characters) ?? []
         self.sessions = try c.decodeIfPresent([ChatSession].self, forKey: .sessions) ?? []
         self.lorebooks = try c.decodeIfPresent([Lorebook].self, forKey: .lorebooks) ?? []
