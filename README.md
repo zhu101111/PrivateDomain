@@ -14,6 +14,10 @@
 
 #### 自定义接口
 
+**选择生图模型**。在「更多 → 模型与服务 → 生图」打开接口，或在聊天配图页点「生图模型」。选择页会使用此接口的请求头和密钥拉取模型列表，不提交生图请求。也可刷新、搜索全部模型或输入完整模型 ID。接口编辑页需点「保存」，聊天页会直接记住选择。混合列表根据名称和类型提示可能的生图模型，不保证账号有使用权限。
+
+默认从生图地址推导 `/v1/models` 或对应的代理前缀。列表地址不同时，展开选择页中的地址栏，填写同源的完整 GET 地址。接口不提供列表时可手填。自定义模板优先替换 `{{model}}`，没有变量时仅在主动选择后附加 `model` 字段。SD WebUI 使用 `/sdapi/v1/sd-models` 查询 checkpoint，并用单次请求的 `override_settings.sd_model_checkpoint` 指定。
+
 可选[硅基流动语音](https://docs.siliconflow.cn/docs/api/audio-speech-post)和[生图](https://docs.siliconflow.cn/docs/api/images-generations-post)、OpenAI 兼容 HTTP、[GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS/blob/main/api_v2.py)、[SD WebUI](https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/API)或从空白模板开始。模型与音色以当前服务商提供的名称为准。局域网接口需替换示例 IP，GPT-SoVITS 的音色填服务器能读取的参考音频路径。
 
 1. 填完整 HTTP(S) 地址。请求头用 JSON 对象，例如 `{"X-API-Key":"{{key}}"}`。建议使用 HTTPS，未填密钥会跳过引用密钥变量的请求头。

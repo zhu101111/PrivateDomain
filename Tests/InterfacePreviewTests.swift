@@ -133,7 +133,14 @@ final class InterfacePreviewTests: XCTestCase {
         store.workspace.mediaServices.save(MediaTemplate.local.make(.speech))
         store.workspace.mediaServices.save(MediaTemplate.siliconFlow.make(.image))
         try await capture("media-services", NavigationStack { APIConnectionListView(mediaKind: .speech) })
-        try await capture("media-custom", MediaEndpointEditor(MediaTemplate.custom.make(.image)))
+        var customImage = MediaTemplate.custom.make(.image)
+        customImage.url = "https://example.org/v1/images/generations"
+        customImage.key = "demo-key"
+        try await capture("media-custom", MediaEndpointEditor(customImage))
+        customImage.chooseImageModel("studio-image-v2")
+        try await capture("image-models", ImageModelPicker(endpoint: customImage, fetch: { _ in
+            Data(#"{"data":[{"id":"chat-demo"},{"id":"studio-image-v2"},{"id":"demo/landscape","type":"text-to-image"},{"id":"voice-demo"},{"id":"studio-image-fast"}]}"#.utf8)
+        }, save: { _ in }))
         try await capture("media-voice", ChatMediaSheet(sessionID: instant.id,
             draft: MediaDraft(kind: .speech, text: reply.content, characterID: reply.speakerCharacterId), attach: nil))
         try await capture("media-prompt", ChatMediaSheet(sessionID: instant.id,

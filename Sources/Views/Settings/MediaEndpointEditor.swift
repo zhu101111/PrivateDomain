@@ -25,7 +25,7 @@ struct MediaSettingsList: View {
                                           : [Color(hex: "#8660D3"), Color(hex: "#BE5687")], size: 38)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(endpoint.name).font(.headline).foregroundColor(.primary)
-                            Text(endpoint.model.isEmpty ? (URL(string: endpoint.url)?.host ?? "自定义接口") : endpoint.model)
+                            Text(endpoint.activeModel.isEmpty ? (URL(string: endpoint.url)?.host ?? "自定义接口") : endpoint.activeModel)
                                 .font(.caption).foregroundColor(.secondary).lineLimit(1)
                         }
                         Spacer()
@@ -117,7 +117,12 @@ struct MediaEndpointEditor: View {
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("API Key（无鉴权时留空）", text: $endpoint.key)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    if endpoint.usesModel { parameter("模型", "模型 ID", $endpoint.model) }
+                    if endpoint.kind == .image {
+                        ImageModelRow(endpoint: endpoint) { endpoint = $0 }
+                            .disabled(job.busy)
+                    } else if endpoint.usesModel {
+                        parameter("模型", "模型 ID", $endpoint.model)
+                    }
                     if endpoint.kind == .speech && endpoint.usesVoice {
                         parameter("默认音色", "名称、ID 或服务端路径", $endpoint.voice)
                     } else if endpoint.kind == .image && endpoint.usesSize {
@@ -168,6 +173,9 @@ struct MediaEndpointEditor: View {
                 ToolbarItem(placement: .navigationBarTrailing) { Button("保存", action: save).fontWeight(.semibold) }
             }
             .onChange(of: endpoint) { _ in validationError = nil; job.clear() }
+            .onChange(of: endpoint.url) { _ in endpoint.imageModels = [] }
+            .onChange(of: endpoint.key) { _ in endpoint.imageModels = [] }
+            .onChange(of: endpoint.headers) { _ in endpoint.imageModels = [] }
             .onChange(of: sample) { _ in job.clear() }
             .onDisappear { job.clear() }
         }

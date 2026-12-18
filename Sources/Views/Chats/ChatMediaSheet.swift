@@ -153,8 +153,15 @@ struct ChatMediaSheet: View {
                 }
             }
             .disabled(job.busy)
+            if service.kind == .image {
+                ImageModelRow(endpoint: service) { updated in
+                    store.workspace.mediaServices.save(updated)
+                    store.scheduleSave(immediately: true)
+                }
+                .disabled(job.busy)
+            }
         } footer: {
-            Text([URL(string: service.url)?.host, service.usesModel ? service.model : nil]
+            Text([URL(string: service.url)?.host, service.kind == .speech && service.usesModel ? service.model : nil]
                 .compactMap { $0 }.joined(separator: " · "))
         }
     }

@@ -121,6 +121,9 @@ struct MediaEndpoint: Identifiable, Codable, Equatable, Sendable {
     var url = ""
     var key = ""
     var model = ""
+    var modelListURL = ""
+    var imageModels: [ImageModelOption] = []
+    var explicitImageModel = false
     var voice = ""
     var size = "1024x1024"
     var method: Method = .post
@@ -144,6 +147,20 @@ struct MediaEndpoint: Identifiable, Codable, Equatable, Sendable {
     var usesVoice: Bool { parameters.contains("{{voice}}") || url.contains("{{voice}}") }
     var usesSize: Bool { parameters.contains("{{size}}") }
     var usesModel: Bool { parameters.contains("{{model}}") || url.contains("{{model}}") }
+    var activeModel: String {
+        usesModel || (kind == .image && explicitImageModel) ? model.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    }
+    var isWebUI: Bool {
+        guard kind == .image, let path = URLComponents(string: url.trimmingCharacters(in: .whitespacesAndNewlines))?.path else { return false }
+        let normalized = path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return normalized.hasSuffix("sdapi/v1/txt2img") || normalized.hasSuffix("sdapi/v1/img2img")
+    }
+
+    mutating func chooseImageModel(_ id: String) {
+        guard kind == .image else { return }
+        model = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        explicitImageModel = !model.isEmpty
+    }
 }
 
 extension MediaEndpoint {
@@ -154,6 +171,9 @@ extension MediaEndpoint {
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
         key = try c.decodeIfPresent(String.self, forKey: .key) ?? ""
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        modelListURL = try c.decodeIfPresent(String.self, forKey: .modelListURL) ?? ""
+        imageModels = try c.decodeIfPresent([ImageModelOption].self, forKey: .imageModels) ?? []
+        explicitImageModel = try c.decodeIfPresent(Bool.self, forKey: .explicitImageModel) ?? false
         voice = try c.decodeIfPresent(String.self, forKey: .voice) ?? ""
         size = try c.decodeIfPresent(String.self, forKey: .size) ?? "1024x1024"
         method = try c.decodeIfPresent(Method.self, forKey: .method) ?? .post

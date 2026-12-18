@@ -55,10 +55,6 @@ enum MediaClient {
               let parameters = try? JSONSerialization.jsonObject(with: Data(endpoint.parameters.utf8)) as? [String: Any] else {
             throw MediaFailure("请求参数必须是 JSON 对象，并含有 {{text}} 或 {{prompt}}。")
         }
-        let headersText = endpoint.headers.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let headers = try? JSONDecoder().decode([String: String].self, from: Data((headersText.isEmpty ? "{}" : headersText).utf8)) else {
-            throw MediaFailure("请求头请填写 JSON 对象，每一项的值都要加双引号。")
-        }
         // Decode first so user input is escaped once and cannot change the JSON structure.
         func substitute(_ value: Any) -> Any {
             if let string = value as? String { return expand(string, with: values) }
@@ -66,7 +62,18 @@ enum MediaClient {
             if let object = value as? [String: Any] { return object.mapValues(substitute) }
             return value
         }
-        let fields = parameters.mapValues(substitute)
+        var fields = parameters.mapValues(substitute)
+        // Do not change a legacy template unless the user explicitly selected a model.
+        if endpoint.kind == .image && !endpoint.usesModel && !endpoint.activeModel.isEmpty {
+            if endpoint.isWebUI {
+                var overrides = fields["override_settings"] as? [String: Any] ?? [:]
+                overrides["sd_model_checkpoint"] = endpoint.activeModel
+                fields["override_settings"] = overrides
+                fields["override_settings_restore_afterwards"] = true
+            } else {
+                fields["model"] = endpoint.activeModel
+            }
+        }
         var body: Data?
         if endpoint.method == .get || endpoint.method == .form {
             var items: [URLQueryItem] = []
@@ -99,6 +106,18 @@ enum MediaClient {
             let type = endpoint.method == .form ? "application/x-www-form-urlencoded" : "application/json"
             request.setValue(type, forHTTPHeaderField: "Content-Type")
         }
+        try addHeaders(endpoint, to: &request)
+        if !endpoint.pollURL.isEmpty {
+            _ = try pollRequest(endpoint, original: request, id: "sample")
+        }
+        return request
+    }
+
+    static func addHeaders(_ endpoint: MediaEndpoint, to request: inout URLRequest) throws {
+        let headersText = endpoint.headers.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let headers = try? JSONDecoder().decode([String: String].self, from: Data((headersText.isEmpty ? "{}" : headersText).utf8)) else {
+            throw MediaFailure("请求头请填写 JSON 对象，每一项的值都要加双引号。")
+        }
         let key = endpoint.key.trimmingCharacters(in: .whitespacesAndNewlines)
         for (name, template) in headers {
             if key.isEmpty && template.contains("{{key}}") { continue }
@@ -110,10 +129,6 @@ enum MediaClient {
             }
             request.setValue(value, forHTTPHeaderField: name)
         }
-        if !endpoint.pollURL.isEmpty {
-            _ = try pollRequest(endpoint, original: request, id: "sample")
-        }
-        return request
     }
 
     private static func expand(_ template: String, with fields: [String: String]) -> String {
@@ -128,7 +143,7 @@ enum MediaClient {
         return result + rest
     }
 
-    private static func webURL(_ raw: String) -> URL? {
+    static func webURL(_ raw: String) -> URL? {
         guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil, url.fragment == nil else { return nil }
@@ -245,7 +260,7 @@ enum MediaClient {
         return endpoint.kind == .image ? try imageData(media) : media
     }
 
-    private static func download(_ request: URLRequest) async throws -> Data {
+    static func download(_ request: URLRequest) async throws -> Data {
         let (file, response) = try await session.download(for: request)
         defer { try? FileManager.default.removeItem(at: file) }
         guard let http = response as? HTTPURLResponse else { throw MediaFailure("未收到 HTTP 响应。") }
