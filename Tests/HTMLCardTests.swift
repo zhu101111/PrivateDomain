@@ -64,6 +64,37 @@ final class HTMLCardTests: XCTestCase {
         XCTFail("Card stayed at \(web.bounds.height) pt, expected \(range)")
     }
 
+    @MainActor private func capture(_ window: UIWindow, web: WKWebView, expanded: Bool) async throws {
+        // The HTML process can still be presenting the previous frame when UIKit has
+        // already resized the view. Wait for a paint after the viewport catches up.
+        let height = expanded ? 412 : 324
+        _ = try await web.evaluateJavaScript("""
+        window.cardPainted = false;
+        requestAnimationFrame(() => requestAnimationFrame(() => { window.cardPainted = true; }));
+        true
+        """)
+        var painted = false
+        for _ in 0..<100 {
+            let ready = try await web.evaluateJavaScript("window.cardPainted && Math.abs(innerHeight - \(height)) <= 1")
+            painted = ready as? Bool == true
+            if painted { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(painted, "WebKit did not update its viewport after the native resize")
+        let target = expanded ? "note" : "toggle"
+        let y = expanded ? 370 : 275
+        let visible = try await web.evaluateJavaScript("document.elementFromPoint(innerWidth/2, \(y))?.id || ''")
+        XCTAssertEqual(visible as? String, target)
+        XCTAssertEqual(web.bounds.height, CGFloat(height), accuracy: 1)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let png = UIGraphicsImageRenderer(bounds: window.bounds, format: format).pngData { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let name = expanded ? "html-card-expanded" : "html-card"
+        try png.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("PrivateDomain-UI-\(name).png"))
+    }
+
     @MainActor func testSceneCardAfterScrollingAwayDuringLoad() async throws {
         let html = """
         <div style="background:#112633;color:#ffe1a6;border-radius:12px;overflow:hidden;text-align:center">
@@ -94,7 +125,6 @@ final class HTMLCardTests: XCTestCase {
         try await Task.sleep(nanoseconds: 100_000_000)
         scroll.setContentOffset(start, animated: false)
         try await waitForHeight(web, 323...325)
-
         let point = web.convert(CGPoint(x: web.bounds.midX, y: 275), to: window)
         let hit = try XCTUnwrap(window.hitTest(point, with: nil))
         XCTAssertTrue(hit.isDescendant(of: web) || hit === web, "The bubble intercepted the button")
@@ -102,15 +132,11 @@ final class HTMLCardTests: XCTestCase {
         let hidden = try await web.evaluateJavaScript(toggle)
         XCTAssertEqual(hidden as? Bool, false)
         try await waitForHeight(web, 411...413)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 2
-        let png = UIGraphicsImageRenderer(bounds: window.bounds, format: format).pngData { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }
-        try png.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("PrivateDomain-UI-html-card.png"))
+        try await capture(window, web: web, expanded: true)
         let closed = try await web.evaluateJavaScript(toggle)
         XCTAssertEqual(closed as? Bool, true)
         try await waitForHeight(web, 323...325)
+        try await capture(window, web: web, expanded: false)
     }
 
     @MainActor func testFirstFrameCanShrinkAndReopen() async throws {
