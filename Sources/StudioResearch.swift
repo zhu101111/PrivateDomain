@@ -19,7 +19,32 @@ struct StudioResearch: Codable {
         }
     }
 
-    static func request(_ conn: APIConnection, model: String, prompt: String, deepSeekTools: Bool? = nil) throws -> URLRequest {
+    static func messages(_ prompt: String, mode: StudioMode, instructions: String,
+                         after turns: [SearchTurn]) -> [[String: String]] {
+        var result: [[String: String]] = []
+        var system = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        if mode == .card {
+            system = """
+            你是角色卡创作助手。结合本次对话迭代同一张卡，不确定作品或版本时先询问。
+            联网核对原作资料，标明存在争议和原创补充的内容。没有来源时不要声称查证过。
+            讨论时自然回答。需要生成或修改角色卡时，给出更新后的完整版本。除非另有格式要求，
+            请按“姓名：、设定：、性格：、情景：、开场白：、对话示例：、标签：、备注：”分行写，标签用逗号分隔。
+            """ + (system.isEmpty ? "" : "\n\n" + system)
+        }
+        if !system.isEmpty { result.append(["role": "system", "content": system]) }
+        // Store full replies locally. Only send bounded, completed pairs from this conversation.
+        let limit = mode == .card ? 6000 : 2500
+        for turn in turns.lazy.filter({ $0.complete }).suffix(mode.contextLimit) {
+            result.append(["role": "user", "content": String(turn.question.prefix(mode == .card ? 2000 : 1000))])
+            result.append(["role": "assistant", "content": String(turn.answer.prefix(limit))])
+        }
+        let prefix = mode == .search ? "请联网搜索，直接回答。\n" : ""
+        result.append(["role": "user", "content": prefix + prompt])
+        return result
+    }
+
+    static func request(_ conn: APIConnection, model: String, prompt: String, deepSeekTools: Bool? = nil,
+                        mode: StudioMode = .search, instructions: String = "", after turns: [SearchTurn] = []) throws -> URLRequest {
         let url = try conn.chatURL()
         let key = conn.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = conn.resolvedModel(model)
@@ -32,7 +57,7 @@ struct StudioResearch: Codable {
         for (field, value) in conn.customHeaders { req.setValue(value, forHTTPHeaderField: field) }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var payload: [String:Any] = ["model":resolved, "stream":tools,
-            "messages":[["role":"user","content":"请联网搜索，直接回答。\n" + prompt]]]
+            "messages": messages(prompt, mode: mode, instructions: instructions, after: turns)]
         if tools {
             payload["tools"] = [["type":"deepseek_web_search"]]
             payload["thinking"] = ["type":"enabled"]

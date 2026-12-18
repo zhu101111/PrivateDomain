@@ -3,211 +3,364 @@ import AVKit
 
 struct WebSearchView: View {
     @EnvironmentObject private var store: TavernStore
-    @State private var query = ""
-    @State private var configID: UUID?
-    @State private var model = ""
-    @State private var deepSeekTools = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var writing: Bool
+    @State private var chat: StudioConversation
+    @State private var loaded = false
+    @State private var history = false
+    @State private var settings = false
+    @State private var presets = false
+    @State private var card: CharacterCard?
     @State private var task: Task<Void, Never>?
-    @State private var runID = UUID()
+    @State private var started = Date()
+
+    init(mode: StudioMode = .search) {
+        _chat = State(initialValue: StudioConversation(mode: mode))
+    }
 
     private var connections: [APIConnection] {
         store.workspace.apiConnections.filter { $0.provider == .openAICompatible }
     }
-
-    private var config: APIConnection? { connections.first { $0.id == configID } }
-    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    @State private var settings = false
-    @State private var turns: [SearchTurn] = []
-    @State private var started = Date()
-    @FocusState private var writing: Bool
-    @Environment(\.colorScheme) private var scheme
-    private var blue: Color { scheme == .dark ? Color(hex: "#92AFFF") : Color(hex: "#365FCC") }
-    private var panel: Color { scheme == .dark ? Color(hex: "#242630") : Color(hex: "#F3F5FA") }
-    private var ready: Bool { config != nil && !term.isEmpty && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var config: APIConnection? { connections.first(where: chat.options.matches) }
+    private var preset: StudioPreset? { store.workspace.studio.presets.first { $0.id == chat.options.presetID } }
+    private var term: String { chat.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var ready: Bool {
+        loaded && config != nil && !term.isEmpty && !chat.options.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if turns.isEmpty {
-                Spacer()
-                VStack(spacing: 14) {
-                    Image(systemName: "globe.asia.australia.fill").font(.system(size: 48)).foregroundStyle(blue)
-                    Text("今天想了解什么？").font(.title2.weight(.semibold))
-                    if connections.isEmpty {
-                        Text("请先到「模型与服务」添加搜索连接。").font(.subheadline).foregroundStyle(.secondary)
-                    } else {
-                        Button { settings = true } label: {
-                            Label(config?.name ?? "选择模型", systemImage: "slider.horizontal.3")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                Spacer()
-            } else {
-                ScrollViewReader { reader in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 28) {
-                            ForEach(turns) { turn in
-                                SearchExchange(turn: turn, blue: blue, panel: panel,
-                                    busy: turn.id == runID && task != nil, started: started,
-                                    retry: { query = turn.question; writing = true })
-                                .id(turn.id)
-                            }
-                        }.padding(18)
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: turns.count) { _ in
-                        if let id = turns.last?.id { reader.scrollTo(id, anchor: .top) }
-                    }
-                }
+        ZStack(alignment: .leading) {
+            VStack(spacing: 0) {
+                header
+                if chat.turns.isEmpty { welcome } else { transcript.id(chat.id) }
+                composer
             }
-            composer
-        }
-        .background((scheme == .dark ? Color(hex: "#171821") : Color.white).ignoresSafeArea())
-        .navigationTitle("联网搜索")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
-                Button { settings = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("搜索设置")
-                Button { turns = []; query = "" } label: { Image(systemName: "square.and.pencil") }
-                    .accessibilityLabel("新对话").disabled(task != nil)
+            .accessibilityHidden(history)
+            .background(TavoPalette.surfaceDark.ignoresSafeArea())
+            .disabled(!loaded)
+            if history {
+                Color.black.opacity(0.52).ignoresSafeArea().onTapGesture { showHistory(false) }
+                GeometryReader { geo in
+                    StudioHistory(current: chat.id, open: open, create: newChat, close: { showHistory(false) },
+                                  remove: remove, rename: rename)
+                        .frame(width: min(geo.size.width * 0.86, 360))
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .background(TavoPalette.drawerDark.ignoresSafeArea())
+                }.transition(.move(edge: .leading))
             }
         }
-        .sheet(isPresented: $settings) {
-            NavigationStack {
-                Form {
-                    Section {
-                        Picker("连接", selection: $configID) {
-                            ForEach(connections) { c in Text(c.name).tag(Optional(c.id)) }
-                        }
-                        TextField("模型名称", text: $model).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Toggle("DeepSeek 联网工具", isOn: $deepSeekTools)
-                    } header: { Text("搜索服务") } footer: {
-                        Text("开启后需要支持 deepseek_web_search。关闭时由模型自行决定能否联网。追问会附带本页最近三轮问答，切换服务会清空本页记录。接口可能收费。")
-                    }.disabled(task != nil)
-                }
-                .navigationTitle("搜索设置").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settings = false } } }
-            }.presentationDetents([.medium,.large])
+        .foregroundStyle(TavoPalette.textPrimary)
+        .tint(TavoPalette.champagne)
+        .preferredColorScheme(.dark)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { restore() }
+        .onChange(of: store.isLoaded) { _ in restore() }
+        .sheet(isPresented: $settings, onDismiss: { persist() }) { serviceSettings }
+        .sheet(isPresented: $presets, onDismiss: { persist() }) {
+            StudioPresets(selection: $chat.options.presetID)
         }
-        .onAppear {
-            if config == nil { configID = (connections.first { $0.isOfficialDeepSeek } ?? connections.first)?.id }
+        .sheet(item: $card) { draft in CharacterEditorView(existingCard: draft) }
+        .onChange(of: phase) { value in
+            if value != .active { persist(immediately: true) }
         }
-        .onChange(of: configID) { _ in
-            guard let config else { return }
-            model = config.resolvedModel(config.modelName)
-            deepSeekTools = config.isOfficialDeepSeek
-            turns = []
+        .onDisappear {
+            if task != nil { stop() }
+            persist(immediately: true)
         }
-        .onDisappear { if task != nil { cancel() } }
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            Button { showHistory(true) } label: {
+                Image(systemName: "sidebar.left").frame(width: 44, height: 44)
+            }.accessibilityLabel("历史对话").disabled(task != nil)
+            Button { settings = true } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(verbatim: chat.turns.isEmpty ? chat.mode.title : chat.title)
+                            .font(.headline).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                    }
+                    Text(config == nil ? "选择连接" : chat.options.model)
+                        .font(.caption).foregroundColor(TavoPalette.textSecondary).lineLimit(1)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }.padding(.horizontal, 8).accessibilityHint("打开模型与联网设置").disabled(task != nil)
+            Button { newChat(chat.mode) } label: {
+                Image(systemName: "square.and.pencil").frame(width: 44, height: 44)
+            }.accessibilityLabel("新对话").disabled(task != nil)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: 44, height: 44)
+            }.accessibilityLabel("关闭")
+        }
+        .font(.title3).buttonStyle(ScalePressButtonStyle()).padding(.horizontal, 9).padding(.vertical, 7)
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Image(systemName: chat.mode.icon).font(.system(size: 43, weight: .light))
+                .foregroundStyle(TavoPalette.brandTextGradient)
+            Text(chat.mode == .card ? "想制作谁的角色卡？" : "今天想了解什么？").font(.title2.bold())
+            if connections.isEmpty {
+                Text("请先到「模型与服务」添加连接。").foregroundStyle(.secondary)
+            } else if chat.mode == .card && !writing {
+                VStack(spacing: 8) {
+                    starter("查找原作设定", icon: "books.vertical", text: "请核对原作设定，标出资料来源，为这个角色制作一张卡。\n作品和角色名：")
+                    starter("创作原创角色", icon: "pencil.and.outline", text: "请和我一起设计原创角色，先讨论背景和动机。\n我的想法是")
+                }.frame(maxWidth: 300).padding(.top, 10)
+            }
+            Spacer()
+        }.padding(.horizontal, 20).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func starter(_ label: String, icon: String, text: String) -> some View {
+        Button {
+            chat.draft = text
+            writing = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 22).foregroundColor(TavoPalette.champagne)
+                Text(label)
+                Spacer()
+                Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.secondary)
+            }.font(.subheadline).padding(15).background(TavoPalette.cardDark, in: RoundedRectangle(cornerRadius: 16))
+        }.buttonStyle(ScalePressButtonStyle())
+    }
+
+    private var transcript: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 30) {
+                    ForEach(chat.turns) { turn in
+                        SearchExchange(turn: turn, busy: turn.id == chat.turns.last?.id && task != nil,
+                                       started: started, canEdit: task == nil,
+                                       retry: { chat.draft = turn.question; writing = true },
+                                       makeCard: { card = StudioCardDraft.make(from: turn.answer) })
+                            .id(turn.id)
+                    }
+                }.padding(.horizontal, 19).padding(.vertical, 14)
+                    .frame(maxWidth: 760).frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onAppear {
+                if let id = chat.turns.last?.id { reader.scrollTo(id, anchor: .bottom) }
+            }
+            .onChange(of: chat.turns.count) { _ in
+                if let id = chat.turns.last?.id { reader.scrollTo(id, anchor: .top) }
+            }
+        }
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            TextField(turns.isEmpty ? "输入问题，搜索资料" : "追问将附带最近三轮问答", text: $query, axis: .vertical)
-                .focused($writing).lineLimit(1...6).padding(.horizontal, 5)
-            HStack {
-                Button { deepSeekTools.toggle() } label: {
-                    Label("联网搜索", systemImage: "globe")
-                        .font(.subheadline.weight(.medium)).foregroundStyle(deepSeekTools ? blue : Color.secondary)
-                        .padding(.horizontal,12).padding(.vertical,8)
-                        .background(blue.opacity(deepSeekTools ? 0.12 : 0), in: Capsule())
-                        .overlay(Capsule().stroke((deepSeekTools ? blue : Color.secondary).opacity(0.45)))
-                }.disabled(task != nil).accessibilityValue(deepSeekTools ? "开启" : "关闭")
-                Spacer()
+        VStack(alignment: .leading, spacing: 13) {
+            if config == nil || chat.options.model.isEmpty {
+                Button("选择模型与连接") { settings = true }.foregroundColor(TavoPalette.champagne)
+            }
+            TextField(chat.turns.isEmpty ? (chat.mode == .card ? "描述角色，或输入作品和角色名" : "输入问题，搜索资料") : "继续追问…",
+                      text: $chat.draft, axis: .vertical)
+                .focused($writing).lineLimit(1...6).padding(.horizontal, 6)
+            HStack(spacing: 8) {
                 Button {
-                    if task != nil { cancel() } else if let config { search(config) }
+                    chat.options.deepSeekTools.toggle()
+                    Haptics.selection()
+                    persist()
+                } label: {
+                    chip("联网", icon: "globe", active: chat.options.deepSeekTools)
+                }.disabled(task != nil).accessibilityValue(chat.options.deepSeekTools ? "开启" : "关闭")
+                Button { presets = true } label: {
+                    chip(preset?.name ?? "预设", icon: "slider.horizontal.3", active: preset != nil)
+                }.disabled(task != nil).accessibilityHint("选择或添加预设")
+                Spacer(minLength: 0)
+                Button {
+                    if task != nil { stop() } else if let config { send(config) }
                 } label: {
                     Image(systemName: task == nil ? "arrow.up" : "stop.fill")
-                        .font(.headline).foregroundStyle(.white).frame(width: 38,height: 38)
-                        .background(Color(hex: "#496EDA").opacity(ready || task != nil ? 1 : 0.38), in: Circle())
-                }.disabled(task == nil && !ready).accessibilityLabel(task == nil ? "发送" : "停止搜索")
-            }
+                        .font(.headline).foregroundColor(TavoPalette.champagneInk).frame(width: 38, height: 38)
+                        .background(TavoPalette.primaryGradient, in: Circle()).opacity(ready || task != nil ? 1 : 0.45)
+                }.disabled(task == nil && !ready).accessibilityLabel(task == nil ? "发送" : "停止生成")
+            }.buttonStyle(ScalePressButtonStyle())
         }
-        .padding(15).background(panel, in: RoundedRectangle(cornerRadius: 24))
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(14).background(TavoPalette.cardDark, in: RoundedRectangle(cornerRadius: 25))
+        .overlay(RoundedRectangle(cornerRadius: 25).stroke(TavoPalette.hairline))
+        .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: 760)
     }
 
-    private func cancel() {
-        runID = UUID()
+    private func chip(_ text: String, icon: String, active: Bool) -> some View {
+        Label(text, systemImage: icon).font(.subheadline.weight(.medium)).lineLimit(1)
+            .foregroundColor(active ? TavoPalette.champagne : TavoPalette.textSecondary)
+            .padding(.horizontal, 11).frame(minHeight: 35)
+            .background(TavoPalette.champagne.opacity(active ? 0.11 : 0), in: Capsule())
+            .overlay(Capsule().stroke(active ? TavoPalette.champagne.opacity(0.4) : TavoPalette.hairline))
+    }
+
+    private var serviceSettings: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if connections.isEmpty {
+                        Text("请先在「模型与服务」添加 OpenAI 兼容连接。")
+                    } else {
+                        Picker("连接", selection: Binding(get: { config?.id }, set: changeConnection)) {
+                            if config == nil { Text("请选择").tag(UUID?.none) }
+                            ForEach(connections) { c in Text(c.name).tag(Optional(c.id)) }
+                        }
+                        TextField("模型名称", text: $chat.options.model).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Toggle("DeepSeek 联网工具", isOn: $chat.options.deepSeekTools)
+                    }
+                } header: { Text("模型与联网") } footer: {
+                    Text("开启时接口需支持 deepseek_web_search。关闭时是否联网由服务决定。请求可能收费。")
+                }
+                Section {
+                    Label("切换连接会新建对话，旧记录留在历史中。", systemImage: "arrow.left.arrow.right")
+                    Label("本机保留完整对话。追问会附带本对话最近 \(chat.mode.contextLimit) 轮已完成的问答，长内容会截短。", systemImage: "clock")
+                }.font(.footnote).foregroundStyle(.secondary)
+            }
+            .navigationTitle(chat.mode.title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settings = false } } }
+        }.presentationDetents([.medium, .large])
+    }
+
+    private func restore() {
+        guard !loaded, store.isLoaded else { return }
+        chat = store.workspace.studio.current(chat.mode) ?? store.workspace.studio.fresh(chat.mode, connections: connections)
+        loaded = true
+    }
+
+    private func persist(immediately: Bool = false) {
+        guard loaded else { return }
+        store.workspace.studio.save(chat, streaming: task != nil)
+        store.scheduleSave(immediately: immediately)
+    }
+
+    private func changeConnection(_ id: UUID?) {
+        guard let connection = connections.first(where: { $0.id == id }), !chat.options.matches(connection) else { return }
+        if !chat.turns.isEmpty {
+            persist()
+            chat = StudioConversation(mode: chat.mode, options: chat.options)
+        }
+        chat.options.select(connection)
+        persist()
+    }
+
+    private func showHistory(_ show: Bool) {
+        writing = false
+        if show { persist() }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { history = show }
+    }
+
+    private func open(_ conversation: StudioConversation) {
+        chat = conversation
+        persist()
+        showHistory(false)
+        Haptics.selection()
+    }
+
+    private func newChat(_ mode: StudioMode) {
+        persist()
+        open(store.workspace.studio.fresh(mode, connections: connections))
+    }
+
+    private func remove(_ item: StudioConversation) {
+        store.workspace.studio.remove(item)
+        if item.id == chat.id {
+            chat = store.workspace.studio.current(item.mode) ?? store.workspace.studio.fresh(item.mode, connections: connections)
+        }
+        store.scheduleSave(immediately: true)
+    }
+
+    private func rename(_ id: UUID, _ name: String) {
+        store.workspace.studio.rename(id, to: name)
+        if id == chat.id { chat.name = name.trimmingCharacters(in: .whitespacesAndNewlines) }
+        store.scheduleSave()
+    }
+
+    private func stop() {
         task?.cancel()
         task = nil
-        if !turns.isEmpty { turns[turns.count-1].status = "已停止搜索" }
+        if let last = chat.turns.indices.last { chat.turns[last].status = "已停止生成" }
+        persist(immediately: true)
     }
 
-    @MainActor private func search(_ connection: APIConnection) {
-        let id = UUID()
-        runID = id
-        let question = term
-        let prompt = SearchTurn.prompt(question, after: turns)
-        let index = turns.count
-        turns.append(SearchTurn(id: id, question: question))
+    @MainActor private func send(_ connection: APIConnection) {
+        guard ready, task == nil else { return }
+        let turn = SearchTurn(question: term, presetName: preset?.name)
+        let request = Result {
+            try StudioResearch.request(connection, model: chat.options.model, prompt: turn.question,
+                                       deepSeekTools: chat.options.deepSeekTools, mode: chat.mode,
+                                       instructions: preset?.instructions ?? "", after: chat.turns)
+        }
+        let index = chat.turns.count
+        chat.turns.append(turn)
+        chat.updatedAt = Date()
+        chat.draft = ""
         started = Date()
-        query = ""
         writing = false
+        Haptics.light()
         task = Task { @MainActor in
-            defer { if runID == id { task = nil } }
+            defer {
+                if isRunning(turn.id) {
+                    task = nil
+                    chat.updatedAt = Date()
+                    persist(immediately: true)
+                }
+            }
             do {
-                let request = try StudioResearch.request(connection, model: model.trimmingCharacters(in: .whitespacesAndNewlines), prompt: prompt, deepSeekTools: deepSeekTools)
-                let data = try await StudioStream.read(request, partial: { text in
-                    if runID == id { turns[index].answer = text }
+                let data = try await StudioStream.read(request.get(), partial: { text in
+                    if isRunning(turn.id) { chat.turns[index].answer = text }
                 }) { update in
-                    guard runID == id else { return }
-                    turns[index].status = update
-                    if !update.hasPrefix("正在整理回复"), turns[index].activity.last != update {
-                        turns[index].activity.append(update)
+                    guard isRunning(turn.id) else { return }
+                    chat.turns[index].status = update
+                    if !update.hasPrefix("正在整理回复"), chat.turns[index].activity.last != update {
+                        chat.turns[index].activity.append(update)
                     }
                 }
-                guard runID == id else { return }
+                guard isRunning(turn.id) else { return }
                 let (text, result, _) = try StudioResearch.unpack(data)
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw StudioResearch.Failure.format }
-                turns[index].answer = text
-                turns[index].pages = result.pages
-                turns[index].status = result.evidence
-                turns[index].complete = true
+                chat.turns[index].answer = text
+                chat.turns[index].pages = result.pages
+                chat.turns[index].status = result.evidence
+                chat.turns[index].complete = true
             } catch {
-                if runID == id { turns[index].status = error.localizedDescription }
+                if isRunning(turn.id) { chat.turns[index].status = error.localizedDescription }
             }
         }
-    }
-}
-
-struct SearchTurn: Identifiable {
-    static func prompt(_ question: String, after turns: [SearchTurn]) -> String {
-        let history = turns.lazy.filter { $0.complete }.suffix(3).map {
-            "此前问题：\($0.question.prefix(1000))\n此前回答：\($0.answer.prefix(2500))"
-        }.joined(separator: "\n")
-        return history.isEmpty ? question : history + "\n本次问题：" + question
+        persist(immediately: true)
     }
 
-    let id: UUID
-    let question: String
-    var answer = ""
-    var status = "正在连接…"
-    var activity: [String] = []
-    var pages: [URL] = []
-    var complete = false
+    private func isRunning(_ id: UUID) -> Bool {
+        task != nil && chat.turns.last?.id == id
+    }
 }
 
 private struct SearchExchange: View {
     let turn: SearchTurn
-    let blue: Color
-    let panel: Color
     let busy: Bool
     let started: Date
+    let canEdit: Bool
     let retry: () -> Void
+    let makeCard: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Text(verbatim: turn.question).textSelection(.enabled).padding(13)
-                .background(blue.opacity(0.13), in: RoundedRectangle(cornerRadius: 17))
+            Text(verbatim: turn.question).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 12)
+                .background(TavoPalette.cardElevated, in: RoundedRectangle(cornerRadius: 20))
                 .padding(.leading, 36).frame(maxWidth: .infinity, alignment: .trailing)
-            HStack(alignment: .top) {
+            HStack(spacing: 8) {
                 if busy { ProgressView().controlSize(.small) }
-                else { Image(systemName: "globe.asia.australia.fill").foregroundStyle(blue) }
+                else { Image(systemName: "globe.asia.australia.fill").foregroundColor(TavoPalette.champagne) }
                 Text(verbatim: turn.status)
                 if busy { Text(started, style: .timer).monospacedDigit().fixedSize() }
-            }.font(.footnote).foregroundStyle(.secondary)
+                if let name = turn.presetName, !busy {
+                    Spacer(minLength: 4)
+                    Text(verbatim: name).lineLimit(1)
+                }
+            }.font(.footnote).foregroundColor(TavoPalette.textSecondary)
+            if !turn.answer.isEmpty {
+                answer.lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
             if !turn.activity.isEmpty || !turn.pages.isEmpty {
                 DisclosureGroup("搜索过程 · \(turn.pages.count) 个来源") {
                     VStack(alignment: .leading, spacing: 12) {
@@ -215,24 +368,42 @@ private struct SearchExchange: View {
                             Text(verbatim: turn.activity[i]).foregroundStyle(.secondary)
                         }
                         ForEach(turn.pages, id: \.self) { url in
-                            Link(destination: url) {
-                                Label(url.host ?? url.absoluteString, systemImage: "arrow.up.right.square")
-                                Text(verbatim: url.path).lineLimit(1)
+                            if StudioItem.web(url.absoluteString) != nil {
+                                Link(destination: url) {
+                                    Label(url.host ?? url.absoluteString, systemImage: "arrow.up.right.square")
+                                    Text(verbatim: url.path).lineLimit(1)
+                                }
                             }
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
-                }.font(.subheadline).tint(blue).padding(12).background(panel, in: RoundedRectangle(cornerRadius: 14))
+                }.font(.subheadline).padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(TavoPalette.cardDark, in: RoundedRectangle(cornerRadius: 14))
             }
-            if !turn.answer.isEmpty { Text(verbatim: turn.answer).lineSpacing(5).textSelection(.enabled) }
             if !busy {
-                HStack(spacing: 24) {
+                HStack(spacing: 20) {
                     if !turn.answer.isEmpty {
-                        Button { UIPasteboard.general.string = turn.answer; Haptics.selection() } label: { Image(systemName: "doc.on.doc") }.accessibilityLabel("复制回答")
+                        Button { UIPasteboard.general.string = turn.answer; Haptics.selection() } label: {
+                            Image(systemName: "doc.on.doc")
+                        }.accessibilityLabel("复制回答")
                     }
-                    Button(action: retry) { Label("重新编辑", systemImage: "pencil") }
-                }.font(.footnote).foregroundStyle(.secondary)
+                    Button(action: retry) { Label("重新编辑", systemImage: "pencil") }.disabled(!canEdit)
+                    Spacer(minLength: 0)
+                    if !turn.answer.isEmpty {
+                        Button(action: makeCard) { Label("填入角色卡", systemImage: "person.text.rectangle") }
+                            .foregroundColor(TavoPalette.champagne).disabled(!canEdit)
+                    }
+                }.font(.footnote.weight(.medium)).foregroundColor(TavoPalette.textSecondary)
+                    .buttonStyle(ScalePressButtonStyle())
             }
         }
+    }
+
+    private var answer: Text {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        if turn.complete, let rendered = try? AttributedString(markdown: turn.answer, options: options) {
+            return Text(rendered)
+        }
+        return Text(verbatim: turn.answer)
     }
 }
 

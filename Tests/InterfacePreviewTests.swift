@@ -77,6 +77,43 @@ final class InterfacePreviewTests: XCTestCase {
             CharacterDetailView(characterId: store.workspace.characters[0].id, onStartSession: { _ in })
         })
         try await capture("more", MoreHubView(onDismiss: {}, onStartSession: { _ in }))
+        try await capture("studio-start", NavigationStack { WebSearchView(mode: .card) })
+        let demo = APIConnection(name: "演示", baseURL: "https://api.deepseek.com", modelName: "deepseek-flash")
+        store.workspace.apiConnections.append(demo)
+        let style = StudioPreset(name: "叙事留白", instructions: "用动作和对话展现性格，给对方留出选择。开场白控制在三句以内。")
+        store.workspace.studio.upsert(StudioPreset(name: "原作考据", instructions: "优先查阅原作，区分史料、传闻与演绎。列出资料来源。"))
+        store.workspace.studio.upsert(style)
+        for (offset, name) in ["潮汐表与港口旧地图", "深夜电台的主持人", "灯塔守夜人", "雾港的修钟师"].enumerated() {
+            let mode: StudioMode = offset == 0 ? .search : .card
+            var chat = StudioConversation(mode: mode, name: name)
+            chat.options.select(demo)
+            chat.updatedAt = Calendar.current.date(byAdding: .day, value: [-4, -1, 0, 0][offset], to: Date())!
+            chat.turns = [SearchTurn(question: name, answer: "演示回答", status: "演示", complete: true)]
+            if offset == 3 {
+                chat.options.presetID = style.id
+                let source = try XCTUnwrap(URL(string: "https://example.org/clock"))
+                chat.turns = [
+                    SearchTurn(question: "想写一个住在雾港的修钟师，帮我查查老式座钟的构造。",
+                               answer: "可以从擒纵机构写起。它让齿轮按固定的节奏转动，也让钟有了滴答声。", status: "已检测到联网查询",
+                               activity: ["查阅座钟构造"], pages: [source], complete: true, presetName: style.name),
+                    SearchTurn(question: "她只修停在午夜的钟。写张卡，开场白短一点。",
+                               answer: "**姓名：** 林星澜\n**设定：** 雾港旧街最后一位修钟师。她的店只在午夜开门，只收停在十二点的钟。\n\n**开场白：** 她放下镊子，把座钟推回你面前。\n「你的钟没坏。你想回到哪一天？」",
+                               status: "未检测到联网记录，请核对资料", complete: true, presetName: style.name)
+                ]
+            }
+            store.workspace.studio.save(chat)
+        }
+        let current = try XCTUnwrap(store.workspace.studio.current(.card))
+        try await capture("studio-chat", NavigationStack { WebSearchView(mode: .card) })
+        try await capture("studio-history", ZStack(alignment: .leading) {
+            WebSearchView(mode: .card)
+            Color.black.opacity(0.52).ignoresSafeArea()
+            StudioHistory(current: current.id, open: { _ in }, create: { _ in }, close: {},
+                          remove: { _ in }, rename: { _, _ in })
+                .frame(width: min(window.bounds.width * 0.86, 360)).tint(TavoPalette.champagne)
+        })
+        try await capture("studio-presets", StudioPresets(selection: .constant(style.id)))
+        store.workspace.apiConnections.removeLast()
         let question = ChatMessage(role: .user, senderName: "旅人", content: "刚才的钟声，你听到了吗？")
         let reply = ChatMessage(parentId: question.id, role: .assistant, senderName: "陆沉舟",
                                 speakerCharacterId: store.workspace.characters.last?.id,

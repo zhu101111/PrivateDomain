@@ -17,7 +17,7 @@ struct MoreHubView: View {
                             APIConnectionListView()
                         }
                         hairline
-                        navRow(icon: "globe", title: "联网搜索", detail: "回答与来源") {
+                        navRow(icon: "globe", title: "联网搜索", detail: "对话与来源") {
                             WebSearchView()
                         }
                         hairline
@@ -31,6 +31,10 @@ struct MoreHubView: View {
                     }
 
                     section("角色与创作", tint: Color(hex: "#AEBFFA")) {
+                        navRow(icon: "person.crop.rectangle.stack", title: "联网制卡", detail: "预设与历史对话") {
+                            WebSearchView(mode: .card)
+                        }
+                        hairline
                         navRow(icon: "person.2", title: "角色库", detail: "\(store.workspace.characters.count) 位") {
                             CharacterLibraryView(onStartSession: onStartSession)
                         }

@@ -82,9 +82,10 @@ final class StudioResearchTests: XCTestCase {
 
 final class SearchTurnTests: XCTestCase {
     func testSearchContextOmitsUnfinishedAndOlderTurns() {
-        XCTAssertEqual(SearchTurn.prompt("首问", after: []), "首问")
         let turns = (1...5).map { SearchTurn(id: UUID(), question: "问题\($0)", answer: "回答\($0)", complete: $0 != 5) }
-        let text = SearchTurn.prompt("追问", after: turns)
+        let messages = StudioResearch.messages("追问", mode: .search, instructions: "", after: turns)
+        XCTAssertEqual(messages.compactMap { $0["role"] }, ["user", "assistant", "user", "assistant", "user", "assistant", "user"])
+        let text = messages.compactMap { $0["content"] }.joined(separator: "\n")
         XCTAssertFalse(text.contains("问题1"))
         XCTAssertFalse(text.contains("问题5"))
         XCTAssertTrue(text.contains("回答2"))

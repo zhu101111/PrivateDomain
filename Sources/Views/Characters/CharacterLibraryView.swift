@@ -158,7 +158,14 @@ struct CharacterLibraryView: View {
                         .accessibilityLabel("返回对话")
                     }
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    NavigationLink {
+                        WebSearchView(mode: .card)
+                    } label: {
+                        Label("联网制卡", systemImage: "globe.asia.australia")
+                            .labelStyle(.titleOnly).font(.subheadline.weight(.medium))
+                            .foregroundColor(TavoPalette.champagne)
+                    }
                     Button {
                         showingCreateHub = true
                         Haptics.light()

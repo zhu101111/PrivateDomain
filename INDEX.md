@@ -1,5 +1,7 @@
 # 私人邻域（PrivateDomain）项目索引
 
+2.18.0 在角色库与更多页提供「联网制卡」。与「联网搜索」共用本机历史侧栏和提示词预设，各自恢复最近选中的对话。回答可在本机整理成新角色草稿，确认后保存。旧版工作区升级时新增空记录，不修改已有角色会话和酒馆预设。
+
 2.17.0 优化聊天、角色库与侧栏。普通气泡模式下，角色名和候选切换放到正文上方。即时聊天继续按段显示对白。内置「丝绒午夜」使用雾港夜景，可在会话设置中关闭背景。苏晚晴与陆沉舟使用内置插画，用户选择的头像优先。原有角色卡、主题和备份格式保持不变。
 
 2.16.0 新建或重开单聊、群聊时可选择④即时聊天，按段显示对白，整个会话锁定模式。普通会话仍可在主题搭配中组合①与③。
@@ -32,12 +34,12 @@
 
 更多 → 模型与服务：可选 DeepSeek Flash / Pro 或自定义 Chat Completions 接口。基础地址自动补路径；完整请求地址按原路径发送，非标准路径手填模型 ID。
 
-更多 → 联网搜索：选择已保存的 HTTPS 连接（DeepSeek 官方默认启用联网工具，自定义接口默认由模型提供搜索能力，普通回复不证明已联网），输入问题即可查看回答与来源。仅发送本次问题，不读取角色或聊天内容。接口可能计费。
+更多 → 联网搜索或联网制卡，选择已保存的 HTTPS 连接，点击「预设」添加系统提示词。DeepSeek 官方默认启用联网工具，自定义接口默认由模型提供搜索能力。请求仅使用选中预设、本次问题和当前对话最近已完成的问答。制卡最多 12 轮，搜索最多 3 轮，内容按长度截取。普通回复不证明已联网，接口可能计费。
 
 - **项目名称**：私人邻域（`PrivateDomain`）
 - **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
-- **最后更新**：2026-12-17
-- **当前版本**：`2.17.0` (Build `56`)
+- **最后更新**：2026-12-18
+- **当前版本**：`2.18.0` (Build `58`)
 - **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
 
 ## 目录与关键文件
@@ -50,6 +52,8 @@
 | `Sources/Services/` | 零依赖 ZIP/CHARX 编解码、PNG `chara`/`ccv3` 块编解码、全格式解析导出、宏/正则/世界书/上下文投影器（物理隔离+内心独白隔离+Prompt Caching）/导演模型与硬拦截引擎、多协议 SSE/JSON LLM 客户端、本地存储 | 原件 |
 | `Sources/ViewModels/TavernStore.swift` | `@MainActor` 全局状态中心（异步冷启动、全格式导入、单聊/群聊流式与导演自动编排、事务安全完整回溯 Rewind） | 原件 |
 | `Sources/Views/` | SwiftUI 聊天主界面、会话抽屉、角色库与更多设置 | 原件 |
+| `Sources/StudioView.swift`、`Sources/StudioPanels.swift`、`Sources/Models/StudioNotebook.swift` | 联网制卡与搜索界面、预设、对话和历史管理，随工作区保存与备份 | 原件 |
+| `Sources/StudioResearch.swift`、`Sources/StudioStream.swift`、`Sources/Services/StudioCardDraft.swift` | 构建请求、接收流式搜索结果、在本机生成可编辑的角色草稿 | 原件 |
 | `Sources/Resources/Assets.xcassets/` | 应用图标、主题色和三张雾港插画（Wanqing、Chenzhou、MistHarbor） | 原件 |
 | `Tests/` | 格式解析、酒馆引擎、多角色群聊物理隔离/场景精确人数与晚入场防泄漏/导演特征档案与硬拦截、第一人称强制锁定、前置导演 HTML 净化、实时状态栏正则与 MVU（`[InitVar]`/`<UpdateVariable>`/`<StatusPlaceHolderImpl/>`）桥接、WebView 高度防跳顶及完整回溯单元测试和界面截图测试 | 原件 |
 | `.github/workflows/build-ipa.yml` | `macos-15` 全自动单测、Release 构建、`Info.plist` 门禁校验与无签名 `.ipa` 打包 | 原件 |

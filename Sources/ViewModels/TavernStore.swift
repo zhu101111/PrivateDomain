@@ -96,12 +96,15 @@ final class TavernStore: ObservableObject {
         }
     }
 
-    func scheduleSave() {
+    func scheduleSave(immediately: Bool = false) {
         let snapshot = self.workspace
         let svc = self.storage
-        saveWorkItem?.cancel()
+        let previous = saveWorkItem
+        previous?.cancel()
         saveWorkItem = Task.detached(priority: .utility) {
-            try? await Task.sleep(nanoseconds: 600_000_000)
+            if !immediately { try? await Task.sleep(nanoseconds: 600_000_000) }
+            // A write already inside saveWorkspace cannot be cancelled. Keep disk writes in order.
+            await previous?.value
             if Task.isCancelled { return }
             try? svc.saveWorkspace(snapshot)
         }
