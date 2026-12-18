@@ -1,6 +1,6 @@
 {
   "images" : [
-    { "filename" : "Wanqing.jpg", "idiom" : "universal" }
+    { "filename" : "Wanqing.png", "idiom" : "universal" }
   ],
   "info" : { "author" : "xcode", "version" : 1 }
 }
