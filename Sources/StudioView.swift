@@ -47,7 +47,17 @@ struct WebSearchView: View {
                                   remove: remove, rename: rename)
                         .frame(width: min(geo.size.width * 0.86, 360))
                         .frame(maxHeight: .infinity, alignment: .top)
-                        .background(TavoPalette.drawerDark.ignoresSafeArea())
+                        .background {
+                            ZStack {
+                                Rectangle().fill(.ultraThinMaterial)
+                                TavoPalette.drawerDark.opacity(0.84)
+                            }
+                            .ignoresSafeArea()
+                        }
+                        .overlay(alignment: .trailing) {
+                            Rectangle().fill(Color.white.opacity(0.14)).frame(width: 0.6).ignoresSafeArea()
+                        }
+                        .shadow(color: .black.opacity(0.42), radius: 24, x: 8, y: 0)
                 }.transition(.move(edge: .leading))
             }
         }
@@ -100,16 +110,28 @@ struct WebSearchView: View {
     private var welcome: some View {
         VStack(spacing: 18) {
             Spacer()
-            Image(systemName: chat.mode.icon).font(.system(size: 43, weight: .light))
-                .foregroundStyle(TavoPalette.brandTextGradient)
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [TavoPalette.champagne.opacity(0.18), .clear],
+                            center: .center,
+                            startRadius: 4,
+                            endRadius: 58
+                        )
+                    )
+                    .frame(width: 112, height: 112)
+                Image(systemName: chat.mode.icon).font(.system(size: 42, weight: .light))
+                    .foregroundStyle(TavoPalette.brandTextGradient)
+            }
             Text(chat.mode == .card ? "想制作谁的角色卡？" : "今天想了解什么？").font(.title2.bold())
             if connections.isEmpty {
-                Text("请先到「模型与服务」添加连接。").foregroundStyle(.secondary)
+                Text("请先到「模型与服务」添加连接。").foregroundStyle(TavoPalette.textSecondary)
             } else if chat.mode == .card && !writing {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     starter("查找原作设定", icon: "books.vertical", text: "请核对原作设定，标出资料来源，为这个角色制作一张卡。\n作品和角色名：")
                     starter("创作原创角色", icon: "pencil.and.outline", text: "请和我一起设计原创角色，先讨论背景和动机。\n我的想法是")
-                }.frame(maxWidth: 300).padding(.top, 10)
+                }.frame(maxWidth: 310).padding(.top, 8)
             }
             Spacer()
         }.padding(.horizontal, 20).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -120,13 +142,16 @@ struct WebSearchView: View {
             chat.draft = text
             writing = true
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon).frame(width: 22).foregroundColor(TavoPalette.champagne)
-                Text(label)
-                Spacer()
-                Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.secondary)
-            }.font(.subheadline).padding(15).background(TavoPalette.cardDark, in: RoundedRectangle(cornerRadius: 16))
-        }.buttonStyle(ScalePressButtonStyle())
+            VelvetCard(padding: 15, cornerRadius: 18) {
+                HStack(spacing: 12) {
+                    Image(systemName: icon).frame(width: 22).foregroundColor(TavoPalette.champagne)
+                    Text(label).foregroundColor(TavoPalette.textPrimary)
+                    Spacer()
+                    Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundColor(TavoPalette.textTertiary)
+                }
+                .font(.subheadline.weight(.medium))
+            }
+        }.buttonStyle(ScalePressButtonStyle(scale: 0.97))
     }
 
     private var transcript: some View {
@@ -158,9 +183,12 @@ struct WebSearchView: View {
             if config == nil || chat.options.model.isEmpty {
                 Button("选择模型与连接") { settings = true }.foregroundColor(TavoPalette.champagne)
             }
-            TextField(chat.turns.isEmpty ? (chat.mode == .card ? "描述角色，或输入作品和角色名" : "输入问题，搜索资料") : "继续追问…",
-                      text: $chat.draft, axis: .vertical)
+            TextField("", text: $chat.draft,
+                      prompt: Text(chat.turns.isEmpty ? (chat.mode == .card ? "描述角色，或输入作品和角色名" : "输入问题，搜索资料") : "继续追问…")
+                        .foregroundColor(TavoPalette.textSecondary.opacity(0.85)),
+                      axis: .vertical)
                 .focused($writing).lineLimit(1...6).padding(.horizontal, 6)
+                .foregroundColor(TavoPalette.textPrimary)
             HStack(spacing: 8) {
                 Button {
                     chat.options.deepSeekTools.toggle()
@@ -176,23 +204,42 @@ struct WebSearchView: View {
                 Button {
                     if task != nil { stop() } else if let config { send(config) }
                 } label: {
+                    let activeSend = ready || task != nil
                     Image(systemName: task == nil ? "arrow.up" : "stop.fill")
-                        .font(.headline).foregroundColor(TavoPalette.champagneInk).frame(width: 38, height: 38)
-                        .background(TavoPalette.primaryGradient, in: Circle()).opacity(ready || task != nil ? 1 : 0.45)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(activeSend ? TavoPalette.champagneInk : TavoPalette.textSecondary)
+                        .frame(width: 38, height: 38)
+                        .background {
+                            if activeSend {
+                                Circle().fill(TavoPalette.primaryGradient)
+                            } else {
+                                Circle().fill(Color.white.opacity(0.10))
+                            }
+                        }
+                        .scaleEffect(activeSend || reduceMotion ? 1.0 : 0.94)
+                        .shadow(color: activeSend ? Color(hex: "#5ECFC6").opacity(0.28) : .clear, radius: 8, x: 0, y: 2)
+                        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.76), value: activeSend)
                 }.disabled(task == nil && !ready).accessibilityLabel(task == nil ? "发送" : "停止生成")
-            }.buttonStyle(ScalePressButtonStyle())
+            }.buttonStyle(ScalePressButtonStyle(scale: 0.94))
         }
-        .padding(14).background(TavoPalette.cardDark, in: RoundedRectangle(cornerRadius: 25))
-        .overlay(RoundedRectangle(cornerRadius: 25).stroke(TavoPalette.hairline))
+        .padding(14)
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), tint: TavoPalette.cardDark, tintOpacity: writing ? 0.80 : 0.68, shadowRadius: writing ? 18 : 14)
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(TavoPalette.champagne.opacity(writing ? 0.38 : 0), lineWidth: 0.85)
+                .allowsHitTesting(false)
+        )
+        .shadow(color: TavoPalette.champagne.opacity(writing ? 0.16 : 0), radius: 18, x: 0, y: 2)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: writing)
         .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: 760)
     }
 
     private func chip(_ text: String, icon: String, active: Bool) -> some View {
-        Label(text, systemImage: icon).font(.subheadline.weight(.medium)).lineLimit(1)
+        Label(text, systemImage: icon).font(.subheadline.weight(active ? .semibold : .medium)).lineLimit(1)
             .foregroundColor(active ? TavoPalette.champagne : TavoPalette.textSecondary)
-            .padding(.horizontal, 11).frame(minHeight: 35)
-            .background(TavoPalette.champagne.opacity(active ? 0.11 : 0), in: Capsule())
-            .overlay(Capsule().stroke(active ? TavoPalette.champagne.opacity(0.4) : TavoPalette.hairline))
+            .padding(.horizontal, 12).frame(minHeight: 35)
+            .background(active ? TavoPalette.champagne.opacity(0.16) : Color.white.opacity(0.06), in: Capsule())
+            .overlay(Capsule().strokeBorder(active ? TavoPalette.champagne.opacity(0.36) : Color.white.opacity(0.08), lineWidth: 0.65))
     }
 
     private var serviceSettings: some View {
@@ -345,18 +392,26 @@ private struct SearchExchange: View {
     let makeCard: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        let isCaution = turn.status.contains("未检测") || turn.status.contains("停止") || turn.status.contains("失败") || turn.status.contains("错误")
+        return VStack(alignment: .leading, spacing: 15) {
             Text(verbatim: turn.question).textSelection(.enabled).padding(.horizontal, 16).padding(.vertical, 12)
-                .background(TavoPalette.cardElevated, in: RoundedRectangle(cornerRadius: 20))
+                .background(TavoPalette.cardElevated.opacity(0.88), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(TavoPalette.glassSpecularRim, lineWidth: 0.6))
                 .padding(.leading, 36).frame(maxWidth: .infinity, alignment: .trailing)
             HStack(spacing: 8) {
-                if busy { ProgressView().controlSize(.small) }
-                else { Image(systemName: "globe.asia.australia.fill").foregroundColor(TavoPalette.champagne) }
-                Text(verbatim: turn.status)
+                if busy {
+                    ProgressView().controlSize(.small).tint(TavoPalette.champagne)
+                    LiquidShimmerText(text: turn.status, baseColor: TavoPalette.textSecondary, highlightColor: .white, font: .footnote)
+                } else {
+                    Image(systemName: isCaution ? "exclamationmark.triangle.fill" : "globe.asia.australia.fill")
+                        .foregroundColor(isCaution ? TavoPalette.lamplight : TavoPalette.champagne)
+                    Text(verbatim: turn.status)
+                        .foregroundColor(isCaution ? TavoPalette.lamplight.opacity(0.92) : TavoPalette.textSecondary)
+                }
                 if busy { Text(started, style: .timer).monospacedDigit().fixedSize() }
                 if let name = turn.presetName, !busy {
                     Spacer(minLength: 4)
-                    Text(verbatim: name).lineLimit(1)
+                    Text(verbatim: name).lineLimit(1).foregroundColor(TavoPalette.textTertiary)
                 }
             }.font(.footnote).foregroundColor(TavoPalette.textSecondary)
             if !turn.answer.isEmpty {
@@ -378,23 +433,29 @@ private struct SearchExchange: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                 }.font(.subheadline).padding(.horizontal, 14).padding(.vertical, 11)
-                    .background(TavoPalette.cardDark, in: RoundedRectangle(cornerRadius: 14))
+                    .background(TavoPalette.cardDark.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             if !busy {
-                HStack(spacing: 20) {
+                HStack(spacing: 18) {
                     if !turn.answer.isEmpty {
                         Button { UIPasteboard.general.string = turn.answer; Haptics.selection() } label: {
-                            Image(systemName: "doc.on.doc")
+                            Image(systemName: "doc.on.doc").frame(minWidth: 36, minHeight: 36).contentShape(Rectangle())
                         }.accessibilityLabel("复制回答")
                     }
-                    Button(action: retry) { Label("重新编辑", systemImage: "pencil") }.disabled(!canEdit)
+                    Button(action: retry) { Label("重新编辑", systemImage: "pencil").frame(minHeight: 36).contentShape(Rectangle()) }.disabled(!canEdit)
                     Spacer(minLength: 0)
                     if !turn.answer.isEmpty {
-                        Button(action: makeCard) { Label("填入角色卡", systemImage: "person.text.rectangle") }
-                            .foregroundColor(TavoPalette.champagne).disabled(!canEdit)
+                        Button(action: makeCard) {
+                            Label("填入角色卡", systemImage: "person.text.rectangle")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(TavoPalette.champagne)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(TavoPalette.champagne.opacity(0.14), in: Capsule())
+                        }.disabled(!canEdit)
                     }
                 }.font(.footnote.weight(.medium)).foregroundColor(TavoPalette.textSecondary)
-                    .buttonStyle(ScalePressButtonStyle())
+                    .buttonStyle(ScalePressButtonStyle(scale: 0.95))
             }
         }
     }

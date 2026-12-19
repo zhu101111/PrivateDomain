@@ -186,6 +186,7 @@ struct ChatRoomView: View {
                                 .frame(maxWidth: 740)
                                 .frame(maxWidth: .infinity)
                             }
+                            .liquidScrollFade(axis: .vertical, leading: 14, trailing: 14)
                             .scrollDismissesKeyboard(.interactively)
                             // Only scroll to bottom when the active leaf message ID actually changes (never when loading earlier history or scrolling up!)
                             .onChange(of: branchMessages.last?.id) { leaf in
@@ -340,7 +341,7 @@ struct ChatRoomView: View {
             if isGroup {
                 let headcount = session.sceneHeadcount()
                 let sceneLabel = ChatSession.displayName(forScene: session.userCurrentScene)
-                parts.append(session.observing ? "\(sceneLabel) · 在场 \(headcount.total) 人 · 上帝模式" : "\(sceneLabel) · 在场 \(headcount.total) 人（\(headcount.characters)角色+你） · \(session.speakingMode.displayTitle)")
+                parts.append(session.observing ? "\(sceneLabel) · \(headcount.total)人 · 上帝模式" : "\(sceneLabel) · \(headcount.total)人 · \(session.speakingMode.displayTitle)")
             } else if store.workspace.showTokenCounter {
                 parts.append(store.resolvedAPIDisplayLabel(for: session))
             }
@@ -354,31 +355,40 @@ struct ChatRoomView: View {
             return parts.joined(separator: " · ")
         }()
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: 10) {
             barButton(icon: "sidebar.left", label: "会话列表", theme: theme, action: onOpenLeftDrawer)
             Button { showDetails = true } label: {
-                VStack(spacing: 3) {
+                VStack(spacing: 2) {
                     HStack(spacing: 5) {
                         Text(session.title)
-                            .font(.headline)
+                            .font(.subheadline.weight(.semibold))
                             .foregroundColor(theme.canvasInk)
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 9.5, weight: .bold))
                             .foregroundColor(theme.canvasAccent)
                     }
                     if !subtitleText.isEmpty {
                         Text(subtitleText)
-                            .font(.caption)
-                            .foregroundColor(theme.canvasInk.opacity(0.74))
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundColor(theme.canvasInk.opacity(0.68))
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .liquidGlass(
+                    in: Capsule(),
+                    tint: Color(hex: theme.backgroundHex),
+                    tintOpacity: theme.canvasIsLight ? 0.72 : 0.44,
+                    isLight: theme.canvasIsLight,
+                    shadowRadius: 10
+                )
+                .contentShape(Capsule())
             }
-            .buttonStyle(ScalePressButtonStyle())
+            .buttonStyle(ScalePressButtonStyle(scale: 0.96))
             .accessibilityHint("查看会话和上下文详情")
             .alert(session.title, isPresented: $showDetails) {
                 Button("会话设置") { onOpenRightDrawer() }
@@ -390,23 +400,28 @@ struct ChatRoomView: View {
 
             barButton(icon: "slider.horizontal.3", label: "会话设置", theme: theme, action: onOpenRightDrawer)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color(hex: theme.backgroundHex).ignoresSafeArea(edges: .top))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.canvasInk.opacity(0.09)).frame(height: 0.5)
-        }
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
     }
 
     private func barButton(icon: String, label: String, theme: ChatTheme, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 19, weight: .medium))
+                .font(.system(size: 16.5, weight: .medium))
                 .foregroundColor(theme.canvasInk)
+                .frame(width: 40, height: 40)
+                .liquidGlass(
+                    in: Circle(),
+                    tint: Color(hex: theme.backgroundHex),
+                    tintOpacity: theme.canvasIsLight ? 0.72 : 0.44,
+                    isLight: theme.canvasIsLight,
+                    shadowRadius: 10
+                )
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(ScalePressButtonStyle())
+        .buttonStyle(ScalePressButtonStyle(scale: 0.93))
         .accessibilityLabel(label)
     }
 
@@ -466,18 +481,24 @@ struct ChatRoomView: View {
                         }
                     }
                 } label: {
+                    let sceneTitle = ChatSession.displayName(forScene: session.userCurrentScene)
                     HStack(spacing: 4) {
                         Image(systemName: "location.fill")
                             .font(.system(size: 10))
-                        Text("\(ChatSession.displayName(forScene: session.userCurrentScene)) · \(currentHeadcount.total)人")
+                        Text(sceneTitle == "默认场景" ? "在场 · \(currentHeadcount.total)人" : "\(sceneTitle) · \(currentHeadcount.total)人")
                             .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
                     }
                     .foregroundColor(theme.canvasAccent)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(theme.canvasAccent.opacity(0.14))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(theme.canvasAccent.opacity(0.32), lineWidth: 0.6))
+                    .padding(.vertical, 5.5)
+                    .liquidGlass(
+                        in: Capsule(),
+                        tint: theme.canvasAccent,
+                        tintOpacity: theme.canvasIsLight ? 0.14 : 0.16,
+                        isLight: theme.canvasIsLight,
+                        shadowRadius: 6
+                    )
                 }
 
                 ForEach(characters) { card in
@@ -519,14 +540,13 @@ struct ChatRoomView: View {
                             }
                         }
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color(hex: theme.backgroundSecondaryHex).opacity(canSpeakNow ? 0.94 : 0.68))
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule().stroke(
-                                canSpeakNow ? theme.canvasAccent.opacity(0.32) : statusTint.opacity(0.35),
-                                lineWidth: 0.6
-                            )
+                        .padding(.vertical, 4.5)
+                        .liquidGlass(
+                            in: Capsule(),
+                            tint: Color(hex: theme.backgroundSecondaryHex),
+                            tintOpacity: canSpeakNow ? (theme.canvasIsLight ? 0.78 : 0.62) : 0.36,
+                            isLight: theme.canvasIsLight,
+                            shadowRadius: 6
                         )
                     }
                     .disabled(isGenerating)
@@ -544,8 +564,9 @@ struct ChatRoomView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 6)
+            .padding(.vertical, 3)
         }
+        .liquidScrollFade(axis: .horizontal, leading: 10, trailing: 16)
     }
 
 }
@@ -584,11 +605,13 @@ private struct ChatFloatingComposerView: View {
                 Text(mode ? "上帝模式" : "角色代入").lineLimit(1).minimumScaleFactor(0.8)
             }
             .font(.caption.weight(.semibold))
-            .foregroundColor(selected ? theme.sendInk : theme.canvasInk)
-            .frame(maxWidth: .infinity, minHeight: 38)
+            .foregroundColor(selected ? theme.sendInk : theme.canvasInk.opacity(0.76))
+            .frame(maxWidth: .infinity, minHeight: 33)
             .background {
                 if selected {
-                    Capsule().fill(theme.inputAccent)
+                    Capsule()
+                        .fill(theme.inputAccent)
+                        .shadow(color: theme.inputAccent.opacity(0.28), radius: 6, x: 0, y: 2)
                         .matchedGeometryEffect(id: "mode", in: modeIndicator)
                 }
             }
@@ -605,8 +628,14 @@ private struct ChatFloatingComposerView: View {
                 perspectiveButton(true)
             }
             .padding(3)
-            .background(Color(hex: theme.assistantTextHex).opacity(0.08), in: Capsule())
-            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.83), value: observing)
+            .liquidGlass(
+                in: Capsule(),
+                tint: Color(hex: theme.backgroundSecondaryHex),
+                tintOpacity: theme.canvasIsLight ? 0.64 : 0.42,
+                isLight: theme.canvasIsLight,
+                shadowRadius: 8
+            )
+            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78), value: observing)
             .onChange(of: isGenerating) { busy in
                 if !busy, let mode = nextPerspective {
                     store.setGroupPerspective(mode, in: sessionId)
@@ -652,7 +681,7 @@ private struct ChatFloatingComposerView: View {
     var body: some View {
         let canSend = observing ? !directorDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingImageData.isEmpty
 
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             if let session = groupSession {
                 perspectiveControls(session)
                 if isGenerating && observing != session.observing {
@@ -823,34 +852,40 @@ private struct ChatFloatingComposerView: View {
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(canSend ? theme.sendInk : theme.inputInk.opacity(0.48))
+                            .foregroundColor(canSend ? theme.sendInk : theme.inputInk.opacity(0.55))
                             .frame(width: 35, height: 35)
-                            .background(canSend ? theme.inputAccent : theme.inputInk.opacity(0.10), in: Circle())
+                            .background(canSend ? theme.inputAccent : theme.inputInk.opacity(0.12), in: Circle())
+                            .scaleEffect(canSend || reduceMotion ? 1.0 : 0.94)
+                            .shadow(color: canSend ? theme.inputAccent.opacity(0.32) : .clear, radius: 8, x: 0, y: 2)
+                            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.75), value: canSend)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel(observing ? "发给导演" : "发送消息")
                     .disabled(!canSend)
-                    .buttonStyle(ScalePressButtonStyle())
+                    .buttonStyle(ScalePressButtonStyle(scale: 0.92))
                 }
             }
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .background(
-                theme.inputColor
-                    .opacity(0.96)
-                    .background(.ultraThinMaterial)
+            .liquidGlass(
+                in: RoundedRectangle(cornerRadius: theme.inputRadius, style: .continuous),
+                tint: theme.inputColor,
+                tintOpacity: isComposerFocused ? (theme.canvasIsLight ? 0.88 : 0.78) : (theme.canvasIsLight ? 0.80 : 0.68),
+                isLight: theme.canvasIsLight,
+                shadowRadius: isComposerFocused ? 18 : 14
             )
-            .clipShape(RoundedRectangle(cornerRadius: theme.inputRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: theme.inputRadius, style: .continuous)
-                    .stroke(isComposerFocused ? theme.inputAccent.opacity(0.85) : theme.inputInk.opacity(0.14), lineWidth: 1)
+                    .strokeBorder(theme.inputAccent.opacity(isComposerFocused ? 0.42 : 0), lineWidth: 0.9)
+                    .allowsHitTesting(false)
             )
-            .shadow(color: theme.inputAccent.opacity(isComposerFocused ? 0.13 : 0), radius: 10)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isComposerFocused)
+            .shadow(color: theme.inputAccent.opacity(isComposerFocused ? 0.18 : 0), radius: 20, x: 0, y: 2)
+            .offset(y: isComposerFocused && !reduceMotion ? -1 : 0)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: isComposerFocused)
             .padding(.horizontal, 13)
             .padding(.bottom, 8)
-            .padding(.top, 6)
+            .padding(.top, 4)
             .frame(maxWidth: 740)
         }
         .sheet(isPresented: $showCognition) { CognitionSheet(sessionId: sessionId).environmentObject(store) }

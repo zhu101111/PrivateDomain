@@ -105,8 +105,11 @@ struct ChatMediaSheet: View {
                     MediaSettingsList(kind: draft.kind, query: "", editing: $editing)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(TavoPalette.surfaceDark.ignoresSafeArea())
             .navigationTitle(draft.kind == .speech ? "朗读回复" : "生成剧情插图")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(TavoPalette.surfaceDark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { Button("关闭") { dismiss() } }
                 if service != nil {
@@ -191,12 +194,18 @@ struct ChatMediaSheet: View {
     private func voiceSettings(_ endpoint: MediaEndpoint) -> some View {
         Section {
             if let card = character { characterPicker(card) }
-            HStack {
-                Text("音色").fixedSize()
+            VStack(alignment: .leading, spacing: 6) {
+                Text("音色")
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(TavoPalette.textSecondary)
                 TextField(endpoint.voice.isEmpty ? "音色 ID 或路径" : endpoint.voice,
                           text: Binding(get: { voice ?? endpoint.voice(for: character?.id) }, set: { job.clear(); voice = $0 }))
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.trailing)
+                    .font(.system(.subheadline, design: .monospaced))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
+            .padding(.vertical, 2)
             if let card = character {
                 let changed = resolved(endpoint).voice != endpoint.voice(for: card.id)
                 let custom = endpoint.characterVoices[card.id.uuidString] != nil

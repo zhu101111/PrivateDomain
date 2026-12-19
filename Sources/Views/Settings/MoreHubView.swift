@@ -94,8 +94,14 @@ struct MoreHubView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showingUniversalImporter = true } label: {
-                        Image(systemName: "tray.and.arrow.down")
+                        Label("导入", systemImage: "tray.and.arrow.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(TavoPalette.champagne)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(TavoPalette.champagne.opacity(0.14), in: Capsule())
                     }
+                    .buttonStyle(ScalePressButtonStyle(scale: 0.94))
                     .accessibilityLabel("从文件导入")
                 }
             }
@@ -129,7 +135,7 @@ struct MoreHubView: View {
     }
 
     private var hairline: some View {
-        Rectangle().fill(TavoPalette.dividerDark).frame(height: 0.6).padding(.leading, 52)
+        Rectangle().fill(TavoPalette.dividerDark).frame(height: 0.6).padding(.leading, 51)
     }
 
     private func navRow<Destination: View>(
@@ -156,8 +162,10 @@ struct MoreHubView: View {
             if !detail.isEmpty {
                 Text(detail)
                     .font(.footnote)
+                    .monospacedDigit()
                     .foregroundColor(TavoPalette.textSecondary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
             }
             Image(systemName: "chevron.right")
                 .font(.system(size: 11, weight: .semibold))

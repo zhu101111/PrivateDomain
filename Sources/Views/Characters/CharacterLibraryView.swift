@@ -36,6 +36,7 @@ struct CharacterLibraryView: View {
 
     @AppStorage("library.compactPortraits") private var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var tagSelectionNS
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: compact ? 98 : 148), spacing: 12)]
     }
@@ -58,11 +59,13 @@ struct CharacterLibraryView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 4) {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             ForEach(allTags, id: \.self) { tag in
                                 let active = selectedTag == tag
                                 Button {
-                                    selectedTag = tag
+                                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78)) {
+                                        selectedTag = tag
+                                    }
                                     Haptics.selection()
                                 } label: {
                                     HStack(spacing: 4) {
@@ -71,21 +74,31 @@ struct CharacterLibraryView: View {
                                                 .font(.caption2)
                                                 .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.lamplight)
                                         }
-                                        Text(tag).font(.subheadline.weight(active ? .semibold : .regular))
+                                        Text(tag).font(.subheadline.weight(active ? .semibold : .medium))
                                     }
                                     .padding(.horizontal, 14)
-                                    .frame(minHeight: 32)
+                                    .frame(minHeight: 33)
                                     .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.textSecondary)
-                                    .background(active ? TavoPalette.champagne : TavoPalette.cardDark, in: Capsule())
+                                    .background {
+                                        if active {
+                                            Capsule()
+                                                .fill(TavoPalette.primaryGradient)
+                                                .shadow(color: Color(hex: "#5ECFC6").opacity(0.28), radius: 8, x: 0, y: 2)
+                                                .matchedGeometryEffect(id: "libraryTagPill", in: tagSelectionNS)
+                                        } else {
+                                            Capsule().fill(Color.white.opacity(0.06))
+                                        }
+                                    }
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(ScalePressButtonStyle())
+                                .buttonStyle(ScalePressButtonStyle(scale: 0.95))
                                 .accessibilityAddTraits(active ? .isSelected : [])
                             }
                         }
                         .padding(.horizontal, 16)
                     }
+                    .liquidScrollFade(axis: .horizontal, leading: 10, trailing: 22)
 
                     libraryControls(count: results.count)
                     if results.isEmpty {
@@ -279,10 +292,16 @@ private struct TavoPortraitCharacterCard: View {
                     HStack {
                         if card.isFavorite {
                             Image(systemName: "star.fill")
-                                .font(.system(size: compact ? 11 : 13, weight: .medium))
+                                .font(.system(size: compact ? 11 : 12.5, weight: .semibold))
                                 .foregroundColor(TavoPalette.lamplight)
-                                .frame(width: 27, height: 27)
-                                .background(Color.black.opacity(0.45), in: Circle())
+                                .frame(width: 28, height: 28)
+                                .background {
+                                    ZStack {
+                                        Circle().fill(.ultraThinMaterial)
+                                        Circle().fill(Color.black.opacity(0.46))
+                                    }
+                                }
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6))
                                 .padding(.leading, 9)
                                 .accessibilityLabel("已收藏")
                         }
@@ -311,7 +330,13 @@ private struct TavoPortraitCharacterCard: View {
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(width: 28, height: 28)
-                                .background(Color.black.opacity(0.45), in: Circle())
+                                .background {
+                                    ZStack {
+                                        Circle().fill(.ultraThinMaterial)
+                                        Circle().fill(Color.black.opacity(0.46))
+                                    }
+                                }
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6))
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
@@ -320,30 +345,32 @@ private struct TavoPortraitCharacterCard: View {
 
                     Spacer()
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(card.displayName)
                             .font(compact ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
                             .foregroundColor(.white)
+                            .shadow(color: .black.opacity(0.55), radius: 6, x: 0, y: 2)
                             .lineLimit(2)
                         if !card.tags.isEmpty {
                             Text(card.tags.prefix(compact ? 1 : 2).joined(separator: "  ·  "))
                                 .font(compact ? .caption2 : .caption)
-                                .foregroundColor(.white.opacity(0.86))
+                                .foregroundColor(.white.opacity(0.80))
                                 .lineLimit(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(compact ? 9 : 13)
+                    .padding(compact ? 10 : 14)
                 }
             }
         }
         .background(TavoPalette.cardDark)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(TavoPalette.hairline, lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(TavoPalette.glassSpecularRim, lineWidth: 0.65)
+                .allowsHitTesting(false)
         )
-        .shadow(color: .black.opacity(0.24), radius: 6, x: 0, y: 3)
+        .shadow(color: .black.opacity(0.36), radius: 14, x: 0, y: 6)
     }
 }
 

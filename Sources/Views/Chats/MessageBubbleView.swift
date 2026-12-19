@@ -65,6 +65,7 @@ struct MessageBubbleView: View, Equatable {
     }
     @State private var webViewHeight: CardHeight? = nil
     @State private var dedicatedHTMLHeight: CardHeight? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isUser: Bool { message.role == .user }
     private var currentReasoning: String { preview.latest?.reasoning ?? message.reasoning }
@@ -143,21 +144,25 @@ struct MessageBubbleView: View, Equatable {
                 .lineLimit(1)
                 .layoutPriority(1)
             if isGroupChat {
-                Text(ChatSession.displayName(forScene: message.sceneId))
-                    .font(.caption2)
-                    .foregroundColor(theme.canvasInk.opacity(0.8))
-                    .lineLimit(1)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(theme.canvasInk.opacity(0.08), in: Capsule())
+                let sceneLabel = ChatSession.displayName(forScene: message.sceneId)
+                if sceneLabel != "默认场景" {
+                    Text(sceneLabel)
+                        .font(.caption2.weight(.medium))
+                        .foregroundColor(theme.canvasInk.opacity(0.82))
+                        .lineLimit(1)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(theme.canvasInk.opacity(0.08), in: Capsule())
+                }
                 let count = message.visibleTo.filter { $0 != "user" }.count
                 if !message.visibleTo.isEmpty && count < totalGroupParticipants {
                     Label("仅 \(count) 位可见", systemImage: "eye.slash")
                         .font(.caption2.weight(.medium))
+                        .monospacedDigit()
                         .foregroundColor(accentColor)
                         .fixedSize(horizontal: true, vertical: false)
                 }
             }
-            if storyLayout && !isGroupChat && message.swipes.count > 1 {
+            if storyLayout && message.swipes.count > 1 {
                 Spacer(minLength: 2)
                 candidatePicker
             }
@@ -177,18 +182,30 @@ struct MessageBubbleView: View, Equatable {
         HStack(spacing: 6) {
             Button { open(.speech, displayedText) } label: {
                 Label("朗读", systemImage: "speaker.wave.2")
-                    .padding(.horizontal, 9).frame(minWidth: 36, minHeight: 32)
-                    .background(accentColor.opacity(0.08), in: Capsule())
+                    .padding(.horizontal, 9).frame(minWidth: 34, minHeight: 30)
+                    .liquidGlass(
+                        in: Capsule(),
+                        tint: Color(hex: theme.backgroundSecondaryHex),
+                        tintOpacity: theme.canvasIsLight ? 0.72 : 0.48,
+                        isLight: theme.canvasIsLight,
+                        shadowRadius: 6
+                    )
             }
             Button { open(.image, displayedText) } label: {
                 Label("配图", systemImage: "photo.artframe")
-                    .padding(.horizontal, 9).frame(minWidth: 36, minHeight: 32)
-                    .background(accentColor.opacity(0.08), in: Capsule())
+                    .padding(.horizontal, 9).frame(minWidth: 34, minHeight: 30)
+                    .liquidGlass(
+                        in: Capsule(),
+                        tint: Color(hex: theme.backgroundSecondaryHex),
+                        tintOpacity: theme.canvasIsLight ? 0.72 : 0.48,
+                        isLight: theme.canvasIsLight,
+                        shadowRadius: 6
+                    )
             }
         }
         .font(.caption.weight(.medium))
         .foregroundColor(accentColor)
-        .buttonStyle(ScalePressButtonStyle())
+        .buttonStyle(ScalePressButtonStyle(scale: 0.94))
     }
 
     var body: some View {
@@ -277,16 +294,17 @@ struct MessageBubbleView: View, Equatable {
 
                     // Independent HTML card rendered by the dedicated HTML model (isolated from story context)
                     if enableRichHTMLRendering && !message.renderedHTML.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
+                        let headerInk = theme.canvasIsLight ? Color(hex: "#2B3648") : accentColor.opacity(0.92)
+                        VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 6) {
                                 Image(systemName: "sparkles.rectangle.stack")
-                                    .font(.caption2)
+                                    .font(.caption2.weight(.semibold))
                                 Text("客观场景视觉卡片")
-                                    .font(.system(size: 10.5, weight: .medium))
+                                    .font(.caption2.weight(.semibold))
                                 Spacer()
                                 if !message.stateDigest.isEmpty {
                                     Button {
-                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
                                             showVisualFacts.toggle()
                                         }
                                         Haptics.selection()
@@ -295,39 +313,47 @@ struct MessageBubbleView: View, Equatable {
                                             Image(systemName: "eye")
                                             Text(showVisualFacts ? "收起同步事实" : "已同步视角事实")
                                         }
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundColor(accentColor)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(accentColor.opacity(0.12))
-                                        .clipShape(Capsule())
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundColor(theme.canvasIsLight ? Color(hex: "#1E293B") : accentColor)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            theme.canvasIsLight ? Color.black.opacity(0.06) : accentColor.opacity(0.14),
+                                            in: Capsule()
+                                        )
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .foregroundColor(accentColor.opacity(0.82))
+                            .foregroundColor(headerInk)
 
                             if showVisualFacts && !message.stateDigest.isEmpty {
                                 Text("剧情模型可见事实（0 HTML 占用）：\(message.stateDigest)")
-                                    .font(.system(size: 11))
-                                    .foregroundColor(textColor.opacity(0.72))
-                                    .padding(8)
+                                    .font(.caption2)
+                                    .foregroundColor(theme.canvasIsLight ? Color(hex: "#475569") : textColor.opacity(0.76))
+                                    .padding(9)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color.white.opacity(0.05))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .background(theme.canvasIsLight ? Color.black.opacity(0.04) : Color.white.opacity(0.05))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                             }
 
                             htmlCard(message.renderedHTML, key: dedicatedWebHeightCacheKey,
                                      fontSize: max(13, resolvedFontSize - 1), measurement: $dedicatedHTMLHeight)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
-                        .padding(10)
-                        .background(Color.black.opacity(0.22))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(11)
+                        .background(theme.canvasIsLight ? Color(hex: "#F8FAFC").opacity(0.95) : Color.black.opacity(0.28))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(accentColor.opacity(0.22), lineWidth: 0.6)
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(
+                                    theme.canvasIsLight ? Color.black.opacity(0.08) : Color.white.opacity(0.12),
+                                    lineWidth: 0.65
+                                )
                                 .allowsHitTesting(false)
                         )
+                        .shadow(color: .black.opacity(theme.canvasIsLight ? 0.06 : 0.20), radius: 8, x: 0, y: 3)
                     }
                     if let file = message.sceneFiles.first {
                         SceneIllustration(file: file, count: message.sceneFiles.count,
@@ -336,29 +362,65 @@ struct MessageBubbleView: View, Equatable {
                             .id(file)
                     }
                 }
-                .padding(.horizontal, parts == nil ? (storyLayout ? 17 : 14) : 0)
-                .padding(.vertical, parts == nil ? (storyLayout ? 15 : 10) : 0)
+                .padding(.horizontal, parts == nil ? (storyLayout ? 18 : 14) : 0)
+                .padding(.vertical, parts == nil ? (storyLayout ? 16 : 10) : 0)
                 .frame(maxWidth: (useListStyle || (!isUser && theme.mix?.bubbles != .blue)) ? .infinity : nil, alignment: .leading)
-                .background(parts == nil ? bubbleColor : Color.clear)
+                .background {
+                    if parts == nil {
+                        let radius = storyLayout ? max(theme.bubbleCornerRadius, 22) : theme.bubbleCornerRadius
+                        ZStack {
+                            if !theme.canvasIsLight {
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .fill(.ultraThinMaterial)
+                            }
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(bubbleColor.opacity(theme.canvasIsLight ? 0.96 : 0.80))
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(theme.canvasIsLight ? 0.25 : (isUser ? 0.11 : 0.08)),
+                                            .clear
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .center
+                                    )
+                                )
+                        }
+                    }
+                }
                 .overlay(alignment: .leading) {
                     if theme.mix?.bubbles == .ink && !isUser {
                         Rectangle().fill(accentColor.opacity(0.65)).frame(width: 2)
                     }
                 }
-                .overlay {
-                    LinearGradient(colors: [accentColor.opacity(parts != nil ? 0 : (isUser ? 0.09 : 0.035)), .clear],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                        .allowsHitTesting(false)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: parts == nil ? theme.bubbleCornerRadius : 0, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: parts == nil ? (storyLayout ? max(theme.bubbleCornerRadius, 22) : theme.bubbleCornerRadius) : 0, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous)
-                        .stroke(
-                            isHighlighted ? accentColor : theme.canvasInk.opacity(isUser ? 0.10 : 0.08),
+                    RoundedRectangle(cornerRadius: storyLayout ? max(theme.bubbleCornerRadius, 22) : theme.bubbleCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            isHighlighted
+                                ? AnyShapeStyle(accentColor)
+                                : AnyShapeStyle(
+                                    LinearGradient(
+                                        colors: [
+                                            theme.canvasIsLight ? Color.white.opacity(0.70) : Color.white.opacity(isUser ? 0.24 : 0.20),
+                                            theme.canvasIsLight ? Color.black.opacity(0.06) : Color.white.opacity(0.04)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                ),
                             lineWidth: isHighlighted ? 1.8 : (parts == nil ? 0.65 : 0)
                         )
                         .allowsHitTesting(false)
                 )
+                .shadow(
+                    color: parts == nil ? Color.black.opacity(theme.canvasIsLight ? 0.05 : 0.26) : .clear,
+                    radius: theme.canvasIsLight ? 6 : 14,
+                    x: 0,
+                    y: theme.canvasIsLight ? 2 : 5
+                )
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: message.currentSwipeIndex)
                 .contextMenu {
                     Button {
                         UIPasteboard.general.string = message.content
@@ -440,46 +502,54 @@ struct MessageBubbleView: View, Equatable {
     private var waitingForStory: Bool { isStreaming && displayedText.isEmpty }
 
     private var thinkingSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.82)) {
                     showThinking.toggle()
                 }
                 Haptics.selection()
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     if waitingForStory {
                         ThinkingEffect(tint: accentColor)
-                        Text("正在整理思绪…").font(.caption.weight(.medium))
+                        LiquidShimmerText(
+                            text: "正在整理思绪…",
+                            baseColor: accentColor.opacity(0.90),
+                            highlightColor: theme.canvasIsLight ? accentColor : .white,
+                            font: .caption.weight(.medium)
+                        )
                     } else {
                         Image(systemName: "sparkles").font(.caption2)
                         Text(showThinking ? "收起内心推演" : "查看思考过程（\(currentReasoning.count) 字）")
                             .font(.caption.weight(.medium))
+                            .monospacedDigit()
                     }
                     Spacer()
                     if !currentReasoning.isEmpty {
-                        Image(systemName: showThinking ? "chevron.up" : "chevron.down")
-                            .font(.caption2)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .rotationEffect(.degrees(showThinking ? 180 : 0))
                     }
                 }
                 .foregroundColor(accentColor.opacity(0.92))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.05))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(theme.canvasIsLight ? Color.black.opacity(0.04) : Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ScalePressButtonStyle(scale: 0.985))
             .disabled(currentReasoning.isEmpty)
 
             if showThinking && !currentReasoning.isEmpty {
                 Text(RegexEngine.storyDisplay(currentReasoning, reasoning: true))
                     .font(.system(size: max(12.0, resolvedFontSize - 2)))
-                    .foregroundColor(textColor.opacity(0.68))
-                    .lineSpacing(4)
-                    .padding(10)
+                    .foregroundColor(textColor.opacity(0.72))
+                    .lineSpacing(4.5)
+                    .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.black.opacity(0.22))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(theme.canvasIsLight ? Color.black.opacity(0.035) : Color.black.opacity(0.24))
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
         }
     }
@@ -535,7 +605,7 @@ struct MessageBubbleView: View, Equatable {
     }
 
     private var showCandidateBelow: Bool {
-        !isUser && message.swipes.count > 1 && (!storyLayout || isGroupChat)
+        !isUser && message.swipes.count > 1 && !storyLayout
     }
 
     private var candidatePicker: some View {
@@ -578,8 +648,13 @@ struct MessageBubbleView: View, Equatable {
         .buttonStyle(.plain)
         .font(.caption.weight(.medium))
         .foregroundColor(theme.canvasInk.opacity(0.88))
-        .background(Color(hex: theme.backgroundSecondaryHex).opacity(0.85), in: Capsule())
-        .overlay(Capsule().stroke(theme.canvasInk.opacity(0.11), lineWidth: 0.7))
+        .liquidGlass(
+            in: Capsule(),
+            tint: Color(hex: theme.backgroundSecondaryHex),
+            tintOpacity: theme.canvasIsLight ? 0.78 : 0.50,
+            isLight: theme.canvasIsLight,
+            shadowRadius: 8
+        )
     }
 
     private func responseActions(horizontalLabels: Bool) -> some View {
@@ -593,8 +668,14 @@ struct MessageBubbleView: View, Equatable {
                 messageAction(icon: "pencil", title: "编辑", inline: horizontalLabels, action: onEdit)
             }
         }
-        .background(Color(hex: theme.backgroundSecondaryHex).opacity(0.88), in: Capsule())
-        .overlay(Capsule().stroke(theme.canvasInk.opacity(0.10), lineWidth: 0.7))
+        .padding(.horizontal, 4)
+        .liquidGlass(
+            in: Capsule(),
+            tint: Color(hex: theme.backgroundSecondaryHex),
+            tintOpacity: theme.canvasIsLight ? 0.78 : 0.52,
+            isLight: theme.canvasIsLight,
+            shadowRadius: 10
+        )
     }
 
     private func messageAction(icon: String, title: String, inline: Bool = true, action: @escaping () -> Void) -> some View {

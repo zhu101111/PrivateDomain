@@ -71,6 +71,7 @@ struct StudioHistory: View {
                         }
                     }.padding(.horizontal, 10)
                 }.scrollDismissesKeyboard(.interactively)
+                    .liquidScrollFade(axis: .vertical, leading: 6, trailing: 14)
             }
         }
         .background(TavoPalette.drawerDark.ignoresSafeArea())

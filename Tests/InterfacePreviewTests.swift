@@ -39,6 +39,19 @@ final class InterfacePreviewTests: XCTestCase {
         XCTAssertFalse(ChatTheme.hasLightFill("bad"))
     }
 
+    @MainActor func testLiquidGlassPrimitivesRender() {
+        let shimmer = LiquidShimmerText(text: "正在整理思绪…", baseColor: TavoPalette.champagne)
+            .padding(12)
+            .liquidGlass(in: Capsule())
+        let shimmerImage = ImageRenderer(content: shimmer).uiImage
+        XCTAssertNotNil(shimmerImage)
+
+        let button = ChampagnePillButton(title: "开始新对话", icon: "bubble.left.and.bubble.right.fill", action: {})
+            .frame(width: 240)
+        let buttonImage = ImageRenderer(content: button).uiImage
+        XCTAssertNotNil(buttonImage)
+    }
+
     @MainActor func testSampleScreens() async throws {
         let temp = FileManager.default.temporaryDirectory
         let root = temp.appendingPathComponent(UUID().uuidString, isDirectory: true)

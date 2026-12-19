@@ -781,8 +781,10 @@ struct RichMessageWebView: UIViewRepresentable {
           :root {
             --text: \(textHex);
             --accent: \(accentHex);
-            --card-bg: rgba(255, 255, 255, 0.05);
+            --card-bg: rgba(255, 255, 255, 0.055);
+            --muted-bg: rgba(255, 255, 255, 0.08);
             --border: rgba(255, 255, 255, 0.12);
+            --radius: 12px;
           }
           * { box-sizing: border-box; }
           html, body {
@@ -852,26 +854,31 @@ struct RichMessageWebView: UIViewRepresentable {
             border-collapse: collapse;
             margin: 0.6em 0;
             font-size: 0.92em;
+            font-variant-numeric: tabular-nums;
             background: var(--card-bg);
-            border-radius: 10px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
             overflow: hidden;
           }
           th, td {
-            border: 1px solid var(--border);
-            padding: 6px 8px;
+            border-bottom: 1px solid var(--border);
+            border-right: 1px solid var(--border);
+            padding: 6px 9px;
             text-align: left;
           }
+          th:last-child, td:last-child { border-right: none; }
+          tr:last-child td { border-bottom: none; }
           th {
-            background: rgba(255,255,255,0.07);
+            background: var(--muted-bg);
             color: var(--accent);
             font-weight: 600;
           }
           details {
             margin: 0.55em 0;
-            padding: 8px 11px;
+            padding: 9px 12px;
             background: var(--card-bg);
             border: 1px solid var(--border);
-            border-radius: 12px;
+            border-radius: var(--radius);
           }
           summary {
             cursor: pointer;

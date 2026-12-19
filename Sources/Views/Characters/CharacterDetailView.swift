@@ -64,10 +64,11 @@ struct CharacterDetailView: View {
                     }
                     .padding(16)
                 }
-                .background(TavoPalette.surfaceDark)
+                .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
                 .chatLaunchSheet($pendingLaunch)
                 .navigationTitle("角色详情")
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(TavoPalette.surfaceDark, for: .navigationBar)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Menu {
@@ -146,51 +147,51 @@ struct CharacterDetailView: View {
     }
 
     private func headerSection(card: CharacterCard) -> some View {
-        VStack(spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
-                AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 96, shape: .rounded)
-                    .onTapGesture {
-                        if card.displayPortrait != nil {
-                            showingAvatarPreview = true
+        VelvetCard(padding: 16) {
+            VStack(spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
+                    AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 96, shape: .rounded)
+                        .shadow(color: .black.opacity(0.32), radius: 10, x: 0, y: 4)
+                        .onTapGesture {
+                            if card.displayPortrait != nil {
+                                showingAvatarPreview = true
+                            }
                         }
-                    }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(card.displayName)
-                        .font(.title2.bold())
-                    HStack(spacing: 6) {
-                        Text(card.sourceSpec.displayLabel)
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.accentColor.opacity(0.18))
-                            .foregroundColor(.accentColor)
-                            .clipShape(Capsule())
-                        if !card.creator.isEmpty {
-                            Text("作者：\(card.creator)")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(card.displayName)
+                            .font(.title2.bold())
+                            .foregroundColor(TavoPalette.textPrimary)
+                        HStack(spacing: 6) {
+                            Text(card.sourceSpec.displayLabel)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(TavoPalette.champagne.opacity(0.16), in: Capsule())
+                                .foregroundColor(TavoPalette.champagne)
+                            if !card.creator.isEmpty {
+                                Text("作者：\(card.creator)")
+                                    .font(.caption)
+                                    .foregroundColor(TavoPalette.textSecondary)
+                            }
+                        }
+                        if !card.tags.isEmpty {
+                            Text(card.tags.joined(separator: " · "))
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(TavoPalette.textSecondary)
+                                .lineLimit(2)
                         }
                     }
-                    if !card.tags.isEmpty {
-                        Text(card.tags.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .lineLimit(2)
-                    }
+                    Spacer()
                 }
-                Spacer()
-            }
 
-            ChampagnePillButton(title: "开始新对话", icon: "bubble.left.and.bubble.right.fill") {
-                pendingLaunch = ChatLaunch { start in
-                    onStartSession(store.createSession(for: card, greetingIndex: selectedGreetingIndex, start: start))
+                ChampagnePillButton(title: "开始新对话", icon: "bubble.left.and.bubble.right.fill") {
+                    pendingLaunch = ChatLaunch { start in
+                        onStartSession(store.createSession(for: card, greetingIndex: selectedGreetingIndex, start: start))
+                    }
                 }
             }
         }
-        .padding(14)
-        .background(TavoPalette.cardDark)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     @ViewBuilder
@@ -200,35 +201,58 @@ struct CharacterDetailView: View {
             let safeIdx = min(selectedGreetingIndex, greetings.count - 1)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("开场白（\(safeIdx + 1)/\(greetings.count)）")
-                        .font(.headline)
+                    Text("开场白")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(TavoPalette.textSecondary)
+                        .padding(.leading, 4)
                     Spacer()
                     if greetings.count > 1 {
-                        Button {
-                            selectedGreetingIndex = (safeIdx - 1 + greetings.count) % greetings.count
-                            Haptics.selection()
-                        } label: {
-                            Image(systemName: "chevron.left.circle").frame(width: 44, height: 44)
+                        HStack(spacing: 0) {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    selectedGreetingIndex = (safeIdx - 1 + greetings.count) % greetings.count
+                                }
+                                Haptics.selection()
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(width: 34, height: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("上一条开场白")
+                            Text("\(safeIdx + 1)/\(greetings.count)")
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundColor(TavoPalette.textPrimary)
+                                .padding(.horizontal, 4)
+                            Button {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    selectedGreetingIndex = (safeIdx + 1) % greetings.count
+                                }
+                                Haptics.selection()
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(width: 34, height: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("下一条开场白")
                         }
-                        .accessibilityLabel("上一条开场白")
-                        Button {
-                            selectedGreetingIndex = (safeIdx + 1) % greetings.count
-                            Haptics.selection()
-                        } label: {
-                            Image(systemName: "chevron.right.circle").frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("下一条开场白")
+                        .foregroundColor(TavoPalette.champagne)
+                        .liquidGlass(in: Capsule(), tint: TavoPalette.cardDark, tintOpacity: 0.65, shadowRadius: 8)
+                        .buttonStyle(.plain)
                     }
                 }
 
-                Text(GreetingPreview.text(greetings[safeIdx], character: card.displayName, user: store.resolvedPersona().name))
-                    .font(.body)
-                    .lineSpacing(5)
-                    .foregroundColor(.primary)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(TavoPalette.cardDark)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                VelvetCard(padding: 15) {
+                    Text(GreetingPreview.text(greetings[safeIdx], character: card.displayName, user: store.resolvedPersona().name))
+                        .font(.body)
+                        .lineSpacing(5)
+                        .foregroundColor(TavoPalette.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .id(safeIdx)
+                        .transition(.opacity)
+                }
             }
         }
     }
@@ -237,18 +261,19 @@ struct CharacterDetailView: View {
     private func infoBlock(title: String, content: String) -> some View {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 7) {
                 Text(title)
-                    .font(.headline)
-                Text(trimmed)
-                    .font(.subheadline)
-                    .lineSpacing(4)
-                    .foregroundColor(.secondary)
-                    .textSelection(.enabled)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(TavoPalette.cardDark)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(TavoPalette.textSecondary)
+                    .padding(.leading, 4)
+                VelvetCard(padding: 15) {
+                    Text(trimmed)
+                        .font(.subheadline)
+                        .lineSpacing(4.5)
+                        .foregroundColor(TavoPalette.textSecondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
     }

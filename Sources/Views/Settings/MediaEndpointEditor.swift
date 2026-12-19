@@ -182,8 +182,11 @@ struct MediaEndpointEditor: View {
                 }
                 MediaRunSection(job: job, service: endpoint, text: sample, testing: true)
             }
+            .scrollContentBackground(.hidden)
+            .background(TavoPalette.surfaceDark.ignoresSafeArea())
             .navigationTitle("\(endpoint.kind.title) API")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(TavoPalette.surfaceDark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .navigationBarTrailing) { Button("保存", action: save).fontWeight(.semibold) }

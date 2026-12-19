@@ -94,24 +94,29 @@ struct MediaRunSection: View {
     var body: some View {
         Section {
             if job.busy {
-                HStack {
-                    ProgressView()
-                    Text("正在\(service.kind.action)…").font(.subheadline)
+                HStack(spacing: 10) {
+                    ProgressView().tint(TavoPalette.champagne)
+                    LiquidShimmerText(
+                        text: "正在\(service.kind.action)…",
+                        baseColor: TavoPalette.textPrimary,
+                        highlightColor: TavoPalette.champagneSoft,
+                        font: .subheadline.weight(.medium)
+                    )
                     Spacer()
                     Button("取消") { job.clear() }
+                        .foregroundColor(TavoPalette.textSecondary)
                 }
             } else {
-                Button {
+                ChampagnePillButton(
+                    title: testing ? (service.kind == .speech ? "试听接口" : "测试生图") : service.kind.action,
+                    icon: service.kind.icon,
+                    fullWidth: true,
+                    isDisabled: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) {
                     job.start(service, text: text)
-                } label: {
-                    Label(testing ? (service.kind == .speech ? "试听接口" : "测试生图") : service.kind.action,
-                          systemImage: service.kind.icon)
-                        .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(hex: "#126C61"))
-                .foregroundColor(.white)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
             if job.audioReady {
                 Button {

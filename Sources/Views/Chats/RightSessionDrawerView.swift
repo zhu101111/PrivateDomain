@@ -69,7 +69,7 @@ struct RightSessionDrawerView: View {
                             fileName: primaryChar?.displayPortrait,
                             fallbackTitle: primaryChar?.displayName ?? session.title,
                             size: 46,
-                            shape: .rounded
+                            shape: .circle
                         )
                         VStack(alignment: .leading, spacing: 3) {
                             Text(session.title)
@@ -77,7 +77,8 @@ struct RightSessionDrawerView: View {
                                 .foregroundColor(TavoPalette.textPrimary)
                                 .lineLimit(1)
                             Text(session.isGroupChat ? "群聊 · \(session.characterIds.count) 位角色" : "\(session.activeBranchMessages().count) 条对话记录")
-                                .font(.caption2)
+                                .font(.caption)
+                                .monospacedDigit()
                                 .foregroundColor(TavoPalette.textSecondary)
                         }
                         Spacer()
@@ -88,108 +89,127 @@ struct RightSessionDrawerView: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(TavoPalette.champagne)
                                 .frame(width: 36, height: 36)
-                                .background(TavoPalette.champagne.opacity(0.12), in: Circle())
+                                .liquidGlass(in: Circle(), tint: TavoPalette.champagne, tintOpacity: 0.14, shadowRadius: 6)
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .accessibilityLabel("添加角色")
-                        .buttonStyle(ScalePressButtonStyle())
+                        .buttonStyle(ScalePressButtonStyle(scale: 0.93))
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 16)
-                    .padding(.bottom, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 12)
 
-                    // Grouped velvet cards instead of flat plain rows
+                    // Grouped translucent glass cards with clean section headers
                     ScrollView(showsIndicators: false) {
-                        VStack(spacing: 12) {
-                            VelvetCard(padding: 0) {
-                                VStack(spacing: 0) {
-                                    drawerItemRow(icon: "person", title: "用户身份", value: persona.name) {
-                                        activeSheet = .personaPicker
-                                    }
-                                    hairlineInset
-                                    drawerItemRow(icon: "cpu", title: "聊天 API", value: store.resolvedAPIDisplayLabel(for: session)) {
-                                        activeSheet = .apiPicker
-                                    }
-                                    hairlineInset
-                                    drawerItemRow(icon: "slider.horizontal.3", title: "预设", value: preset.name) {
-                                        activeSheet = .presetPicker
-                                    }
-                                    hairlineInset
-                                    deviceTimeToggle(enabled: session.deviceTimeEnabled)
-                                }
-                            }
-
-                            VelvetCard(padding: 0) {
-                                VStack(spacing: 0) {
-                                    drawerItemRow(icon: "book.closed", title: "世界书", value: activeLoreCount > 0 ? "\(activeLoreCount) 本" : "未挂载") {
-                                        activeSheet = .lorebookMultiPicker
-                                    }
-                                    hairlineInset
-                                    drawerItemRow(icon: "chevron.left.forwardslash.chevron.right", title: "正则", value: activeRegexCount > 0 ? "\(activeRegexCount) 条" : "全部") {
-                                        activeSheet = .regexMultiPicker
-                                    }
-                                    hairlineInset
-                                    drawerItemRow(icon: "paintpalette", title: "主题样式", value: theme.name) {
-                                        activeSheet = .themeOverride
-                                    }
-                                    hairlineInset
-                                    drawerItemRow(icon: "brain.head.profile", title: "长记忆", value: session.longMemoryEnabled ? "开启" : "关闭") {
-                                        activeSheet = .longMemory
-                                    }
-                                    hairlineInset
-                                    drawerItemRow(
-                                        icon: "text.badge.plus",
-                                        title: "续写与渲染",
-                                        value: {
-                                            let target = session.targetMinWordCountOverride ?? (preset.autoContinueEnabled ? preset.targetMinWordCount : 0)
-                                            return target > 0 ? "\(target) 字" : (session.enableRichHTMLRendering ? "HTML 开启" : "基础")
-                                        }()
-                                    ) {
-                                        activeSheet = .longOutputAndRender
+                        VStack(alignment: .leading, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("对话核心")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(TavoPalette.textTertiary)
+                                    .padding(.leading, 8)
+                                VelvetCard(padding: 0) {
+                                    VStack(spacing: 0) {
+                                        drawerItemRow(icon: "person", title: "用户身份", value: persona.name) {
+                                            activeSheet = .personaPicker
+                                        }
+                                        hairlineInset
+                                        drawerItemRow(icon: "cpu", title: "聊天 API", value: store.resolvedAPIDisplayLabel(for: session)) {
+                                            activeSheet = .apiPicker
+                                        }
+                                        hairlineInset
+                                        drawerItemRow(icon: "slider.horizontal.3", title: "预设", value: preset.name) {
+                                            activeSheet = .presetPicker
+                                        }
+                                        hairlineInset
+                                        deviceTimeToggle(enabled: session.deviceTimeEnabled)
                                     }
                                 }
                             }
 
-                            VelvetCard(padding: 0) {
-                                VStack(spacing: 0) {
-                                    drawerItemRow(
-                                        icon: "theatermasks",
-                                        title: session.isGroupChat ? "人称与导演" : "叙事人称",
-                                        value: {
-                                            if session.isGroupChat {
-                                                let alive = session.sessionCharacters.filter { $0.isActive && $0.status == .alive }.count
-                                                return "\(session.narrativePOV == .firstPerson ? "第一人称" : "限知") · \(alive) 活"
-                                            }
-                                            return String(session.narrativePOV.displayTitle.prefix { $0 != "（" })
-                                        }()
-                                    ) {
-                                        activeSheet = .groupDirectorControl
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("世界与风格")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(TavoPalette.textTertiary)
+                                    .padding(.leading, 8)
+                                VelvetCard(padding: 0) {
+                                    VStack(spacing: 0) {
+                                        drawerItemRow(icon: "book.closed", title: "世界书", value: activeLoreCount > 0 ? "\(activeLoreCount) 本" : "未挂载") {
+                                            activeSheet = .lorebookMultiPicker
+                                        }
+                                        hairlineInset
+                                        drawerItemRow(icon: "chevron.left.forwardslash.chevron.right", title: "正则", value: activeRegexCount > 0 ? "\(activeRegexCount) 条" : "全部") {
+                                            activeSheet = .regexMultiPicker
+                                        }
+                                        hairlineInset
+                                        drawerItemRow(icon: "paintpalette", title: "主题样式", value: theme.name) {
+                                            activeSheet = .themeOverride
+                                        }
+                                        hairlineInset
+                                        drawerItemRow(icon: "brain.head.profile", title: "长记忆", value: session.longMemoryEnabled ? "开启" : "关闭") {
+                                            activeSheet = .longMemory
+                                        }
+                                        hairlineInset
+                                        drawerItemRow(
+                                            icon: "text.badge.plus",
+                                            title: "续写与渲染",
+                                            value: {
+                                                let target = session.targetMinWordCountOverride ?? (preset.autoContinueEnabled ? preset.targetMinWordCount : 0)
+                                                return target > 0 ? "\(target) 字" : (session.enableRichHTMLRendering ? "HTML 开启" : "基础")
+                                            }()
+                                        ) {
+                                            activeSheet = .longOutputAndRender
+                                        }
                                     }
-                                    hairlineInset
-                                    drawerItemRow(
-                                        icon: "text.alignleft",
-                                        title: "上下文与视角",
-                                        value: "\(max(8192, session.maxContextTokensOverride ?? preset.maxContextTokens) / 1024)K"
-                                    ) {
-                                        activeSheet = .contextInspector
-                                    }
-                                    hairlineInset
-                                    drawerItemRow(icon: "doc.text", title: "作者注释与导出", value: "") {
-                                        activeSheet = .advancedConfig
-                                    }
-                                    hairlineInset
-                                    drawerItemRow(icon: "terminal", title: "运行日志", value: "\(AppLogStore.shared.snapshotEntries().count) 条") {
-                                        activeSheet = .runtimeLogs
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("导演与诊断")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(TavoPalette.textTertiary)
+                                    .padding(.leading, 8)
+                                VelvetCard(padding: 0) {
+                                    VStack(spacing: 0) {
+                                        drawerItemRow(
+                                            icon: "theatermasks",
+                                            title: session.isGroupChat ? "人称与导演" : "叙事人称",
+                                            value: {
+                                                if session.isGroupChat {
+                                                    let alive = session.sessionCharacters.filter { $0.isActive && $0.status == .alive }.count
+                                                    return "\(session.narrativePOV == .firstPerson ? "第一人称" : "限知") · \(alive) 活"
+                                                }
+                                                return String(session.narrativePOV.displayTitle.prefix { $0 != "（" })
+                                            }()
+                                        ) {
+                                            activeSheet = .groupDirectorControl
+                                        }
+                                        hairlineInset
+                                        drawerItemRow(
+                                            icon: "text.alignleft",
+                                            title: "上下文与视角",
+                                            value: "\(max(8192, session.maxContextTokensOverride ?? preset.maxContextTokens) / 1024)K"
+                                        ) {
+                                            activeSheet = .contextInspector
+                                        }
+                                        hairlineInset
+                                        drawerItemRow(icon: "doc.text", title: "作者注释与导出", value: "") {
+                                            activeSheet = .advancedConfig
+                                        }
+                                        hairlineInset
+                                        drawerItemRow(icon: "terminal", title: "运行日志", value: "\(AppLogStore.shared.snapshotEntries().count) 条") {
+                                            activeSheet = .runtimeLogs
+                                        }
                                     }
                                 }
                             }
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 8)
                     }
+                    .liquidScrollFade(axis: .vertical, leading: 6, trailing: 14)
 
-                    Divider().overlay(TavoPalette.dividerDark)
+                    Rectangle().fill(TavoPalette.dividerDark).frame(height: 0.6)
 
                     // Bottom 3 structured action tiles
                     HStack(spacing: 8) {
@@ -285,7 +305,7 @@ struct RightSessionDrawerView: View {
         Rectangle()
             .fill(TavoPalette.dividerDark)
             .frame(height: 0.6)
-            .padding(.leading, 44)
+            .padding(.leading, 46)
     }
 
     private func drawerItemRow(icon: String, title: String, value: String, action: @escaping () -> Void) -> some View {
@@ -295,19 +315,21 @@ struct RightSessionDrawerView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 14.5, weight: .medium))
                     .foregroundColor(TavoPalette.champagne)
                     .frame(width: 22)
                 Text(title)
                     .font(.subheadline.weight(.medium))
                     .foregroundColor(TavoPalette.textPrimary)
                     .layoutPriority(1)
-                Spacer(minLength: 0)
+                Spacer(minLength: 6)
                 if !value.isEmpty {
                     Text(value)
                         .font(.caption)
+                        .monospacedDigit()
                         .foregroundColor(TavoPalette.textSecondary)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))

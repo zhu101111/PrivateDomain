@@ -87,7 +87,8 @@ struct MainTabView: View {
                         }
                     }
                 }
-                .scaleEffect(isAnyDrawerOpen && !reduceMotion ? 0.97 : 1.0)
+                .scaleEffect(isAnyDrawerOpen && !reduceMotion ? 0.955 : 1.0)
+                .blur(radius: isAnyDrawerOpen && !reduceMotion ? 1.6 : 0)
                 .accessibilityHidden(isAnyDrawerOpen)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 36, coordinateSpace: .local)
@@ -108,14 +109,14 @@ struct MainTabView: View {
 
                 // Soft dim backdrop
                 if isAnyDrawerOpen {
-                    Color.black.opacity(0.56)
+                    Color.black.opacity(0.42)
                         .ignoresSafeArea()
                         .onTapGesture { closeDrawers() }
                         .transition(.opacity)
                         .zIndex(10)
                 }
 
-                // Left Drawer
+                // Left Drawer (Translucent Liquid Glass)
                 if showLeftDrawer {
                     HStack(spacing: 0) {
                         LeftDrawerView(
@@ -141,20 +142,27 @@ struct MainTabView: View {
                             }
                         )
                         .frame(width: drawerWidth)
-                        .background(TavoPalette.drawerDark.ignoresSafeArea())
+                        .background {
+                            ZStack {
+                                Rectangle().fill(.ultraThinMaterial)
+                                TavoPalette.drawerDark.opacity(0.80)
+                            }
+                            .ignoresSafeArea()
+                        }
                         .overlay(alignment: .trailing) {
                             Rectangle()
-                                .fill(TavoPalette.hairline)
+                                .fill(Color.white.opacity(0.14))
                                 .frame(width: 0.6)
                                 .ignoresSafeArea()
                         }
+                        .shadow(color: .black.opacity(0.42), radius: 24, x: 8, y: 0)
                         Spacer(minLength: 0)
                     }
                     .transition(.move(edge: .leading))
                     .zIndex(20)
                 }
 
-                // Right Drawer
+                // Right Drawer (Translucent Liquid Glass)
                 if showRightDrawer, let sid = activeSessionId {
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
@@ -167,25 +175,32 @@ struct MainTabView: View {
                             }
                         )
                         .frame(width: drawerWidth)
-                        .background(TavoPalette.drawerDark.ignoresSafeArea())
+                        .background {
+                            ZStack {
+                                Rectangle().fill(.ultraThinMaterial)
+                                TavoPalette.drawerDark.opacity(0.80)
+                            }
+                            .ignoresSafeArea()
+                        }
                         .overlay(alignment: .leading) {
                             Rectangle()
-                                .fill(TavoPalette.hairline)
+                                .fill(Color.white.opacity(0.14))
                                 .frame(width: 0.6)
                                 .ignoresSafeArea()
                         }
+                        .shadow(color: .black.opacity(0.42), radius: 24, x: -8, y: 0)
                     }
                     .transition(.move(edge: .trailing))
                     .zIndex(20)
                 }
 
-                // Refined dark glass toast
+                // Refined floating liquid glass toast
                 if let toast = store.toast {
                     VStack {
                         HStack(spacing: 9) {
                             Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                                 .font(.subheadline)
-                                .foregroundColor(toast.isError ? Color(hex: "#F59E0B") : TavoPalette.champagne)
+                                .foregroundColor(toast.isError ? TavoPalette.lamplight : TavoPalette.champagne)
                             Text(toast.message)
                                 .font(.footnote.weight(.medium))
                                 .foregroundColor(TavoPalette.textPrimary)
@@ -193,13 +208,7 @@ struct MainTabView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 11)
-                        .background(TavoPalette.cardElevated.opacity(0.96))
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(TavoPalette.champagne.opacity(toast.isError ? 0.25 : 0.35), lineWidth: 0.7)
-                        )
-                        .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 6)
+                        .liquidGlass(in: Capsule(), tint: TavoPalette.cardElevated, tintOpacity: 0.78, shadowRadius: 16)
                         .padding(.top, 10)
                         .padding(.horizontal, 18)
                         Spacer()
@@ -276,7 +285,7 @@ struct MainTabView: View {
 
     private func openLeftDrawer() {
         store.refreshPendingFolderCount()
-        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84)) {
             showRightDrawer = false
             showLeftDrawer = true
         }
@@ -284,7 +293,7 @@ struct MainTabView: View {
     }
 
     private func openRightDrawer() {
-        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84)) {
             showLeftDrawer = false
             showRightDrawer = true
         }
@@ -292,7 +301,7 @@ struct MainTabView: View {
     }
 
     private func closeDrawers() {
-        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.88)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)) {
             showLeftDrawer = false
             showRightDrawer = false
         }
@@ -309,6 +318,8 @@ private enum LeftChatFilter: String, CaseIterable {
 
 struct LeftDrawerView: View {
     @EnvironmentObject private var store: TavernStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var filterTabNS
     @State private var pendingLaunch: ChatLaunch?
     @State private var filter: LeftChatFilter = .all
 
@@ -415,32 +426,46 @@ struct LeftDrawerView: View {
                 .padding(.bottom, 10)
             }
 
-            HStack(spacing: 0) {
+            HStack(spacing: 2) {
                 ForEach(LeftChatFilter.allCases, id: \.self) { item in
                     let selected = filter == item
                     Button {
-                        filter = item
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78)) {
+                            filter = item
+                        }
                         Haptics.selection()
                     } label: {
                         Text(item.rawValue)
-                            .font(.subheadline.weight(selected ? .semibold : .regular))
-                            .foregroundColor(selected ? TavoPalette.champagne : TavoPalette.textSecondary)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .overlay(alignment: .bottom) {
-                                if selected { Capsule().fill(TavoPalette.champagne).frame(width: 30, height: 3) }
+                            .font(.subheadline.weight(selected ? .semibold : .medium))
+                            .foregroundColor(selected ? .white : TavoPalette.textSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .background {
+                                if selected {
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.15))
+                                        .overlay(
+                                            Capsule()
+                                                .strokeBorder(TavoPalette.glassSpecularRim, lineWidth: 0.65)
+                                        )
+                                        .shadow(color: .black.opacity(0.22), radius: 6, x: 0, y: 2)
+                                        .matchedGeometryEffect(id: "leftDrawerFilter", in: filterTabNS)
+                                }
                             }
+                            .frame(minHeight: 38)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 12)
-            Divider().overlay(TavoPalette.dividerDark)
+            .padding(3)
+            .background(Color.white.opacity(0.06), in: Capsule())
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
 
             // Session list
             ScrollView(showsIndicators: false) {
-                LazyVStack(spacing: 6) {
+                LazyVStack(spacing: 4) {
                     if filteredSessions.isEmpty {
                         Text(filter == .all ? "点右上角新建对话" : "暂无\(filter.rawValue)会话")
                             .font(.caption)
@@ -461,12 +486,16 @@ struct LeftDrawerView: View {
                                             size: 46,
                                             shape: .circle
                                         )
+                                        .overlay(
+                                            Circle()
+                                                .stroke(isCurrent ? TavoPalette.champagne.opacity(0.85) : .clear, lineWidth: 1.5)
+                                        )
                                         VStack(alignment: .leading, spacing: 3) {
                                             HStack(spacing: 4) {
                                                 if session.isPinned {
                                                     Image(systemName: "pin.fill")
                                                         .font(.system(size: 9))
-                                                        .foregroundColor(TavoPalette.champagne)
+                                                        .foregroundColor(TavoPalette.lamplight)
                                                 }
                                                 Text(session.title)
                                                     .font(.subheadline.weight(.semibold))
@@ -475,7 +504,7 @@ struct LeftDrawerView: View {
                                             }
                                             Text(session.lastPreviewText.trimmingCharacters(in: CharacterSet(charactersIn: "*_")))
                                                 .font(.caption)
-                                                .foregroundColor(TavoPalette.textSecondary)
+                                                .foregroundColor(isCurrent ? TavoPalette.textPrimary.opacity(0.74) : TavoPalette.textSecondary)
                                                 .lineLimit(1)
                                         }
                                         Spacer(minLength: 4)
@@ -514,21 +543,25 @@ struct LeftDrawerView: View {
                                 .accessibilityLabel("会话操作")
                             }
                             .padding(.leading, 11)
-                            .padding(.vertical, 10)
-                            .background(isCurrent ? TavoPalette.champagne.opacity(0.11) : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .padding(.vertical, 9)
+                            .background(isCurrent ? TavoPalette.champagne.opacity(0.13) : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(isCurrent ? TavoPalette.champagne.opacity(0.24) : Color.clear, lineWidth: 0.6)
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(
+                                        isCurrent ? TavoPalette.glassSpecularRim : LinearGradient(colors: [.clear], startPoint: .top, endPoint: .bottom),
+                                        lineWidth: 0.65
+                                    )
                             )
                         }
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 10)
+                .padding(.vertical, 8)
             }
+            .liquidScrollFade(axis: .vertical, leading: 8, trailing: 14)
 
-            Divider().overlay(TavoPalette.dividerDark)
+            Rectangle().fill(TavoPalette.dividerDark).frame(height: 0.6)
 
             // Bottom 3 clean shortcuts
             HStack(spacing: 8) {

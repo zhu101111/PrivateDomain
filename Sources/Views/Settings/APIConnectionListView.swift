@@ -170,10 +170,13 @@ struct APIConnectionListView: View {
                 chatSections
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(TavoPalette.surfaceDark.ignoresSafeArea())
         .onChange(of: mediaKind) { _ in searchText = "" }
         .searchable(text: $searchText, prompt: "搜索接口名或模型")
         .navigationTitle("模型与服务")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(TavoPalette.surfaceDark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {

@@ -1,5 +1,7 @@
 # 私人邻域（PrivateDomain）项目索引
 
+2.20.0 全面升级为「雾港流璃（Liquid Glass）」Apple 原生通透玻璃质感与动效。聊天顶栏、气泡、快捷栏与输入栏升级为通透磨砂玻璃胶囊，保留全屏雾港氛围与滚动边缘渐隐；思考与加载文案接入流光动效与弹簧展开，抽屉加入景深缩放与虚化转场，左抽屉与角色库标签升级为液态玻璃滑块。同步精简群聊底部控件与重复场景徽章、修复浅色模式下 HTML 卡片灰框、修复语音/生图生成按钮低对比度并统一表单暗色体系。
+
 2.19.3 新增可选的 Gemini 原生生图协议。生图接口和聊天配图共用同一开关，保留旧模板和模型列表地址。提交、任务查询和图片下载分别提示错误。见 `Sources/Services/ImageEndpoint.swift`、`Sources/Services/ImageResponse.swift` 和 `Tests/GeminiImageTests.swift`。
 
 2.19.2 生图设置识别域名、控制台和常见 OpenAI 兼容基础地址，可点「补全生图地址」填入完整路径。生成接口与图片下载链接返回网页时分别提示，不自动重试。见 `Sources/Services/ImageEndpoint.swift`、`Sources/Services/MediaClient.swift` 和 `Tests/ImageEndpointTests.swift`。
@@ -50,8 +52,8 @@
 
 - **项目名称**：私人邻域（`PrivateDomain`）
 - **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
-- **最后更新**：2026-12-18
-- **当前版本**：`2.19.3` (Build `65`)
+- **最后更新**：2026-12-19
+- **当前版本**：`2.20.0` (Build `66`)
 - **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
 
 ## 目录与关键文件
