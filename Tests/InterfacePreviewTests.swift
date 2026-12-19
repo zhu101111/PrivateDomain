@@ -134,8 +134,10 @@ final class InterfacePreviewTests: XCTestCase {
         store.workspace.mediaServices.save(MediaTemplate.siliconFlow.make(.image))
         try await capture("media-services", NavigationStack { APIConnectionListView(mediaKind: .speech) })
         var customImage = MediaTemplate.custom.make(.image)
-        customImage.url = "https://example.org/v1/images/generations"
+        customImage.url = "https://example.org"
         customImage.key = "demo-key"
+        try await capture("image-address", MediaEndpointEditor(customImage))
+        customImage.url = try XCTUnwrap(customImage.suggestedImageURL).absoluteString
         try await capture("media-custom", MediaEndpointEditor(customImage))
         customImage.chooseImageModel("studio-image-v2")
         try await capture("image-models", ImageModelPicker(endpoint: customImage, fetch: { _ in

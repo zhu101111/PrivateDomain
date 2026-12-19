@@ -115,6 +115,23 @@ struct MediaEndpointEditor: View {
                     TextField("接口名称", text: $endpoint.name)
                     TextField("完整接口地址", text: $endpoint.url, axis: .vertical)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if let target = endpoint.suggestedImageURL {
+                        Button {
+                            endpoint.url = target.absoluteString
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "wand.and.stars")
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("补全生图地址").font(.subheadline.weight(.semibold))
+                                    Text("OpenAI 兼容 · /v1/images/generations")
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 3)
+                        }
+                        .disabled(job.busy)
+                        .accessibilityHint("仅修改上方地址，不会发起请求")
+                    }
                     SecureField("API Key（无鉴权时留空）", text: $endpoint.key)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     if endpoint.kind == .image {

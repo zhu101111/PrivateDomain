@@ -164,8 +164,10 @@ enum MediaClient {
 
     static func unpack(_ data: Data, endpoint: MediaEndpoint) throws -> Output {
         guard !data.isEmpty else { throw MediaFailure("服务没有返回内容。") }
+        if endpoint.kind == .image { try checkImageResponse(data, downloaded: false) }
         let path = endpoint.responsePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        let first = data.first { ![9, 10, 13, 32].contains($0) }
+        let prefixLength = data.starts(with: [0xef, 0xbb, 0xbf]) ? 3 : 0
+        let first = data.dropFirst(prefixLength).first { ![9, 10, 13, 32].contains($0) }
         if path.isEmpty && first != 123 && first != 91 && first != 34 { return .bytes(data) }
         guard let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
             throw MediaFailure("返回内容不是 JSON。如果服务直接返回文件，请清空返回字段。")
@@ -175,6 +177,21 @@ enum MediaClient {
             : ["data[0].b64_json", "data[0].url", "images[0].url", "images[0]", "image", "image_url", "url", "output[0]", "output", "$"]
         let paths = path.isEmpty ? defaults : [path]
         guard var raw = paths.lazy.compactMap({ field($0, in: object) }).first(where: { !$0.isEmpty }) else {
+            if endpoint.kind == .image {
+                if !path.isEmpty && defaults.contains(where: { field($0, in: object)?.isEmpty == false }) {
+                    throw MediaFailure("指定的返回字段没有图片。请在「自定义请求与返回」中清空返回字段路径，改用自动识别。")
+                }
+                if let fields = object as? [String: Any] {
+                    if fields["error"] != nil && !(fields["error"] is NSNull) {
+                        throw MediaFailure("生图服务返回了错误。请检查模型、密钥分组和请求参数，并查看服务商的请求记录。")
+                    }
+                    if fields["task_id"] != nil || fields["taskId"] != nil ||
+                        (fields["id"] != nil && fields["status"] != nil && fields["data"] == nil) {
+                        throw MediaFailure("接口返回了任务信息。请先查看服务端任务记录，避免重复计费。异步接口需在「自定义请求与返回」中配置查询地址。")
+                    }
+                }
+                throw MediaFailure("生图接口返回了 JSON，但没有找到图片。请检查模型和返回字段，例如 data[0].b64_json 或 data[0].url。")
+            }
             throw MediaFailure("找不到媒体字段。请检查返回路径，异步任务 ID 不能直接播放或显示。")
         }
         if raw.prefix(4).lowercased() == "http", let url = webURL(raw) { return .link(url) }
@@ -255,6 +272,7 @@ enum MediaClient {
                 throw MediaFailure("HTTPS 接口返回了未加密的下载地址。")
             }
             media = try await fetch(URLRequest(url: url, timeoutInterval: 120))
+            if endpoint.kind == .image { try checkImageResponse(media, downloaded: true) }
         }
         try Task.checkCancellation()
         return endpoint.kind == .image ? try imageData(media) : media
@@ -276,6 +294,28 @@ enum MediaClient {
         return try Data(contentsOf: file)
     }
 
+    // Gateways sometimes return a successful HTTP status for the dashboard or a login page.
+    // Diagnose the stage without displaying URLs, headers, prompts or raw server content.
+    private static func checkImageResponse(_ data: Data, downloaded: Bool) throws {
+        let prefix = String(decoding: data.prefix(512), as: UTF8.self)
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
+            .lowercased()
+        if prefix.hasPrefix("<!doctype html") || prefix.hasPrefix("<html") ||
+            prefix.hasPrefix("<head") || prefix.hasPrefix("<body") ||
+            (prefix.hasPrefix("<!--") && prefix.contains("<html")) {
+            if downloaded {
+                throw MediaFailure("图片下载链接打开的是网页。请检查链接是否过期、需要登录或被拦截。")
+            }
+            throw MediaFailure("生图接口返回了网页。请填写完整生图地址，不能只填域名或控制台地址。OpenAI 兼容接口通常以 /v1/images/generations 结尾。")
+        }
+        if downloaded && (prefix.hasPrefix("{") || prefix.hasPrefix("[") || prefix.hasPrefix("<")) {
+            throw MediaFailure("图片下载链接返回了文档。请检查链接是否有效，且无需额外鉴权即可下载图片。")
+        }
+        if prefix.hasPrefix("event:") || (prefix.hasPrefix("data:") && !prefix.hasPrefix("data:image/")) {
+            throw MediaFailure("接口返回了流式数据。请关闭请求中的 stream 选项，使用非流式生图。")
+        }
+    }
+
     // Keep the chat attachment and the character asset in the JPEG format used by the composer.
     static func imageData(_ bytes: Data) throws -> Data {
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -283,7 +323,7 @@ enum MediaClient {
                                          kCGImageSourceThumbnailMaxPixelSize: 4096]
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
               let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            throw MediaFailure("没有读到可显示的图片，请检查返回字段。")
+            throw MediaFailure("收到 \(bytes.count) 字节，但无法解码为图片。请检查返回字段、文件完整性和图片格式。")
         }
         let image = UIImage(cgImage: bitmap)
         for quality: CGFloat in [0.94, 0.82, 0.65] {

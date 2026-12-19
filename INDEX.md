@@ -1,5 +1,7 @@
 # 私人邻域（PrivateDomain）项目索引
 
+2.19.2 生图设置识别域名、控制台和常见 OpenAI 兼容基础地址，可点「补全生图地址」填入完整路径。生成接口与图片下载链接返回网页时分别提示，不自动重试。见 `Sources/Services/ImageEndpoint.swift`、`Sources/Services/MediaClient.swift` 和 `Tests/ImageEndpointTests.swift`。
+
 2.19.1 生图接口编辑页与剧情配图页始终显示「生图模型」。打开后按已填地址和密钥查询模型列表，支持搜索、手填、同源自定义列表地址和 SD WebUI checkpoint。旧版自定义模板未主动选模型时继续按原参数发送。列表解析见 `Sources/Services/ImageModelCatalog.swift`，交互见 `Sources/Views/Settings/ImageModelPicker.swift`。
 
 2.19.0 在「更多 → 模型与服务」加入语音和生图。长按回复朗读，按接口和角色保存音色。场景插图按消息候选独立存放，仅供阅读，可另存到角色剧情素材。接口模板见 `Sources/Models/MediaEndpoint.swift`，请求和结果解析见 `Sources/Services/MediaClient.swift`，入口见 `ChatMediaSheet.swift`、`MediaEndpointEditor.swift`。回归测试在 `Tests/MediaServiceTests.swift`。
@@ -47,7 +49,7 @@
 - **项目名称**：私人邻域（`PrivateDomain`）
 - **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
 - **最后更新**：2026-12-18
-- **当前版本**：`2.19.1` (Build `63`)
+- **当前版本**：`2.19.2` (Build `64`)
 - **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
 
 ## 目录与关键文件
