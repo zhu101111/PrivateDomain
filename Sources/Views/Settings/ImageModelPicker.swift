@@ -22,6 +22,21 @@ struct ImageModelRow: View {
         .sheet(isPresented: $showing) {
             ImageModelPicker(endpoint: endpoint, save: save)
         }
+        if endpoint.isGeminiImage || endpoint.geminiImageURL != nil {
+            Toggle(isOn: Binding(get: { endpoint.isGeminiImage }, set: { enabled in
+                var updated = endpoint
+                updated.useGeminiImage = enabled
+                save(updated)
+            })) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Gemini 原生协议")
+                    Text(endpoint.isGeminiImage ? "非流式 · generateContent" : "密钥分组要求 Gemini 协议时开启")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                .padding(.vertical, 2)
+            }
+            .tint(Color(hex: "#158B84"))
+        }
     }
 }
 
@@ -77,7 +92,7 @@ struct ImageModelPicker: View {
                         LabeledContent("已选", value: draft.activeModel)
                             .font(.subheadline).lineLimit(2)
                     }
-                    if !draft.usesModel {
+                    if !draft.usesModel && !draft.isGeminiImage {
                         Button("使用接口原设置") { select("") }
                     }
                 } footer: {
@@ -154,6 +169,7 @@ struct ImageModelPicker: View {
     }
 
     private var explanation: String {
+        if draft.isGeminiImage { return "模型 ID 用于 Gemini 原生生图地址。要使用其他协议，请先关闭「Gemini 原生协议」。" }
         if draft.usesModel { return "选中的 ID 会替换模板中的 {{model}}。选择后会记住此接口的模型。" }
         if draft.isWebUI { return "选择的 checkpoint 只用于本次生图请求，不修改 SD WebUI 的全局设置。" }
         return "选择后会写入 model 参数。若服务使用其他字段，请把 {{model}} 放进对应的请求参数。"

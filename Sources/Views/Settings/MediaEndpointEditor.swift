@@ -113,9 +113,20 @@ struct MediaEndpointEditor: View {
             Form {
                 Section {
                     TextField("接口名称", text: $endpoint.name)
-                    TextField("完整接口地址", text: $endpoint.url, axis: .vertical)
-                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    if let target = endpoint.suggestedImageURL {
+                    if endpoint.isGeminiImage {
+                        if let url = endpoint.geminiImageURL {
+                            Text((url.host ?? "") + url.path)
+                                .font(.subheadline).foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("请选择 Gemini 生图模型，或关闭原生协议以修改接口地址。")
+                                .font(.subheadline).foregroundColor(.orange)
+                        }
+                    } else {
+                        TextField("完整接口地址", text: $endpoint.url, axis: .vertical)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
+                    if !endpoint.isGeminiImage, let target = endpoint.suggestedImageURL {
                         Button {
                             endpoint.url = target.absoluteString
                         } label: {
@@ -142,40 +153,28 @@ struct MediaEndpointEditor: View {
                     }
                     if endpoint.kind == .speech && endpoint.usesVoice {
                         parameter("默认音色", "名称、ID 或服务端路径", $endpoint.voice)
-                    } else if endpoint.kind == .image && endpoint.usesSize {
+                    } else if endpoint.kind == .image && endpoint.usesSize && !endpoint.isGeminiImage {
                         parameter("图片尺寸", "1024x1024", $endpoint.size)
                     }
                     if !isDefault { Toggle("设为默认\(endpoint.kind.title)接口", isOn: $makeDefault) }
                 } header: {
                     Label("\(endpoint.kind.title)服务", systemImage: endpoint.kind.icon)
                 } footer: {
-                    Text(endpoint.url.hasPrefix("http://")
-                         ? "HTTP 未加密。连接本地服务时，请把示例 IP 改成电脑的局域网地址。"
-                         : "使用完整地址，不自动追加路径。请按服务商要求填写模型和参数。")
-                }
-                Section {
-                    DisclosureGroup("自定义请求与返回", isExpanded: $advanced) {
-                        Picker("请求方法", selection: $endpoint.method) {
-                            ForEach(MediaEndpoint.Method.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        code("请求头 · JSON", $endpoint.headers, height: 68)
-                        hint("用 {{key}} 引用密钥。未填写密钥时，含此变量的请求头会省略。")
-                        code(endpoint.method == .get ? "查询参数 · JSON" : "请求体 · JSON", $endpoint.parameters, height: 168)
-                        hint(endpoint.kind == .speech
-                             ? "正文 {{text}}，音色 {{voice}}，模型 {{model}}。音色和模型也可写进地址路径。"
-                             : "提示词 {{prompt}}，尺寸 {{size}}，模型 {{model}}。变量请放在 JSON 字符串里。")
-                        TextField("返回字段路径（留空自动识别）", text: $endpoint.responsePath)
-                            .font(.system(.subheadline, design: .monospaced))
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        hint("支持直接返回文件，或从 JSON 提取 Base64、完整链接。例如 data[0].url 或 result.audio。")
-                        TextField("异步任务查询地址（可选）", text: $endpoint.pollURL, axis: .vertical)
-                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        if !endpoint.pollURL.isEmpty {
-                            parameter("任务 ID 字段", "id", $endpoint.taskIDPath)
-                            parameter("状态字段", "status", $endpoint.statusPath)
-                        }
-                        hint("同步接口留空。异步接口填写同一服务的完整 GET 地址，用 {{id}} 代入任务编号。返回字段填最终图片或音频所在的路径。")
+                    if endpoint.url.hasPrefix("http://") {
+                        Text("HTTP 未加密。连接本地服务时，请把示例 IP 改成电脑的局域网地址。")
+                    } else if endpoint.isGeminiImage {
+                        Text("沿用密钥和请求头，自动组装 Gemini 请求并提取图片。关闭后恢复原地址和参数。")
+                    } else {
+                        Text("使用完整地址，不自动追加路径。请按服务商要求填写模型和参数。")
                     }
+                }
+                if endpoint.isGeminiImage {
+                    DisclosureGroup("自定义请求头") {
+                        code("请求头 · JSON", $endpoint.headers, height: 68)
+                        hint("沿用原接口的鉴权方式。用 {{key}} 引用密钥。")
+                    }
+                } else {
+                    customRequest
                 }
                 if let validationError { Text(validationError).foregroundColor(.red).font(.footnote) }
                 Section(endpoint.kind == .speech ? "试听文本" : "测试提示词") {
@@ -195,6 +194,33 @@ struct MediaEndpointEditor: View {
             .onChange(of: endpoint.headers) { _ in endpoint.imageModels = [] }
             .onChange(of: sample) { _ in job.clear() }
             .onDisappear { job.clear() }
+        }
+    }
+
+    private var customRequest: some View {
+        Section {
+            DisclosureGroup("自定义请求与返回", isExpanded: $advanced) {
+                Picker("请求方法", selection: $endpoint.method) {
+                    ForEach(MediaEndpoint.Method.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                code("请求头 · JSON", $endpoint.headers, height: 68)
+                hint("用 {{key}} 引用密钥。未填写密钥时，含此变量的请求头会省略。")
+                code(endpoint.method == .get ? "查询参数 · JSON" : "请求体 · JSON", $endpoint.parameters, height: 168)
+                hint(endpoint.kind == .speech
+                     ? "正文 {{text}}，音色 {{voice}}，模型 {{model}}。音色和模型也可写进地址路径。"
+                     : "提示词 {{prompt}}，尺寸 {{size}}，模型 {{model}}。变量请放在 JSON 字符串里。")
+                TextField("返回字段路径（留空自动识别）", text: $endpoint.responsePath)
+                    .font(.system(.subheadline, design: .monospaced))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                hint("支持直接返回文件，或从 JSON 提取 Base64、完整链接。例如 data[0].url 或 result.audio。")
+                TextField("异步任务查询地址（可选）", text: $endpoint.pollURL, axis: .vertical)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                if !endpoint.pollURL.isEmpty {
+                    parameter("任务 ID 字段", "id", $endpoint.taskIDPath)
+                    parameter("状态字段", "status", $endpoint.statusPath)
+                }
+                hint("同步接口留空。异步接口填写同一服务的完整 GET 地址，用 {{id}} 代入任务编号。返回字段填最终图片或音频所在的路径。")
+            }
         }
     }
 

@@ -1,5 +1,7 @@
 # 私人邻域（PrivateDomain）项目索引
 
+2.19.3 新增可选的 Gemini 原生生图协议。生图接口和聊天配图共用同一开关，保留旧模板和模型列表地址。提交、任务查询和图片下载分别提示错误。见 `Sources/Services/ImageEndpoint.swift`、`Sources/Services/ImageResponse.swift` 和 `Tests/GeminiImageTests.swift`。
+
 2.19.2 生图设置识别域名、控制台和常见 OpenAI 兼容基础地址，可点「补全生图地址」填入完整路径。生成接口与图片下载链接返回网页时分别提示，不自动重试。见 `Sources/Services/ImageEndpoint.swift`、`Sources/Services/MediaClient.swift` 和 `Tests/ImageEndpointTests.swift`。
 
 2.19.1 生图接口编辑页与剧情配图页始终显示「生图模型」。打开后按已填地址和密钥查询模型列表，支持搜索、手填、同源自定义列表地址和 SD WebUI checkpoint。旧版自定义模板未主动选模型时继续按原参数发送。列表解析见 `Sources/Services/ImageModelCatalog.swift`，交互见 `Sources/Views/Settings/ImageModelPicker.swift`。
@@ -49,7 +51,7 @@
 - **项目名称**：私人邻域（`PrivateDomain`）
 - **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
 - **最后更新**：2026-12-18
-- **当前版本**：`2.19.2` (Build `64`)
+- **当前版本**：`2.19.3` (Build `65`)
 - **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
 
 ## 目录与关键文件

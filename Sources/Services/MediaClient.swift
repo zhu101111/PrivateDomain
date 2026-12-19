@@ -4,7 +4,11 @@ import UIKit
 
 struct MediaFailure: LocalizedError {
     let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+    let statusCode: Int?
+    init(_ message: String, statusCode: Int? = nil) {
+        errorDescription = message
+        self.statusCode = statusCode
+    }
 }
 
 enum MediaClient {
@@ -32,6 +36,10 @@ enum MediaClient {
     }()
 
     static func request(_ endpoint: MediaEndpoint, input: String) throws -> URLRequest {
+        try buildRequest(endpoint.requestEndpoint(), input: input)
+    }
+
+    private static func buildRequest(_ endpoint: MediaEndpoint, input: String) throws -> URLRequest {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw MediaFailure("请先填写要生成的内容。") }
         let values = ["text": text, "prompt": text, "input": text, "voice": endpoint.voice,
@@ -172,6 +180,8 @@ enum MediaClient {
         guard let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
             throw MediaFailure("返回内容不是 JSON。如果服务直接返回文件，请清空返回字段。")
         }
+        if endpoint.kind == .image && path.isEmpty, let root = object as? [String: Any],
+           let image = try geminiImage(in: root) { return .bytes(image) }
         let defaults = endpoint.kind == .speech
             ? ["audio", "audio_url", "data.audio", "data.audio_url", "data[0].url", "data", "url", "output", "$"]
             : ["data[0].b64_json", "data[0].url", "images[0].url", "images[0]", "image", "image_url", "url", "output[0]", "output", "$"]
@@ -237,12 +247,13 @@ enum MediaClient {
         return try? unpack(data, endpoint: endpoint)
     }
 
-    static func result(_ endpoint: MediaEndpoint, input: String,
+    static func result(_ configured: MediaEndpoint, input: String,
                        fetch: (URLRequest) async throws -> Data,
                        wait: () async throws -> Void) async throws -> Output {
-        let initial = try request(endpoint, input: input)
+        let endpoint = try configured.requestEndpoint()
+        let initial = try buildRequest(endpoint, input: input)
         try Task.checkCancellation()
-        let data = try await fetch(initial)
+        let data = try await mediaResponse(initial, service: configured, stage: .submit, fetch: fetch)
         if endpoint.pollURL.isEmpty { return try unpack(data, endpoint: endpoint) }
         guard let object = try? JSONSerialization.jsonObject(with: data),
               let id = field(endpoint.taskIDPath, in: object, allowNumber: true) else {
@@ -252,7 +263,7 @@ enum MediaClient {
         for _ in 0..<90 {
             try await wait()
             try Task.checkCancellation()
-            let reply = try await fetch(query)
+            let reply = try await mediaResponse(query, service: configured, stage: .poll, fetch: fetch)
             if let output = try pollResult(reply, endpoint: endpoint) { return output }
         }
         throw MediaFailure("等待生成结果超时。请先查看服务端任务记录，避免重复计费。")
@@ -271,7 +282,8 @@ enum MediaClient {
             guard !endpoint.url.lowercased().trimmingCharacters(in: .whitespaces).hasPrefix("https:") || url.scheme?.lowercased() == "https" else {
                 throw MediaFailure("HTTPS 接口返回了未加密的下载地址。")
             }
-            media = try await fetch(URLRequest(url: url, timeoutInterval: 120))
+            media = try await mediaResponse(URLRequest(url: url, timeoutInterval: 120),
+                                            service: endpoint, stage: .download, fetch: fetch)
             if endpoint.kind == .image { try checkImageResponse(media, downloaded: true) }
         }
         try Task.checkCancellation()
@@ -285,9 +297,9 @@ enum MediaClient {
         switch http.statusCode {
         case 200..<300: break
         case 300..<400: throw MediaFailure("接口要求重定向，请改填最终地址。")
-        case 401, 403: throw MediaFailure("鉴权失败，请检查密钥、请求头和模型权限。")
-        case 429: throw MediaFailure("请求过于频繁或额度不足，请稍后再试。")
-        default: throw MediaFailure("服务返回 HTTP \(http.statusCode)，请检查地址、模型名和请求参数。")
+        case 401, 403: throw MediaFailure("鉴权失败，请检查密钥、请求头和模型权限。", statusCode: http.statusCode)
+        case 429: throw MediaFailure("请求过于频繁或额度不足，请稍后再试。", statusCode: http.statusCode)
+        default: throw MediaFailure("服务返回 HTTP \(http.statusCode)，请检查地址、模型名和请求参数。", statusCode: http.statusCode)
         }
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size > 0, size <= 48 * 1024 * 1024 else { throw MediaFailure("返回文件为空或超过 48 MB。") }

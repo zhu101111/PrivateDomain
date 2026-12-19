@@ -139,6 +139,11 @@ final class InterfacePreviewTests: XCTestCase {
         try await capture("image-address", MediaEndpointEditor(customImage))
         customImage.url = try XCTUnwrap(customImage.suggestedImageURL).absoluteString
         try await capture("media-custom", MediaEndpointEditor(customImage))
+        var native = customImage
+        native.chooseImageModel("gemini-3.1-flash-image-preview")
+        try await capture("gemini-switch", MediaEndpointEditor(native))
+        native.useGeminiImage = true
+        try await capture("gemini-native", MediaEndpointEditor(native))
         customImage.chooseImageModel("studio-image-v2")
         try await capture("image-models", ImageModelPicker(endpoint: customImage, fetch: { _ in
             Data(#"{"data":[{"id":"chat-demo"},{"id":"studio-image-v2"},{"id":"demo/landscape","type":"text-to-image"},{"id":"voice-demo"},{"id":"studio-image-fast"}]}"#.utf8)

@@ -124,6 +124,7 @@ struct MediaEndpoint: Identifiable, Codable, Equatable, Sendable {
     var modelListURL = ""
     var imageModels: [ImageModelOption] = []
     var explicitImageModel = false
+    var useGeminiImage = false
     var voice = ""
     var size = "1024x1024"
     var method: Method = .post
@@ -174,6 +175,7 @@ extension MediaEndpoint {
         modelListURL = try c.decodeIfPresent(String.self, forKey: .modelListURL) ?? ""
         imageModels = try c.decodeIfPresent([ImageModelOption].self, forKey: .imageModels) ?? []
         explicitImageModel = try c.decodeIfPresent(Bool.self, forKey: .explicitImageModel) ?? false
+        useGeminiImage = try c.decodeIfPresent(Bool.self, forKey: .useGeminiImage) ?? false
         voice = try c.decodeIfPresent(String.self, forKey: .voice) ?? ""
         size = try c.decodeIfPresent(String.self, forKey: .size) ?? "1024x1024"
         method = try c.decodeIfPresent(Method.self, forKey: .method) ?? .post
