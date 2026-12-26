@@ -191,6 +191,7 @@ struct SessionCharacterState: Identifiable, Codable, Hashable, Sendable {
 }
 
 struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
+    var isBookmarked = false
     var id: UUID
     var parentId: UUID?
     var role: MessageRole
@@ -288,6 +289,7 @@ struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         self.parentId = try c.decodeIfPresent(UUID.self, forKey: .parentId)
         self.cognition = try c.decodeIfPresent(CognitionEdit.self, forKey: .cognition)
+        self.isBookmarked = try c.decodeIfPresent(Bool.self, forKey: .isBookmarked) ?? false
         self.directorFacts = try c.decodeIfPresent([String: String].self, forKey: .directorFacts)
         let decodedRole = try c.decodeIfPresent(MessageRole.self, forKey: .role) ?? .assistant
         self.role = decodedRole
@@ -688,6 +690,10 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.sessionCharacters = try c.decodeIfPresent([SessionCharacterState].self, forKey: .sessionCharacters) ?? []
         self.initialStateSnapshot = try c.decodeIfPresent(SessionStateSnapshot.self, forKey: .initialStateSnapshot)
         self.messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
+        var messageIDs = Set<UUID>()
+        for message in messages where !messageIDs.insert(message.id).inserted {
+            throw DecodingError.dataCorruptedError(forKey: .messages, in: c, debugDescription: "消息 ID 重复")
+        }
         self.activeLeafMessageId = try c.decodeIfPresent(UUID.self, forKey: .activeLeafMessageId)
         self.presetId = try c.decodeIfPresent(UUID.self, forKey: .presetId)
         self.apiConnectionId = try c.decodeIfPresent(UUID.self, forKey: .apiConnectionId)
@@ -783,24 +789,28 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     }
 
     /// Walks up `parentId` from `activeLeafMessageId` to root, yielding the exact active branch in chronological order.
-    func activeBranchMessages() -> [ChatMessage] {
+    func activeBranchIndices() -> [Int] {
         guard !messages.isEmpty else { return [] }
-        let byId = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        var byId = [UUID: Int]()
+        byId.reserveCapacity(messages.count)
+        for index in messages.indices { byId[messages[index].id] = index }
         let startId = activeLeafMessageId ?? messages.last?.id
         guard let leafId = startId, byId[leafId] != nil else {
-            return messages
+            return Array(messages.indices)
         }
 
-        var path: [ChatMessage] = []
-        var visited = Set<UUID>()
+        var path: [Int] = []
         var cursor: UUID? = leafId
-        while let cid = cursor, !visited.contains(cid), let node = byId[cid] {
-            visited.insert(cid)
+        while let cid = cursor, let node = byId.removeValue(forKey: cid) {
             path.append(node)
-            cursor = node.parentId
+            cursor = messages[node].parentId
         }
         path.reverse()
         return path
+    }
+
+    func activeBranchMessages() -> [ChatMessage] {
+        activeBranchIndices().map { messages[$0] }
     }
 
     /// Returns all sibling message nodes sharing the same parentId (for in-session tree branch switching).
@@ -1070,9 +1080,9 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     }
 
     var lastPreviewText: String {
-        let branch = activeBranchMessages()
-        guard let last = branch.last else { return "暂无消息" }
-        let cleaned = last.content.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let leaf = activeLeafMessageId.flatMap { id in messages.last(where: { $0.id == id }) }
+        guard let last = leaf ?? messages.last else { return "暂无消息" }
+        let cleaned = String(last.content.prefix(160)).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? "（空白消息）" : cleaned
     }
 

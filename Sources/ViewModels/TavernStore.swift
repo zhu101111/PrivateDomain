@@ -23,6 +23,10 @@ struct DefaultRewindExternalCleanupHook: RewindExternalCleanupHook {
 final class TavernStore: ObservableObject {
     @Published var workspace: TavernWorkspaceData
     @Published var isLoaded: Bool = false
+    @Published private(set) var loadFailure: String?
+    @Published private(set) var saveFailed = false
+    @Published private(set) var isRestoring = false
+    let drafts = ChatDraftBook()
     // A session can still be busy with the director after its story has finished.
     private var storyPreviews: [UUID: StoryPreview] = [:]
 
@@ -63,6 +67,8 @@ final class TavernStore: ObservableObject {
     var externalRewindCleanupHook: RewindExternalCleanupHook
     private var generationTasks: [UUID: Task<Void, Never>] = [:]
     private var saveWorkItem: Task<Void, Never>?
+    private var loadWorkItem: Task<Void, Never>?
+    private var needsSave = false
     private var displayRenderCache: [String: String] = [:]
     private var displayCacheEpoch: Int = 0
 
@@ -76,38 +82,99 @@ final class TavernStore: ObservableObject {
     // MARK: - Cold Start Async Load & Debounced Save
 
     private func loadInitialDataAsync() {
+        loadFailure = nil
         let svc = self.storage
-        Task.detached(priority: .userInitiated) {
-            let loaded = svc.loadWorkspace()
-            let stats = svc.computeStats()
-            await MainActor.run { [loaded, stats] in
-                if var loaded = loaded {
-                    if loaded.activeSessionId == nil {
-                        loaded.activeSessionId = loaded.sessions.first?.id
-                    }
-                    self.workspace = loaded
-                } else {
-                    self.scheduleSave()
-                }
-                self.storageStats = stats
-                self.refreshPendingFolderCount()
+        loadWorkItem = Task { [weak self] in
+            do {
+                let loaded = try await Task.detached(priority: .userInitiated) {
+                    try svc.loadWorkspace()
+                }.value
+                guard let self else { return }
+                if let loaded { self.installWorkspace(loaded) }
                 self.isLoaded = true
+                if loaded == nil { self.scheduleSave() }
+                self.refreshStorageStats()
+                self.refreshPendingFolderCount()
+            } catch {
+                self?.loadFailure = error.localizedDescription
             }
         }
     }
 
+    func retryLoading() {
+        guard !isLoaded, loadFailure != nil, !isRestoring else { return }
+        loadInitialDataAsync()
+    }
+
+    private func installWorkspace(_ data: TavernWorkspaceData) {
+        var loaded = data
+        drafts.load(from: &loaded)
+        if loaded.activeSessionId == nil { loaded.activeSessionId = loaded.sessions.first?.id }
+        invalidateDisplayRenderCache()
+        workspace = loaded
+    }
+
     func scheduleSave(immediately: Bool = false) {
-        let snapshot = self.workspace
-        let svc = self.storage
+        guard isLoaded, !isRestoring else { return }
+        needsSave = true
         let previous = saveWorkItem
         previous?.cancel()
-        saveWorkItem = Task.detached(priority: .utility) {
+        saveWorkItem = Task { [weak self] in
             if !immediately { try? await Task.sleep(nanoseconds: 600_000_000) }
-            // A write already inside saveWorkspace cannot be cancelled. Keep disk writes in order.
+            // Cancel the delay, never race an atomic write already in progress.
             await previous?.value
-            if Task.isCancelled { return }
-            try? svc.saveWorkspace(snapshot)
+            guard !Task.isCancelled, let self else { return }
+            var snapshot = self.workspace
+            snapshot.localDrafts = self.drafts.texts.isEmpty ? nil : self.drafts.texts
+            do {
+                try await Task.detached(priority: .utility) { [snapshot, svc = self.storage] in
+                    try svc.saveWorkspace(snapshot)
+                }.value
+                if !Task.isCancelled {
+                    self.needsSave = false
+                    if self.saveFailed { self.saveFailed = false }
+                }
+            } catch {
+                if !Task.isCancelled { self.saveFailed = true }
+            }
         }
+    }
+
+    func flushPendingChanges() async {
+        guard isLoaded, !isRestoring else { return }
+        for id in streamingMessageIDs.keys { savePreview(id) }
+        guard needsSave else { return }
+        scheduleSave(immediately: true)
+        await saveWorkItem?.value
+    }
+
+    func restoreConfirmedBackup(_ bundle: TavernBackupBundle) async throws {
+        guard !isRestoring, isGeneratingSessionIds.isEmpty,
+              isLoaded || loadFailure != nil else { throw WorkspaceError.busy }
+        isRestoring = true
+        defer { isRestoring = false }
+        for task in memoryDelays.values { task.cancel() }
+        for task in memoryRequests.values { task.cancel() }
+        await saveWorkItem?.value
+        let restored = try await Task.detached(priority: .userInitiated) { [storage, preserve = !isLoaded] in
+            try storage.installBackup(bundle, preserveOriginal: preserve)
+        }.value
+        installWorkspace(restored)
+        loadFailure = nil
+        saveFailed = false
+        needsSave = false
+        isLoaded = true
+        refreshStorageStats()
+        refreshPendingFolderCount()
+        showToast("已恢复 \(restored.characters.count) 个角色和 \(restored.sessions.count) 个会话")
+    }
+
+    func toggleBookmark(in id: UUID, messageID: UUID) {
+        guard let i = workspace.sessions.firstIndex(where: { $0.id == id }),
+              let j = workspace.sessions[i].messages.firstIndex(where: { $0.id == messageID }) else { return }
+        workspace.sessions[i].messages[j].isBookmarked.toggle()
+        scheduleSave()
+        Haptics.selection()
     }
 
     func refreshStorageStats() {
@@ -198,9 +265,7 @@ final class TavernStore: ObservableObject {
         var changed = !statData.isEmpty
 
         // Replay any <UpdateVariable> blocks already present in the active branch and backfill per-message snapshots
-        let branchIds = session.activeBranchMessages().map(\.id)
-        for msgId in branchIds {
-            guard let mIdx = workspace.sessions[sIdx].messages.firstIndex(where: { $0.id == msgId }) else { continue }
+        for mIdx in session.activeBranchIndices() {
             let node = workspace.sessions[sIdx].messages[mIdx]
             if let field = node.cognition?.change, let next = field.applying(to: statData) {
                 statData = next
@@ -667,6 +732,8 @@ final class TavernStore: ObservableObject {
     // MARK: - Unified Import Handlers
 
     func handleIncomingFileURL(_ url: URL) async {
+        await loadWorkItem?.value
+        guard isLoaded, !isRestoring else { return }
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -679,6 +746,7 @@ final class TavernStore: ObservableObject {
 
     func importRawData(_ data: Data, fileName: String, targetSessionId: UUID? = nil) throws {
         let payload = try TavernFormatParser.parseFile(data: data, fileName: fileName)
+        if case .backup = payload { throw WorkspaceError.useRestore }
         applyImportPayload(payload, targetSessionId: targetSessionId)
     }
 
@@ -717,6 +785,11 @@ final class TavernStore: ObservableObject {
             }
             do {
                 let payload = try TavernFormatParser.parseFile(data: data, fileName: item.fileName)
+                if case .backup = payload {
+                    known.insert(item.fingerprint)
+                    skipped += 1
+                    continue
+                }
                 let wasMerged = applyImportPayload(payload, targetSessionId: nil, silent: true, mergeExisting: forceRescan)
                 known.insert(item.fingerprint)
                 if wasMerged {
@@ -956,16 +1029,8 @@ final class TavernStore: ObservableObject {
             }
             return false
 
-        case .backup(let bundle):
-            storage.restoreMedia(from: bundle)
-            workspace = bundle.workspace
-            if workspace.activeSessionId == nil {
-                workspace.activeSessionId = workspace.sessions.first?.id
-            }
-            scheduleSave()
-            if !silent {
-                showToast("已从备份恢复数据（\(workspace.characters.count) 个角色，\(workspace.sessions.count) 个会话）")
-            }
+        case .backup:
+            if !silent { showToast(WorkspaceError.useRestore.localizedDescription, isError: true) }
             return false
         }
     }
@@ -1322,6 +1387,7 @@ final class TavernStore: ObservableObject {
             workspace.deletedSessions.insert(removed, at: 0)
             if workspace.deletedSessions.count > 30 {
                 workspace.deletedSessions = Array(workspace.deletedSessions.prefix(30))
+                drafts.prune(in: workspace)
             }
         }
         if workspace.activeSessionId == id {
@@ -1473,32 +1539,38 @@ final class TavernStore: ObservableObject {
         return nil
     }
 
+    @discardableResult
     func sendUserMessage(
         in sessionId: UUID,
         text: String,
         attachedImageData: [Data] = [],
         designatedSpeakerId: UUID? = nil,
         singlePlayerTurn: Bool = false
-    ) {
-        guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
+    ) -> Bool {
+        guard !isRestoring, let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return false }
         guard !workspace.sessions[idx].observing else {
             showToast("上帝模式请从导演输入框发送", isError: true)
-            return
+            return false
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !attachedImageData.isEmpty else { return }
+        guard !trimmed.isEmpty || !attachedImageData.isEmpty else { return false }
         guard !CognitionEdit.directWrite(trimmed) else {
             showToast("请通过「认知修改」直接更改设定", isError: true)
-            return
+            return false
         }
 
         workspace.sessions[idx].ensureTreeAndStatesInitialized()
         let persona = resolvedPersona(for: workspace.sessions[idx])
         var savedImages: [String] = []
         for data in attachedImageData {
-            if let name = storage.saveMedia(data, preferredExtension: "jpg") {
-                savedImages.append(name)
+            guard !data.isEmpty, let name = storage.saveMedia(data, preferredExtension: "jpg") else {
+                for file in savedImages {
+                    if let url = storage.mediaURL(for: file) { try? FileManager.default.removeItem(at: url) }
+                }
+                showToast("图片未能保存，消息和附件已留在输入框", isError: true)
+                return false
             }
+            savedImages.append(name)
         }
 
         let isGroup = workspace.sessions[idx].chatMode == .group || workspace.sessions[idx].isGroupChat || workspace.sessions[idx].characterIds.count > 1
@@ -1526,13 +1598,17 @@ final class TavernStore: ObservableObject {
             imageFileNames: savedImages
         )
         workspace.sessions[idx].appendTreeMessage(userMsg)
+        if !singlePlayerTurn {
+            drafts.update("", in: sessionId, director: false)
+            drafts.images[sessionId] = nil
+        }
         scheduleSave()
         Haptics.light()
 
         if singlePlayerTurn {
             generateAssistantReply(in: sessionId, mode: .newMessage, designatedSpeakerId: designatedSpeakerId,
                                    userPromptText: processedUserText, singleReply: true)
-            return
+            return true
         }
 
         // Pre-Story Director HTML Gate (0ms skipped on ordinary chat; runs ONLY when dedicated HTML model is set AND input has HTML/visual cues)
@@ -1670,7 +1746,7 @@ final class TavernStore: ObservableObject {
                 )
             }
             generationTasks[sessionId] = task
-            return
+            return true
         }
 
         dispatchPostUserMessageTurn(
@@ -1679,6 +1755,7 @@ final class TavernStore: ObservableObject {
             originalUserText: trimmed,
             designatedSpeakerId: designatedSpeakerId
         )
+        return true
     }
 
     private func dispatchPostUserMessageTurn(
@@ -2973,6 +3050,7 @@ final class TavernStore: ObservableObject {
     func emptyTrash() {
         workspace.deletedSessions.removeAll()
         workspace.deletedCharacters.removeAll()
+        drafts.prune(in: workspace)
         scheduleSave()
         showToast("已清空最近删除")
     }

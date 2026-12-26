@@ -227,6 +227,8 @@ struct SessionDefaultsConfig: Codable, Hashable, Sendable {
 }
 
 struct TavernWorkspaceData: Codable, Sendable {
+    // Only the local workspace on disk carries unsent text. Exported backups omit it.
+    var localDrafts: [UUID: ChatDraft]?
     var studio = StudioNotebook()
     var mediaServices = MediaServices()
     var schemaVersion: Int
@@ -309,6 +311,14 @@ struct TavernWorkspaceData: Codable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        if decoder.userInfo[StorageService.workspaceValidation] != nil {
+            guard (1...2).contains(schemaVersion),
+                  c.contains(.characters) || c.contains(.sessions) else { throw WorkspaceError.invalid }
+            for key in [CodingKeys.characters, .sessions] where c.contains(key) {
+                if try c.decodeNil(forKey: key) { throw WorkspaceError.invalid }
+            }
+        }
+        self.localDrafts = try c.decodeIfPresent([UUID: ChatDraft].self, forKey: .localDrafts)
         self.studio = try c.decodeIfPresent(StudioNotebook.self, forKey: .studio) ?? StudioNotebook()
         self.mediaServices = try c.decodeIfPresent(MediaServices.self, forKey: .mediaServices) ?? MediaServices()
         self.characters = try c.decodeIfPresent([CharacterCard].self, forKey: .characters) ?? []
@@ -322,6 +332,12 @@ struct TavernWorkspaceData: Codable, Sendable {
         self.themes = try c.decodeIfPresent([ChatTheme].self, forKey: .themes) ?? []
         self.quickPhrases = try c.decodeIfPresent([QuickPhrase].self, forKey: .quickPhrases) ?? []
         self.deletedSessions = try c.decodeIfPresent([ChatSession].self, forKey: .deletedSessions) ?? []
+        if decoder.userInfo[StorageService.workspaceValidation] != nil {
+            var ids = Set<UUID>()
+            for room in sessions + deletedSessions {
+                guard ids.insert(room.id).inserted else { throw WorkspaceError.invalid }
+            }
+        }
         self.deletedCharacters = try c.decodeIfPresent([CharacterCard].self, forKey: .deletedCharacters) ?? []
         self.importedFolderFingerprints = try c.decodeIfPresent([String].self, forKey: .importedFolderFingerprints) ?? []
         self.globalVariables = try c.decodeIfPresent([String: String].self, forKey: .globalVariables) ?? [:]
@@ -364,6 +380,10 @@ struct TavernBackupBundle: Codable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.format = try c.decodeIfPresent(String.self, forKey: .format) ?? "privatedomain_backup_v1"
+        if decoder.userInfo[StorageService.workspaceValidation] != nil {
+            guard c.contains(.format), format == "privatedomain_backup_v1",
+                  try !c.decodeNil(forKey: .format) else { throw WorkspaceError.invalid }
+        }
         self.appVersion = try c.decodeIfPresent(String.self, forKey: .appVersion) ?? "1.1.0"
         self.exportedAt = try c.decodeIfPresent(Date.self, forKey: .exportedAt) ?? Date()
         self.includesAPIKeys = try c.decodeIfPresent(Bool.self, forKey: .includesAPIKeys) ?? false

@@ -1,5 +1,7 @@
 # 私人邻域（PrivateDomain）项目索引
 
+2.21.0 增加按会话保存的文字草稿、消息收藏和分支内检索。翻查历史时只显示相邻的 30 条消息。工作区加载失败时暂停写入，完整备份须先预览确认。关键实现见 `Sources/Services/ChatHistory.swift`、`Sources/Models/ChatDraft.swift`、`Sources/Services/WorkspaceRecovery.swift` 和 `Sources/Views/Chats/SessionSearchSheet.swift`。新增回归测试在 `Tests/ChatHistoryTests.swift` 与 `Tests/WorkspaceRecoveryTests.swift`。模拟器样例在构建产物 `InterfacePreviews` 中，`build/ui-preview/` 的预览可随构建重新生成。
+
 2.20.0 全面升级为「雾港流璃（Liquid Glass）」Apple 原生通透玻璃质感与动效。聊天顶栏、气泡、快捷栏与输入栏升级为通透磨砂玻璃胶囊，保留全屏雾港氛围与滚动边缘渐隐；思考与加载文案接入流光动效与弹簧展开，抽屉加入景深缩放与虚化转场，左抽屉与角色库标签升级为液态玻璃滑块。同步精简群聊底部控件与重复场景徽章、修复浅色模式下 HTML 卡片灰框、修复语音/生图生成按钮低对比度并统一表单暗色体系。
 
 2.19.3 新增可选的 Gemini 原生生图协议。生图接口和聊天配图共用同一开关，保留旧模板和模型列表地址。提交、任务查询和图片下载分别提示错误。见 `Sources/Services/ImageEndpoint.swift`、`Sources/Services/ImageResponse.swift` 和 `Tests/GeminiImageTests.swift`。
@@ -52,8 +54,8 @@
 
 - **项目名称**：私人邻域（`PrivateDomain`）
 - **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
-- **最后更新**：2026-12-19
-- **当前版本**：`2.20.0` (Build `66`)
+- **最后更新**：2026-12-26
+- **当前版本**：`2.21.0` (Build `67`)
 - **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
 
 ## 目录与关键文件

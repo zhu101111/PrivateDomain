@@ -222,7 +222,7 @@ struct RightSessionDrawerView: View {
                         DrawerShortcut(icon: "chart.bar", title: "统计") {
                             activeSheet = .statsDialog
                         }
-                        DrawerShortcut(icon: "magnifyingglass", title: "搜索") {
+                        DrawerShortcut(icon: "magnifyingglass", title: "搜索与收藏") {
                             activeSheet = .searchHistory
                         }
                     }
@@ -1213,71 +1213,6 @@ private struct SessionStatsSheet: View {
             Text(value)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundColor(TavoPalette.textPrimary)
-        }
-    }
-}
-
-// MARK: - 10. Search History Sheet
-
-private struct SessionSearchSheet: View {
-    @EnvironmentObject private var store: TavernStore
-    @Environment(\.dismiss) private var dismiss
-    let sessionId: UUID
-    let onSelectMessage: (UUID) -> Void
-
-    @State private var query: String = ""
-
-    private var matchingMessages: [ChatMessage] {
-        guard let session = store.workspace.sessions.first(where: { $0.id == sessionId }) else { return [] }
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return [] }
-        return session.activeBranchMessages().filter { $0.content.localizedCaseInsensitiveContains(q) }
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text("输入关键词搜索本会话的所有历史消息")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                } else if matchingMessages.isEmpty {
-                    Text("没有找到包含「\(query)」的消息")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                } else {
-                    ForEach(matchingMessages) { msg in
-                        Button {
-                            onSelectMessage(msg.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(msg.senderName)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundColor(TavoPalette.champagne)
-                                    Spacer()
-                                    Text(msg.createdAt, style: .time)
-                                        .font(.caption2)
-                                        .foregroundColor(TavoPalette.textTertiary)
-                                }
-                                Text(msg.content)
-                                    .font(.subheadline)
-                                    .foregroundColor(TavoPalette.textPrimary)
-                                    .lineLimit(3)
-                            }
-                            .padding(.vertical, 3)
-                        }
-                    }
-                }
-            }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索聊天记录")
-            .navigationTitle("搜索聊天记录")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("取消") { dismiss() }
-                }
-            }
         }
     }
 }

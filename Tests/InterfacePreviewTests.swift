@@ -134,6 +134,27 @@ final class InterfacePreviewTests: XCTestCase {
         let instant = ChatSession(title: "雾港的钟声", characterIds: [try XCTUnwrap(store.workspace.characters.last?.id)],
                                   messages: [question, reply], instantChat: true)
         store.workspace.sessions.append(instant)
+        store.drafts.update("等钟声停了，我们再出发。", in: instant.id, director: false)
+        var archive = ChatSession(title: "雾港旧事", characterIds: sample.characterIds)
+        let exchanges = [
+            ("苏晚晴", "码头的雾散了。我在灯塔下等你。", true),
+            ("旅人", "你还记得那封没有署名的信吗？", false),
+            ("苏晚晴", "记得。信封里夹了一张灯塔的旧照片，背面只写了一个日期。", false),
+            ("旅人", "那晚我其实没有上船。我一直在灯塔里等，等到港口的灯全灭了。", true),
+            ("苏晚晴", "那你一定也听见了。午夜十二点，灯塔顶楼传来的第十三声钟响。", true),
+            ("旅人", "走吧，我们去灯塔看看。", false)
+        ]
+        for (index, entry) in exchanges.enumerated() {
+            var msg = ChatMessage(role: index.isMultiple(of: 2) ? .assistant : .user,
+                                  senderName: entry.0, content: entry.1,
+                                  createdAt: Date().addingTimeInterval(Double(index - 6) * 420))
+            msg.isBookmarked = entry.2
+            archive.appendTreeMessage(msg)
+        }
+        store.workspace.sessions.append(archive)
+        try await capture("history-search", SessionSearchSheet(sessionId: archive.id, query: "灯塔", onSelectMessage: { _ in }))
+        try await capture("history-bookmarks", SessionSearchSheet(sessionId: archive.id, scope: .saved, onSelectMessage: { _ in }))
+        try await capture("recovery", WorkspaceRecoveryView(detail: WorkspaceError.invalid.localizedDescription))
         let width = min(window.bounds.width * 0.82, 326)
         try await capture("sessions", LeftDrawerView(onSelectSession: { _ in }, onNewSingleChat: {},
             onNewGroupChat: {}, onImportHistory: {}, onOpenRoute: { _ in })
@@ -142,6 +163,7 @@ final class InterfacePreviewTests: XCTestCase {
             onJumpToMessage: { _ in }).frame(width: width).background(TavoPalette.drawerDark.ignoresSafeArea()))
         store.workspace.activeSessionId = instant.id
         try await capture("instant", MainTabView())
+        store.drafts.update("", in: instant.id, director: false)
         store.workspace.mediaServices.save(MediaTemplate.siliconFlow.make(.speech))
         store.workspace.mediaServices.save(MediaTemplate.local.make(.speech))
         store.workspace.mediaServices.save(MediaTemplate.siliconFlow.make(.image))

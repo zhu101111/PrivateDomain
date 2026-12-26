@@ -57,6 +57,7 @@ struct MainTabView: View {
                             onOpenLeftDrawer: { openLeftDrawer() },
                             onOpenRightDrawer: { openRightDrawer() }
                         )
+                        .id(sid)
                     } else {
                         NavigationStack {
                             EmptyStateCard(
@@ -322,6 +323,7 @@ struct LeftDrawerView: View {
     @Namespace private var filterTabNS
     @State private var pendingLaunch: ChatLaunch?
     @State private var filter: LeftChatFilter = .all
+    @State private var sessionQuery = ""
 
     let onSelectSession: (UUID) -> Void
     let onNewSingleChat: () -> Void
@@ -330,7 +332,13 @@ struct LeftDrawerView: View {
     let onOpenRoute: (MainFullScreenRoute) -> Void
 
     private var filteredSessions: [ChatSession] {
+        let query = sessionQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matchingCharacters = query.isEmpty ? Set<UUID>() : Set(store.workspace.characters.compactMap {
+            $0.displayName.localizedCaseInsensitiveContains(query) ? $0.id : nil
+        })
         let base = store.workspace.sessions.filter { session in
+            guard query.isEmpty || session.title.localizedCaseInsensitiveContains(query) ||
+                    session.characterIds.contains(where: matchingCharacters.contains) else { return false }
             switch filter {
             case .all: return true
             case .pinned: return session.isPinned
@@ -463,16 +471,32 @@ struct LeftDrawerView: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 10)
 
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundColor(TavoPalette.textSecondary)
+                TextField("会话标题或角色名", text: $sessionQuery)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.search)
+                if !sessionQuery.isEmpty {
+                    Button { sessionQuery = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(TavoPalette.textSecondary)
+                    }.accessibilityLabel("清除搜索")
+                }
+            }
+            .font(.subheadline).padding(.horizontal, 14).frame(minHeight: 42)
+            .background(Color.white.opacity(0.065), in: Capsule())
+            .padding(.horizontal, 14).padding(.bottom, 4)
+
             // Session list
+            let rooms = filteredSessions
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 4) {
-                    if filteredSessions.isEmpty {
-                        Text(filter == .all ? "点右上角新建对话" : "暂无\(filter.rawValue)会话")
+                    if rooms.isEmpty {
+                        Text(!sessionQuery.isEmpty ? "未找到匹配的会话" : (filter == .all ? "点右上角新建对话" : "暂无\(filter.rawValue)会话"))
                             .font(.caption)
                             .foregroundColor(TavoPalette.textTertiary)
                             .padding(.top, 42)
                     } else {
-                        ForEach(filteredSessions) { session in
+                        ForEach(rooms) { session in
                             let isCurrent = store.currentActiveSessionId == session.id
                             let primaryChar = store.character(for: session.primaryCharacterId)
                             HStack(spacing: 0) {
@@ -502,10 +526,7 @@ struct LeftDrawerView: View {
                                                     .foregroundColor(isCurrent ? TavoPalette.champagneSoft : TavoPalette.textPrimary)
                                                     .lineLimit(1)
                                             }
-                                            Text(session.lastPreviewText.trimmingCharacters(in: CharacterSet(charactersIn: "*_")))
-                                                .font(.caption)
-                                                .foregroundColor(isCurrent ? TavoPalette.textPrimary.opacity(0.74) : TavoPalette.textSecondary)
-                                                .lineLimit(1)
+                                            SessionPreviewLine(session: session, drafts: store.drafts)
                                         }
                                         Spacer(minLength: 4)
                                     }
@@ -560,6 +581,7 @@ struct LeftDrawerView: View {
                 .padding(.vertical, 8)
             }
             .liquidScrollFade(axis: .vertical, leading: 8, trailing: 14)
+            .scrollDismissesKeyboard(.immediately)
 
             Rectangle().fill(TavoPalette.dividerDark).frame(height: 0.6)
 

@@ -2,8 +2,9 @@ import SwiftUI
 
 struct BackupStorageView: View {
     @EnvironmentObject private var store: TavernStore
-    @State private var includeAPIKeysInBackup: Bool = true
-    @State private var showingRestorePicker: Bool = false
+    @State private var includeAPIKeysInBackup: Bool = false
+    @State private var exporting = false
+    @State private var exportFailure: String?
     @State private var exportURL: IdentifiableExportURL?
 
     var body: some View {
@@ -35,6 +36,12 @@ struct BackupStorageView: View {
 
             Section("完整数据备份（含角色、聊天、世界书、预设、正则、主题与图片）") {
                 Toggle("备份中包含 API 密钥", isOn: $includeAPIKeysInBackup)
+                Text(includeAPIKeysInBackup
+                     ? "备份含明文密钥，请勿发送给他人。"
+                     : "不包含密钥、自定义请求头及地址参数。恢复后请检查自定义接口路径。")
+                    .font(.caption).foregroundColor(.secondary)
+                Text("备份不包含未发送的聊天草稿。缺失或超过 8 MB 的单个媒体文件不会打包。")
+                    .font(.caption).foregroundColor(.secondary)
                 if !store.workspace.mediaServices.endpoints.isEmpty {
                     Text(includeAPIKeysInBackup
                          ? "备份会包含语音和生图接口的地址、密钥、请求模板与角色音色，请妥善保管。"
@@ -43,29 +50,27 @@ struct BackupStorageView: View {
                 }
 
                 Button {
-                    do {
-                        let data = try store.storage.exportBackupData(
-                            workspace: store.workspace,
-                            includeAPIKeys: includeAPIKeysInBackup
-                        )
-                        let formatter = DateFormatter()
-                        formatter.dateFormat = "yyyyMMdd_HHmm"
-                        let fileName = "PrivateDomain_Backup_\(formatter.string(from: Date())).json"
-                        let savedURL = try store.storage.saveBackupToDedicatedFolder(data: data, fileName: fileName)
-                        store.showToast("备份已保存到「私人邻域/备份/」")
-                        exportURL = IdentifiableExportURL(url: savedURL)
-                    } catch {
-                        store.showToast("生成备份失败：\(error.localizedDescription)", isError: true)
+                    exporting = true
+                    Task {
+                        defer { exporting = false }
+                        do {
+                            let url = try await Task.detached(priority: .userInitiated) {
+                                [service = store.storage, snapshot = store.workspace, keys = includeAPIKeysInBackup] in
+                                let data = try service.exportBackupData(workspace: snapshot, includeAPIKeys: keys)
+                                let formatter = DateFormatter()
+                                formatter.dateFormat = "yyyyMMdd_HHmmss_SSS"
+                                let name = "PrivateDomain_Backup_\(formatter.string(from: Date())).json"
+                                return try service.saveBackupToDedicatedFolder(data: data, fileName: name)
+                            }.value
+                            exportURL = IdentifiableExportURL(url: url)
+                        } catch { exportFailure = error.localizedDescription }
                     }
                 } label: {
-                    Label("创建完整备份（自动存入「备份/」并分享）", systemImage: "square.and.arrow.up.on.square")
+                    if exporting { ProgressView("正在打包…") }
+                    else { Label("创建备份并分享", systemImage: "square.and.arrow.up.on.square") }
                 }
 
-                Button {
-                    showingRestorePicker = true
-                } label: {
-                    Label("从备份文件恢复数据", systemImage: "arrow.counterclockwise.circle")
-                }
+                RestoreBackupButton()
             }
 
             Section("本地存储空间") {
@@ -95,17 +100,15 @@ struct BackupStorageView: View {
             }
         }
         .navigationTitle("备份与专属文件夹")
+        .disabled(exporting || store.isRestoring)
+        .navigationBarBackButtonHidden(store.isRestoring)
         .onAppear {
             store.refreshStorageStats()
         }
-        .sheet(isPresented: $showingRestorePicker) {
-            TavernFilePicker(allowsMultipleSelection: false) { urls in
-                if let u = urls.first {
-                    Task {
-                        await store.handleIncomingFileURL(u)
-                    }
-                }
-            }
+        .alert("未能创建备份", isPresented: Binding(get: { exportFailure != nil }, set: { if !$0 { exportFailure = nil } })) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(exportFailure ?? "")
         }
         .sheet(item: $exportURL) { item in
             ShareFileSheet(url: item.url)

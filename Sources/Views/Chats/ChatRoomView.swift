@@ -25,7 +25,14 @@ struct ChatRoomView: View {
     @State private var showDetails = false
     @State private var bgImage: UIImage?
     /// Windowed VStack avoids LazyVStack's notorious iOS upward-scroll jump-to-top bug while keeping long chats lightweight.
-    @State private var visibleMessageLimit: Int = 30
+    @State private var window = ChatWindow()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func turnPage(earlier: Bool, messages: [ChatMessage], proxy: ScrollViewProxy) {
+        guard let anchor = window.page(earlier: earlier, count: messages.count) else { return }
+        let id = messages[anchor].id
+        DispatchQueue.main.async { proxy.scrollTo(id, anchor: earlier ? .bottom : .top) }
+    }
 
     private var session: ChatSession? {
         store.workspace.sessions.first(where: { $0.id == sessionId })
@@ -51,20 +58,21 @@ struct ChatRoomView: View {
                         ScrollViewReader { proxy in
                             let totalBranchCount = branchMessages.count
                             let openingOnly = totalBranchCount == 1 && branchMessages.first?.role == .assistant
-                            let hiddenEarlierCount = max(0, totalBranchCount - visibleMessageLimit)
-                            let visibleSlice = hiddenEarlierCount > 0 ? Array(branchMessages.suffix(visibleMessageLimit)) : branchMessages
+                            let range = window.range(count: totalBranchCount)
+                            let hiddenEarlierCount = range.lowerBound
+                            let visibleSlice = branchMessages[range]
 
                             ScrollView(showsIndicators: false) {
                                 VStack(spacing: (session.useListStyle && theme.mix?.bubbles != .blue) ? 12 : 16) {
                                     if hiddenEarlierCount > 0 {
                                         Button {
-                                            visibleMessageLimit += 30
+                                            turnPage(earlier: true, messages: branchMessages, proxy: proxy)
                                             Haptics.selection()
                                         } label: {
                                             HStack(spacing: 6) {
                                                 Image(systemName: "clock.arrow.circlepath")
                                                     .font(.caption2)
-                                                Text("加载更早的 \(min(30, hiddenEarlierCount)) 条对话（共还有 \(hiddenEarlierCount) 条）")
+                                                Text("查看更早的对话 · 前面还有 \(hiddenEarlierCount) 条")
                                                     .font(.caption.weight(.medium))
                                             }
                                             .foregroundColor(TavoPalette.champagne)
@@ -173,11 +181,25 @@ struct ChatRoomView: View {
                                             },
                                             onRemoveScene: { file in
                                                 store.removeScene(file, sessionID: sessionId, target: SceneTarget(msg))
+                                            },
+                                            onBookmark: {
+                                                store.toggleBookmark(in: sessionId, messageID: msg.id)
                                             }
                                         )
                                         .equatable()
                                         .id(msg.id)
                                         }
+                                    }
+                                    if range.upperBound < totalBranchCount {
+                                        Button {
+                                            turnPage(earlier: false, messages: branchMessages, proxy: proxy)
+                                        } label: {
+                                            Label("查看后续 · 还有 \(totalBranchCount - range.upperBound) 条", systemImage: "chevron.down")
+                                                .font(.caption.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 9)
+                                                .foregroundColor(TavoPalette.champagne)
+                                                .background(TavoPalette.cardDark.opacity(0.94), in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
                                     }
                                     Color.clear.frame(height: 18).id("bottom_anchor")
                                 }
@@ -190,6 +212,8 @@ struct ChatRoomView: View {
                             .scrollDismissesKeyboard(.interactively)
                             // Only scroll to bottom when the active leaf message ID actually changes (never when loading earlier history or scrolling up!)
                             .onChange(of: branchMessages.last?.id) { leaf in
+                                window = ChatWindow()
+                                highlightedMessageId = nil
                                 DispatchQueue.main.async {
                                     if openingOnly, let leaf {
                                         proxy.scrollTo(leaf, anchor: .top)
@@ -198,25 +222,30 @@ struct ChatRoomView: View {
                                     }
                                 }
                             }
-                            .onChange(of: highlightedMessageId) { targetId in
-                                if let id = targetId {
-                                    if let foundIdx = branchMessages.firstIndex(where: { $0.id == id }) {
-                                        let needed = totalBranchCount - foundIdx
-                                        if needed > visibleMessageLimit {
-                                            visibleMessageLimit = needed + 5
-                                        }
-                                    }
-                                    DispatchQueue.main.async {
-                                        withAnimation(.easeInOut(duration: 0.25)) {
-                                            proxy.scrollTo(id, anchor: .center)
-                                        }
-                                    }
-                                    Task {
-                                        try? await Task.sleep(nanoseconds: 2_000_000_000)
-                                        if highlightedMessageId == id {
-                                            highlightedMessageId = nil
-                                        }
-                                    }
+                            .task(id: highlightedMessageId) {
+                                guard let id = highlightedMessageId,
+                                      let index = branchMessages.firstIndex(where: { $0.id == id }) else { return }
+                                if !range.contains(index) { window.focus(index) }
+                                await Task.yield()
+                                guard !Task.isCancelled else { return }
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.23)) {
+                                    proxy.scrollTo(id, anchor: .center)
+                                }
+                                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                                if !Task.isCancelled && highlightedMessageId == id { highlightedMessageId = nil }
+                            }
+                            .overlay(alignment: .bottomTrailing) {
+                                if range.upperBound < totalBranchCount {
+                                    Button {
+                                        window = ChatWindow()
+                                        DispatchQueue.main.async { proxy.scrollTo("bottom_anchor", anchor: .bottom) }
+                                    } label: {
+                                        Label("回到最新", systemImage: "arrow.down")
+                                            .font(.caption.weight(.semibold)).padding(.horizontal, 13).frame(height: 40)
+                                            .foregroundColor(TavoPalette.champagneInk)
+                                            .background(TavoPalette.primaryGradient, in: Capsule())
+                                            .shadow(radius: 5)
+                                    }.padding(.trailing, 12).padding(.bottom, 6)
                                 }
                             }
                             .onAppear {
@@ -253,7 +282,8 @@ struct ChatRoomView: View {
                             isGenerating: isGenerating,
                             canContinueLast: branchMessages.last?.role == .assistant,
                             groupSession: isGroup ? session : nil,
-                            mediaDraft: $mediaDraft
+                            mediaDraft: $mediaDraft,
+                            drafts: store.drafts
                         )
                         .id(sessionId)
                     }
@@ -580,7 +610,26 @@ private struct ChatFloatingComposerView: View {
     let canContinueLast: Bool
     let groupSession: ChatSession?
     @Binding var mediaDraft: MediaDraft?
-    @State private var directorDraft = ""
+    @ObservedObject var drafts: ChatDraftBook
+    private var directorDraft: String { drafts.texts[sessionId]?.director ?? "" }
+    private var inputText: String { drafts.texts[sessionId]?.text ?? "" }
+    private var pendingImageData: [Data] { drafts.images[sessionId] ?? [] }
+
+    private func updateText(_ text: String, director: Bool) {
+        drafts.update(text, in: sessionId, director: director)
+        store.scheduleSave()
+    }
+
+    private func draftBinding(director: Bool) -> Binding<String> {
+        Binding(get: { director ? directorDraft : inputText },
+                set: { updateText($0, director: director) })
+    }
+
+    private func attach(_ data: [Data]) {
+        guard !data.isEmpty, store.workspace.sessions.contains(where: { $0.id == sessionId }) else { return }
+        drafts.images[sessionId, default: []].append(contentsOf: data)
+    }
+
     @State private var nextPerspective: Bool?
     private var observing: Bool { nextPerspective ?? (groupSession?.observing == true) }
 
@@ -664,10 +713,8 @@ private struct ChatFloatingComposerView: View {
         }.padding(.horizontal, 14)
     }
 
-    @State private var inputText: String = ""
     @State private var composerResetToken: Int = 0
     @FocusState private var isComposerFocused: Bool
-    @State private var pendingImageData: [Data] = []
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var showCognition = false
     @State private var showStudioGallery = false
@@ -693,11 +740,7 @@ private struct ChatFloatingComposerView: View {
                     HStack(spacing: 8) {
                         ForEach(store.workspace.quickPhrases) { phrase in
                             Button {
-                                if inputText.isEmpty {
-                                    inputText = phrase.content
-                                } else {
-                                    inputText += " " + phrase.content
-                                }
+                                updateText(inputText.isEmpty ? phrase.content : inputText + " " + phrase.content, director: false)
                                 Haptics.selection()
                             } label: {
                                 Text(phrase.title)
@@ -730,7 +773,8 @@ private struct ChatFloatingComposerView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 }
                                 Button {
-                                    pendingImageData.remove(at: idx)
+                                    guard pendingImageData.indices.contains(idx) else { return }
+                                    drafts.images[sessionId]?.remove(at: idx)
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundColor(.white)
@@ -789,7 +833,7 @@ private struct ChatFloatingComposerView: View {
                     }
                     .accessibilityLabel("图片、快捷短语和续写")
                 }
-                TextField("", text: observing ? $directorDraft : $inputText,
+                TextField("", text: draftBinding(director: observing),
                           prompt: Text(observing ? "仅发给导演…" : "输入消息…").foregroundColor(theme.inputInk.opacity(0.58)),
                           axis: .vertical)
                     .id(observing ? -1 : composerResetToken)
@@ -830,7 +874,7 @@ private struct ChatFloatingComposerView: View {
                     Button {
                         if observing {
                             if store.sendDirectorOrder(in: sessionId, text: directorDraft) {
-                                directorDraft = ""
+                                updateText("", director: true)
                                 isComposerFocused = false
                             }
                             return
@@ -839,16 +883,9 @@ private struct ChatFloatingComposerView: View {
                             showCognition = true
                             return
                         }
-                        let text = inputText
-                        let imgs = pendingImageData
+                        guard store.sendUserMessage(in: sessionId, text: inputText, attachedImageData: pendingImageData) else { return }
                         isComposerFocused = false
-                        inputText = ""
-                        pendingImageData = []
                         composerResetToken += 1
-                        DispatchQueue.main.async {
-                            inputText = ""
-                        }
-                        store.sendUserMessage(in: sessionId, text: text, attachedImageData: imgs)
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .bold))
@@ -891,11 +928,11 @@ private struct ChatFloatingComposerView: View {
         .sheet(isPresented: $showCognition) { CognitionSheet(sessionId: sessionId).environmentObject(store) }
         .sheet(item: $mediaDraft) { draft in
             ChatMediaSheet(sessionID: sessionId, draft: draft, attach: observing ? nil : { data in
-                pendingImageData.append(data)
+                attach([data])
             })
         }
         .sheet(isPresented: $showStudioGallery) {
-            StudioGallery(cards: studioCards) { data in pendingImageData.append(data) }
+            StudioGallery(cards: studioCards) { data in attach([data]) }
         }
         .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItems, maxSelectionCount: 3, matching: .images)
         .onChange(of: selectedPhotoItems) { items in
@@ -907,7 +944,7 @@ private struct ChatFloatingComposerView: View {
                         loaded.append(data)
                     }
                 }
-                pendingImageData.append(contentsOf: loaded)
+                attach(loaded)
                 selectedPhotoItems = []
             }
         }

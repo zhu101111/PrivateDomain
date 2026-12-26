@@ -55,6 +55,7 @@ struct MessageBubbleView: View, Equatable {
     var onStatDataWrite: ((String) -> Void)? = nil
     var onMedia: ((MediaKind, String) -> Void)? = nil
     var onRemoveScene: ((String) -> Void)? = nil
+    var onBookmark: (() -> Void)? = nil
 
     @State private var showThinking: Bool = false
     @State private var expandedMonologues: Set<Int> = []
@@ -138,6 +139,10 @@ struct MessageBubbleView: View, Equatable {
     private var byline: some View {
         HStack(spacing: 8) {
             if storyLayout && theme.avatarShape != .hidden { portrait }
+            if message.isBookmarked {
+                Image(systemName: "bookmark.fill").font(.caption)
+                    .foregroundColor(accentColor).accessibilityLabel("已收藏")
+            }
             Text(message.senderName)
                 .font(storyLayout ? .subheadline.weight(.semibold) : .caption.weight(.semibold))
                 .foregroundColor(storyLayout ? theme.canvasInk : accentColor)
@@ -427,6 +432,12 @@ struct MessageBubbleView: View, Equatable {
                         Haptics.selection()
                     } label: {
                         Label("复制文本", systemImage: "doc.on.doc")
+                    }
+                    if let onBookmark, !isStreaming {
+                        Button(action: onBookmark) {
+                            Label(message.isBookmarked ? "取消收藏" : "收藏消息",
+                                  systemImage: message.isBookmarked ? "bookmark.slash" : "bookmark")
+                        }
                     }
                     if let onMedia, !isStreaming, !displayedText.isEmpty {
                         if message.role == .assistant {

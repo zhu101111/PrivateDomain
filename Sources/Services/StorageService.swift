@@ -167,24 +167,18 @@ final class StorageService: @unchecked Sendable {
         return results
     }
 
-    func loadWorkspace() -> TavernWorkspaceData? {
-        guard fileManager.fileExists(atPath: workspaceFileURL.path),
-              let data = try? Data(contentsOf: workspaceFileURL) else {
-            return nil
-        }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        if let decoded = try? decoder.decode(TavernWorkspaceData.self, from: data) {
-            return decoded
-        }
-        return try? JSONDecoder().decode(TavernWorkspaceData.self, from: data)
+    // Only a missing file represents a first launch. All other failures block autosave.
+    func loadWorkspace() throws -> TavernWorkspaceData? {
+        let data: Data
+        do { data = try Data(contentsOf: workspaceFileURL) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+        return try Self.decodeWorkspaceFile(TavernWorkspaceData.self, data: data)
     }
 
     func saveWorkspace(_ workspace: TavernWorkspaceData) throws {
         ensureDedicatedFolderStructure()
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted]
         let data = try encoder.encode(workspace)
         try data.write(to: workspaceFileURL, options: [.atomic])
     }
@@ -218,7 +212,7 @@ final class StorageService: @unchecked Sendable {
     }
 
     func mediaURL(for fileName: String?) -> URL? {
-        guard let name = fileName, !name.isEmpty else { return nil }
+        guard let name = fileName, Self.isMediaName(name) else { return nil }
         let url = mediaDirectory.appendingPathComponent(name)
         return fileManager.fileExists(atPath: url.path) ? url : nil
     }
@@ -268,6 +262,7 @@ final class StorageService: @unchecked Sendable {
 
     func exportBackupData(workspace: TavernWorkspaceData, includeAPIKeys: Bool) throws -> Data {
         var sanitized = workspace
+        sanitized.localDrafts = nil
         if !includeAPIKeys {
             // Custom URLs, headers and JSON templates can all contain literal credentials.
             sanitized.mediaServices = MediaServices()
@@ -275,6 +270,20 @@ final class StorageService: @unchecked Sendable {
                 var copy = conn
                 copy.apiKey = ""
                 copy.customHeaders = [:]
+                // Custom endpoints can also contain credentials in the path, user info or query.
+                if var url = URLComponents(string: copy.baseURL), url.host != nil {
+                    url.user = nil
+                    url.password = nil
+                    url.query = nil
+                    url.fragment = nil
+                    if !["", "/", "/v1", "/v1/", "/v1/chat/completions", "/chat/completions", "/v1beta", "/v1/messages"].contains(url.path) {
+                        url.path = ""
+                        copy.exactChatEndpoint = false
+                    }
+                    copy.baseURL = url.string ?? ""
+                } else {
+                    copy.baseURL = ""
+                }
                 return copy
             }
         }
@@ -305,7 +314,7 @@ final class StorageService: @unchecked Sendable {
         ensureDedicatedFolderStructure()
         let safeName = fileName.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         let target = subfolderURL(.backups).appendingPathComponent(safeName)
-        try data.write(to: target, options: [.atomic])
+        try data.write(to: target, options: [.withoutOverwriting])
         return target
     }
 
