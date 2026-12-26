@@ -65,6 +65,9 @@ final class TavernStore: ObservableObject {
 
     let storage: StorageService
     var externalRewindCleanupHook: RewindExternalCleanupHook
+    // The UI never waits for cleanup. Retain a completion handle for callers that
+    // need to drain the most recently dispatched job before inspecting its effects.
+    private(set) var latestRewindCleanup: Task<Void, Never>?
     private var generationTasks: [UUID: Task<Void, Never>] = [:]
     private var saveWorkItem: Task<Void, Never>?
     private var loadWorkItem: Task<Void, Never>?
@@ -2056,6 +2059,7 @@ final class TavernStore: ObservableObject {
 
     @discardableResult
     func rewindToMessage(in sessionId: UUID, targetMessageId: UUID, deleteTarget: Bool = true) -> RewindResult {
+        latestRewindCleanup = nil
         guard let sIdx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else {
             return .empty
         }
@@ -2071,7 +2075,7 @@ final class TavernStore: ObservableObject {
         if !result.deletedMessageIds.isEmpty {
             let hook = self.externalRewindCleanupHook
             let deletedIds = result.deletedMessageIds
-            Task.detached(priority: .utility) {
+            latestRewindCleanup = Task.detached(priority: .utility) {
                 do {
                     try await hook.cleanupDerivedVectorData(sessionId: sessionId, deletedMessageIds: deletedIds)
                 } catch {

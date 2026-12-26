@@ -4,17 +4,13 @@ import XCTest
 private actor MockRewindCleanupHook: RewindExternalCleanupHook {
     let shouldFail: Bool
     private var recordedCalls: [(UUID, [UUID])] = []
-    private var expectation: XCTestExpectation?
 
-    init(shouldFail: Bool = false, expectation: XCTestExpectation? = nil) {
+    init(shouldFail: Bool = false) {
         self.shouldFail = shouldFail
-        self.expectation = expectation
     }
 
     func cleanupDerivedVectorData(sessionId: UUID, deletedMessageIds: [UUID]) async throws {
         recordedCalls.append((sessionId, deletedMessageIds))
-        let exp = expectation
-        exp?.fulfill()
         if shouldFail {
             throw NSError(domain: "VectorDBMock", code: 503, userInfo: [NSLocalizedDescriptionKey: "Mock vector DB unavailable"])
         }
@@ -576,12 +572,11 @@ final class GroupChatAndRewindTests: XCTestCase {
     }
 
     @MainActor
-    func testStoreRewindTriggersNonBlockingExternalCleanupHook() async {
+    func testStoreRewindTriggersNonBlockingExternalCleanupHook() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let exp = expectation(description: "External vector cleanup hook invoked")
-        let hook = MockRewindCleanupHook(shouldFail: true, expectation: exp)
+        let hook = MockRewindCleanupHook(shouldFail: true)
         let store = TavernStore(storage: StorageService(customRoot: tempDir), externalRewindCleanupHook: hook)
 
         let char = store.workspace.characters[0]
@@ -597,11 +592,21 @@ final class GroupChatAndRewindTests: XCTestCase {
         XCTAssertEqual(res.deletedMessageIds, [m2.id])
         XCTAssertFalse(res.snapshotMissing)
 
-        await fulfillment(of: [exp], timeout: 20.0)
+        // Await the dispatched task itself, not a separate timer racing a utility queue.
+        let cleanup = try XCTUnwrap(store.latestRewindCleanup)
+        await cleanup.value
         let calls = await hook.snapshotCalls()
         XCTAssertEqual(calls.count, 1)
-        XCTAssertEqual(calls[0].0, created.id)
-        XCTAssertEqual(calls[0].1, [m2.id])
+        let call = try XCTUnwrap(calls.first)
+        XCTAssertEqual(call.0, created.id)
+        XCTAssertEqual(call.1, [m2.id])
+        let current = try XCTUnwrap(store.workspace.sessions.first { $0.id == created.id })
+        XCTAssertEqual(current.activeLeafMessageId, m1.id)
+        XCTAssertFalse(current.messages.contains { $0.id == m2.id })
+        let noOp = store.rewindToMessage(in: created.id, targetMessageId: m1.id, deleteTarget: false)
+        XCTAssertTrue(noOp.deletedMessageIds.isEmpty)
+        XCTAssertNil(store.latestRewindCleanup)
+        await store.flushPendingChanges()
     }
 
     func testPrivateThoughtAndThinkingExtractedSeparately() {
