@@ -63,7 +63,7 @@ final class LLMClientTests: XCTestCase {
     }
 
     func testPlainJSONStringResponseIsUsable() throws {
-        let parsed = try XCTUnwrap(LLMClient.parseSingleJSONResponse(Data(#""直接文本""#.utf8), provider: .openAICompatible))
+        let parsed = try XCTUnwrap(LLMClient.parseSingleJSONResponse(Data("\"直接文本\"".utf8), provider: .openAICompatible))
         XCTAssertEqual(parsed.contentDelta, "直接文本")
     }
 
