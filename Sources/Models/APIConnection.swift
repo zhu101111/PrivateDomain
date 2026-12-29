@@ -242,7 +242,7 @@ extension APIConnection {
         }
         var path = parts.percentEncodedPath
         while path.hasSuffix("/") { path.removeLast() }
-        if exactChatEndpoint && !path.lowercased().hasSuffix("/responses") {
+        if exactChatEndpoint {
             guard let url = parts.url else { throw LLMClientError.invalidBaseURL }
             return url
         }
@@ -250,6 +250,8 @@ extension APIConnection {
             path.removeLast("/chat/completions".count)
         } else if path.lowercased().hasSuffix("/responses") {
             path.removeLast("/responses".count)
+        } else if path.lowercased().hasSuffix("/models") {
+            path.removeLast("/models".count)
         }
         parts.percentEncodedPath = path + "/responses"
         guard let url = parts.url else { throw LLMClientError.invalidBaseURL }
@@ -282,7 +284,7 @@ extension APIConnection {
         guard provider == .openAICompatible else { return .chatCompletions }
         if openAIProtocol != .automatic { return openAIProtocol }
         let path = URLComponents(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.path.lowercased() ?? ""
-        return path.hasSuffix("/responses") ? .responses : .chatCompletions
+        return path.split(separator: "/").last == "responses" ? .responses : .chatCompletions
     }
 
     /// Some gateways document only their host while exposing the OpenAI-compatible API below /v1.

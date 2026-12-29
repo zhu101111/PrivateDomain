@@ -63,8 +63,74 @@ final class LLMClientTests: XCTestCase {
     }
 
     func testPlainJSONStringResponseIsUsable() throws {
-        let parsed = try XCTUnwrap(LLMClient.parseSingleJSONResponse(Data("\"直接文本\"".utf8), provider: .openAICompatible))
-        XCTAssertEqual(parsed.contentDelta, "直接文本")
+        for text in ["直接文本", "第一行\n\"引号\"和\\路径", " token "] {
+            let data = try JSONEncoder().encode(text)
+            let parsed = try XCTUnwrap(LLMClient.parseSingleJSONResponse(data, provider: .openAICompatible))
+            XCTAssertEqual(parsed.contentDelta, text)
+            XCTAssertEqual(LLMClient.parseSSEPayload(String(decoding: data, as: UTF8.self), provider: .openAICompatible)?.contentDelta, text)
+        }
+        XCTAssertEqual(LLMClient.parseSingleJSONResponse(Data("未包装的文本".utf8), provider: .openAICompatible)?.contentDelta, "未包装的文本")
+    }
+
+    func testNestedRelayNullContentUsesTextAndPreservesFinishReason() throws {
+        let raw = #"{"data":{"choices":[{"message":{"content":null,"text":"回答","reasoning_content":"想法"},"finish_reason":"stop"}]}}"#
+        let parsed = try XCTUnwrap(LLMClient.parseSSEPayload(raw, provider: .openAICompatible))
+        XCTAssertEqual(parsed.contentDelta, "回答")
+        XCTAssertEqual(parsed.reasoningDelta, "想法")
+        XCTAssertEqual(parsed.finishReason, "stop")
+        XCTAssertEqual(LLMClient.parseSingleJSONResponse(Data(#"{"answer":"备用字段"}"#.utf8), provider: .openAICompatible)?.contentDelta, "备用字段")
+    }
+
+    func testNonStreamingRequestReceivingEventStream() throws {
+        let raw = """
+        event: response.output_text.delta
+        data: {"type":"response.output_text.delta","delta":"你好"}
+        data: {"type":"response.output_text.delta","delta":" 世界"}
+        data: {"type":"response.output_text.done","text":"你好 世界"}
+        data: [DONE]
+        """
+        XCTAssertEqual(LLMClient.parseSingleJSONResponse(Data(raw.utf8), provider: .openAICompatible)?.contentDelta, "你好 世界")
+        XCTAssertNil(LLMClient.parseSSEPayload(#"{"type":"response.reasoning_summary_text.done","text":"重复"}"#, provider: .openAICompatible))
+    }
+
+    func testInvalidRelayPayloadDoesNotCountAsReply() {
+        for text in ["null", "<html>login</html>", "{", "[DONE]", #"{"error":{"message":"denied"},"text":"fail"}"#] {
+            XCTAssertNil(LLMClient.parseSingleJSONResponse(Data(text.utf8), provider: .openAICompatible))
+        }
+    }
+
+    func testAutomaticRouteSelectionAndExplicitEndpoint() async throws {
+        var connection = APIConnection(name: "relay", baseURL: "https://relay.example.org")
+        var paths: [String] = []
+        let path = try await LLMClient.withEndpointFallback(connection) { candidate -> String in
+            let url = try candidate.inferredOpenAIProtocol == .responses ? candidate.responsesURL() : candidate.chatURL()
+            paths.append(url.path)
+            if url.path != "/v1/responses" { throw LLMClientError.httpError(404, "") }
+            return url.path
+        }
+        XCTAssertEqual(path, "/v1/responses")
+        XCTAssertEqual(paths, ["/chat/completions", "/v1/chat/completions", "/responses", "/v1/responses"])
+        connection.baseURL = "https://relay.example.org/v1/responses/?foo=1"
+        connection.exactChatEndpoint = true
+        XCTAssertEqual(connection.inferredOpenAIProtocol, .responses)
+        XCTAssertEqual(try connection.responsesURL().absoluteString, connection.baseURL)
+    }
+
+    func testFallbackStopsAfterAuthOrQuotaError() async throws {
+        let connection = APIConnection(name: "relay", baseURL: "https://relay.example.org")
+        for code in [401, 403, 429] {
+            var attempts = 0
+            do {
+                try await LLMClient.withEndpointFallback(connection) { _ -> Void in
+                    attempts += 1
+                    throw LLMClientError.httpError(attempts == 1 ? 404 : code, "")
+                }
+                XCTFail("Expected HTTP error")
+            } catch LLMClientError.httpError(let status, _) {
+                XCTAssertEqual(status, code)
+                XCTAssertEqual(attempts, 2)
+            }
+        }
     }
 
     func testModelListAcceptsCommonRelayFieldNames() {

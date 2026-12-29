@@ -4,10 +4,20 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-26-intel
+          - macos-26
 
 jobs:
   build-ipa:
-    runs-on: macos-13
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
 
     steps:
       - name: Checkout repository
@@ -29,7 +39,7 @@ jobs:
       - name: Run unit tests on iOS Simulator
         run: |
           SIM_ID=$(xcrun simctl list devices available iPhone --json | python3 -c "
-          import json, sys
+          import json, subprocess, sys
           data = json.load(sys.stdin)
           devices = []
           for runtime, items in data.get('devices', {}).items():
@@ -37,7 +47,8 @@ jobs:
                   for d in items:
                       if d.get('isAvailable') and 'iPhone' in d.get('name', ''):
                           devices.append((runtime, d['udid'], d['name']))
-          devices.sort(reverse=True)
+          sdk = subprocess.check_output(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version'], text=True).strip()
+          devices.sort(key=lambda d: (d[0].endswith('iOS-' + sdk.replace('.', '-')), d[0]), reverse=True)
           print(devices[0][1] if devices else '')
           ")
           if [ -n "$SIM_ID" ]; then

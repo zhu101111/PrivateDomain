@@ -10,9 +10,15 @@ struct StudioStream {
     var lastUpdate = Date.distantPast
     var lastPhase = ""
     mutating func accept(_ chunk: Object) throws -> String? {
-        if chunk["error"] != nil { throw StudioResearch.Failure.format }
+        if chunk["error"] != nil && !(chunk["error"] is NSNull) { throw StudioResearch.Failure.format }
         if let u = chunk["usage"] as? Object { usage = u }
-        guard let choice = (chunk["choices"] as? [Object])?.first else { return nil }
+        if chunk["type"] as? String == "response.completed", let response = chunk["response"] as? Object {
+            if content.isEmpty { content = LLMClient.parseGenericOpenAI(response)?.contentDelta ?? "" }
+            meta["response"] = response
+            complete = true
+            return nil
+        }
+        let choice = (chunk["choices"] as? [Object])?.first ?? [:]
         let d = choice["delta"] as? Object ?? choice["message"] as? Object ?? [:]
         for key in ["server_tool_calls","annotations","citations","search_results"] {
             if let list = (d[key] ?? choice[key]) as? [Object], !list.isEmpty { meta[key] = (meta[key] as? [Object] ?? []) + list }
@@ -21,7 +27,8 @@ struct StudioStream {
             guard reason == "stop" || reason == "length" else { throw StudioResearch.Failure.format }
             complete = true
         }
-        let piece = LLMClient.text(from: d["content"] ?? d["text"])
+        let parsed = LLMClient.parseGenericOpenAI(chunk)
+        let piece = parsed?.contentDelta ?? ""
         content += piece
         if let e = choice["server_tool_event"] as? Object, let call = e["call"] as? Object {
             let action = call["action"] as? Object ?? [:]
@@ -41,7 +48,7 @@ struct StudioStream {
                 return "网页查阅完成"
             }
         }
-        let reasoning = LLMClient.text(from: d["reasoning_content"] ?? d["reasoning"] ?? d["thinking"])
+        let reasoning = parsed?.reasoningDelta ?? ""
         let phase = !piece.isEmpty ? "正在整理回复" : (!reasoning.isEmpty ? "模型正在分析" : "")
         guard !phase.isEmpty, phase != lastPhase || Date().timeIntervalSince(lastUpdate) >= 2 else { return nil }
         lastPhase = phase; lastUpdate = Date()
@@ -65,20 +72,22 @@ struct StudioStream {
         for try await line in bytes.lines {
             try Task.checkCancellation()
             guard line.hasPrefix("data:") else {
-                if !sse && !line.hasPrefix(":") { json += line }
+                if !sse && !line.hasPrefix(":") { json += line + "\n" }
                 continue
             }
             sse = true
             let raw = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
-            if raw == "[DONE]" { break }
+            if raw == "[DONE]" { stream.complete = true; break }
             guard !raw.isEmpty else { continue }
-            if let chunk = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? Object {
+            if let chunk = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? Object {
                 let before = stream.content.utf8.count
                 if let update = try stream.accept(chunk) { await event(update) }
                 if let partial, stream.content.utf8.count > before, Date().timeIntervalSince(lastPreview) > 0.18 {
                     lastPreview = Date()
                     await partial(stream.content)
                 }
+            } else if let delta = LLMClient.parseSSEPayload(raw, provider: .openAICompatible) {
+                stream.content += delta.contentDelta
             }
         }
         if !sse && !json.isEmpty { return Data(json.utf8) }

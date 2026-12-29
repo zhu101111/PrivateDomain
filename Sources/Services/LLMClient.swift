@@ -131,10 +131,14 @@ enum LLMClient {
 
     static func testConnection(_ connection: APIConnection) async throws -> String {
         let start = Date()
-        let pingPreset = ChatPreset(name: "Ping", temperature: 0.2, maxResponseTokens: 32, maxContextTokens: 2048, streamResponse: false)
+        // A reasoning model can consume the entire old 32-token cap before it says OK.
+        let pingPreset = ChatPreset(name: "Ping", temperature: 0.2, maxResponseTokens: 1024, maxContextTokens: 2048, streamResponse: false)
         let messages = [AssembledPromptMessage(role: .user, content: "Reply with OK.")]
         let reply = try await sendOnce(connection: connection, preset: pingPreset, messages: messages, imageBase64Lookup: { _ in nil })
         let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
+        guard !reply.contentDelta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw LLMClientError.emptyResponse
+        }
         return "连接成功（\(elapsedMs)ms）：\(reply.contentDelta.prefix(60))"
     }
 
@@ -152,7 +156,8 @@ enum LLMClient {
         let ids = records(root).compactMap { item -> String? in
             if let string = item as? String { return string }
             guard let object = item as? [String: Any] else { return nil }
-            return ["id", "model", "model_name", "name", "title"].compactMap { object[$0] as? String }.first
+            return ["id", "model", "model_name", "name", "title"].compactMap { object[$0] as? String }
+                .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         }
         return Array(Set(ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
     }
@@ -188,107 +193,60 @@ enum LLMClient {
                         detail: "provider=\(connection.provider.rawValue) · msgs=\(messages.count) · max_tokens=\(effMaxTokens) (预设:\(preset.maxResponseTokens)) · temp=\(String(format: "%.2f", preset.temperature))"
                     )
 
-                    let request = try buildRequest(
-                        connection: connection,
-                        preset: preset,
-                        messages: messages,
-                        stream: true,
-                        forceJSONObject: false,
-                        imageBase64Lookup: imageBase64Lookup
-                    )
-
-                    var stream = try await streamingSession.bytes(for: request)
-                    if let http = stream.1 as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                        var errorBody = ""
-                        for try await line in stream.0.lines {
-                            errorBody += line + "\n"
-                            if errorBody.count > 512 { break }
-                        }
-                        var candidates: [(APIConnection, OpenAICompatibleProtocol?)] = []
-                        if http.statusCode == 404, let v1 = connection.v1BaseURL {
-                            var versioned = connection
-                            versioned.baseURL = v1
-                            candidates.append((versioned, nil))
-                        }
-                        if shouldRetryResponses(connection, statusCode: http.statusCode) {
-                            candidates.append((connection, .responses))
-                            if let v1 = connection.v1BaseURL {
-                                var versioned = connection
-                                versioned.baseURL = v1
-                                candidates.append((versioned, .responses))
+                    let stream = try await withEndpointFallback(connection) { candidate in
+                        let request = try buildRequest(
+                            connection: candidate, preset: preset, messages: messages,
+                            stream: true, imageBase64Lookup: imageBase64Lookup
+                        )
+                        let result = try await streamingSession.bytes(for: request)
+                        if let http = result.1 as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                            var errorBody = ""
+                            for try await line in result.0.lines {
+                                errorBody += line + "\n"
+                                if errorBody.count > 512 { break }
                             }
-                        }
-                        var recovered = false
-                        for (candidate, protocolOverride) in candidates {
-                            let retry = try buildRequest(
-                                connection: candidate,
-                                preset: preset,
-                                messages: messages,
-                                stream: true,
-                                forceJSONObject: false,
-                                imageBase64Lookup: imageBase64Lookup,
-                                protocolOverride: protocolOverride
-                            )
-                            let retryStream = try await streamingSession.bytes(for: retry)
-                            if let retryHTTP = retryStream.1 as? HTTPURLResponse, (200...299).contains(retryHTTP.statusCode) {
-                                stream = retryStream
-                                recovered = true
-                                break
-                            }
-                            for try await _ in retryStream.0.lines { break }
-                        }
-                        if !recovered {
-                            AppLogStore.shared.log(
-                                .llm,
-                                level: .error,
-                                "HTTP \(http.statusCode) · \(connection.name)",
-                                detail: String(errorBody.prefix(320))
-                            )
                             throw LLMClientError.httpError(http.statusCode, errorBody)
                         }
+                        return result
                     }
-
                     var emittedAny = false
                     var totalContentChars = 0
                     var totalReasoningChars = 0
                     var lastFinishReason: String? = nil
 
+                    func emit(_ delta: LLMStreamDelta) {
+                        if let reason = delta.finishReason { lastFinishReason = reason }
+                        if !delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty {
+                            emittedAny = true
+                            totalContentChars += delta.contentDelta.count
+                            totalReasoningChars += delta.reasoningDelta.count
+                        }
+                        continuation.yield(delta)
+                    }
+                    // A relay can ignore stream=true and return a complete, multiline document.
+                    var buffered = ""
+                    var isSSE = false
                     for try await rawLine in stream.0.lines {
-                        if Task.isCancelled { break }
+                        try Task.checkCancellation()
                         let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !line.isEmpty else { continue }
-
                         if line.hasPrefix("data:") {
+                            isSSE = true
                             let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
                             if payload == "[DONE]" { break }
-                            if let delta = parseSSEPayload(payload, provider: connection.provider) {
-                                if let fr = delta.finishReason, !fr.isEmpty {
-                                    lastFinishReason = fr
-                                }
-                                if !delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty || delta.finishReason != nil {
-                                    if !delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty {
-                                        emittedAny = true
-                                        totalContentChars += delta.contentDelta.count
-                                        totalReasoningChars += delta.reasoningDelta.count
-                                    }
-                                    continuation.yield(delta)
-                                }
-                            }
-                        } else if line.hasPrefix("{") || line.hasPrefix("\"") {
-                            // Some reverse proxies return plain JSON even when stream=true
-                            if let delta = parseSingleJSONResponse(Data(line.utf8), provider: connection.provider),
-                               (!delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty) {
-                                if let fr = delta.finishReason, !fr.isEmpty {
-                                    lastFinishReason = fr
-                                }
-                                emittedAny = true
-                                totalContentChars += delta.contentDelta.count
-                                totalReasoningChars += delta.reasoningDelta.count
-                                continuation.yield(delta)
+                            if let delta = parseSSEPayload(payload, provider: connection.provider) { emit(delta) }
+                        } else if !isSSE && !["event:", "id:", "retry:", ":"].contains(where: { line.hasPrefix($0) }) {
+                            if buffered.isEmpty, (line.hasPrefix("{") && line.hasSuffix("}")) || line.hasPrefix("\"") {
+                                if let delta = parseSingleJSONResponse(Data(line.utf8), provider: connection.provider) { emit(delta) }
+                            } else {
+                                buffered += rawLine + "\n"
                             }
                         }
                     }
-
+                    if !isSSE, !emittedAny, !buffered.isEmpty,
+                       let delta = parseSingleJSONResponse(Data(buffered.utf8), provider: connection.provider) {
+                        emit(delta)
+                    }
                     let elapsedSec = String(format: "%.1f", Date().timeIntervalSince(startAt))
                     let isTruncated = (lastFinishReason?.lowercased() == "length" || lastFinishReason?.lowercased() == "max_tokens")
                     let emptyVisibleWarning = (totalContentChars == 0 && totalReasoningChars > 0)
@@ -321,21 +279,55 @@ enum LLMClient {
         }
     }
 
+    // Only a missing route justifies replaying a request. Stop on auth, quota,
+    // cancellation, network and decoding failures, even on a fallback route.
+    static func withEndpointFallback<T>(
+        _ connection: APIConnection, perform: (APIConnection) async throws -> T
+    ) async throws -> T {
+        var routes = [connection]
+        var next = 0
+        while true {
+            try Task.checkCancellation()
+            let candidate = routes[next]
+            do {
+                return try await perform(candidate)
+            } catch LLMClientError.httpError(let code, let body) {
+                guard connection.provider == .openAICompatible, !connection.exactChatEndpoint,
+                      [404, 405, 501].contains(code), !body.lowercased().contains("model_not_found") else {
+                    throw LLMClientError.httpError(code, body)
+                }
+                if next == 0 {
+                    if code == 404, let v1 = connection.v1BaseURL {
+                        var versioned = connection
+                        versioned.baseURL = v1
+                        routes.append(versioned)
+                    }
+                    if connection.openAIProtocol == .automatic, connection.inferredOpenAIProtocol == .chatCompletions {
+                        let responses = routes.map { route -> APIConnection in
+                            var alternative = route
+                            alternative.openAIProtocol = .responses
+                            return alternative
+                        }
+                        routes.append(contentsOf: responses)
+                    }
+                }
+                next += 1
+                guard next < routes.count else { throw LLMClientError.httpError(code, body) }
+            }
+        }
+    }
+
     static func sendOnce(
         connection: APIConnection,
         preset: ChatPreset,
         messages: [AssembledPromptMessage],
+        forceJSONObject: Bool = false,
         imageBase64Lookup: (String) -> String?
     ) async throws -> LLMStreamDelta {
-        func perform(_ candidate: APIConnection, protocolOverride: OpenAICompatibleProtocol? = nil) async throws -> LLMStreamDelta {
+        try await withEndpointFallback(connection) { candidate in
             let request = try buildRequest(
-                connection: candidate,
-                preset: preset,
-                messages: messages,
-                stream: false,
-                forceJSONObject: false,
-                imageBase64Lookup: imageBase64Lookup,
-                protocolOverride: protocolOverride
+                connection: candidate, preset: preset, messages: messages,
+                stream: false, forceJSONObject: forceJSONObject, imageBase64Lookup: imageBase64Lookup
             )
             let (data, response) = try await streamingSession.data(for: request)
             try validateHTTP(response, data: data)
@@ -345,36 +337,6 @@ enum LLMClient {
             }
             throw LLMClientError.emptyResponse
         }
-
-        do {
-            return try await perform(connection)
-        } catch LLMClientError.httpError(let code, let body) {
-            var candidates: [(APIConnection, OpenAICompatibleProtocol?)] = []
-            if code == 404, let v1 = connection.v1BaseURL {
-                var versioned = connection
-                versioned.baseURL = v1
-                candidates.append((versioned, nil))
-            }
-            if shouldRetryResponses(connection, statusCode: code) {
-                candidates.append((connection, .responses))
-                if let v1 = connection.v1BaseURL {
-                    var versioned = connection
-                    versioned.baseURL = v1
-                    candidates.append((versioned, .responses))
-                }
-            }
-            for (candidate, protocolOverride) in candidates {
-                if let parsed = try? await perform(candidate, protocolOverride: protocolOverride) { return parsed }
-            }
-            throw LLMClientError.httpError(code, body)
-        }
-    }
-
-    private static func shouldRetryResponses(_ connection: APIConnection, statusCode: Int) -> Bool {
-        guard connection.provider == .openAICompatible,
-              connection.openAIProtocol == .automatic,
-              connection.inferredOpenAIProtocol == .chatCompletions else { return false }
-        return [404, 405, 501].contains(statusCode)
     }
 
     /// Sends a structured JSON-mode request (OpenAI `response_format: json_object` with automatic non-JSON-mode fallback on 400,
@@ -398,40 +360,19 @@ enum LLMClient {
             AssembledPromptMessage(role: .user, content: userPrompt)
         ]
 
+        func run(jsonMode: Bool) async throws -> String {
+            let reply = try await sendOnce(connection: connection, preset: jsonPreset, messages: messages,
+                                           forceJSONObject: jsonMode, imageBase64Lookup: { _ in nil })
+            guard !reply.contentDelta.isEmpty else { throw LLMClientError.emptyResponse }
+            return extractJSONObjectString(from: reply.contentDelta)
+        }
         do {
-            let req = try buildRequest(
-                connection: connection,
-                preset: jsonPreset,
-                messages: messages,
-                stream: false,
-                forceJSONObject: true,
-                imageBase64Lookup: { _ in nil }
-            )
-            let (data, response) = try await URLSession.shared.data(for: req)
-            try validateHTTP(response, data: data)
-            if let parsed = parseSingleJSONResponse(data, provider: connection.provider), !parsed.contentDelta.isEmpty {
-                return extractJSONObjectString(from: parsed.contentDelta)
-            }
-            throw LLMClientError.emptyResponse
-        } catch LLMClientError.httpError(let code, _) where code == 400 {
-            // Fallback for older proxies that reject response_format
-            let fallbackReq = try buildRequest(
-                connection: connection,
-                preset: jsonPreset,
-                messages: messages,
-                stream: false,
-                forceJSONObject: false,
-                imageBase64Lookup: { _ in nil }
-            )
-            let (data, response) = try await URLSession.shared.data(for: fallbackReq)
-            try validateHTTP(response, data: data)
-            if let parsed = parseSingleJSONResponse(data, provider: connection.provider), !parsed.contentDelta.isEmpty {
-                return extractJSONObjectString(from: parsed.contentDelta)
-            }
-            throw LLMClientError.emptyResponse
+            return try await run(jsonMode: true)
+        } catch LLMClientError.httpError(400, _) {
+            // Older proxies may reject the response_format parameter.
+            return try await run(jsonMode: false)
         }
     }
-
     static func extractJSONObjectString(from raw: String) -> String {
         let cleaned = RegexEngine.extractThinking(from: raw).visibleContent.trimmingCharacters(in: .whitespacesAndNewlines)
         if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start <= end {
@@ -492,8 +433,7 @@ enum LLMClient {
         messages: [AssembledPromptMessage],
         stream: Bool,
         forceJSONObject: Bool = false,
-        imageBase64Lookup: (String) -> String?,
-        protocolOverride: OpenAICompatibleProtocol? = nil
+        imageBase64Lookup: (String) -> String?
     ) throws -> URLRequest {
         let base = normalizedBaseURL(connection.baseURL)
         guard !base.isEmpty else { throw LLMClientError.invalidBaseURL }
@@ -501,7 +441,7 @@ enum LLMClient {
 
         switch connection.provider {
         case .openAICompatible:
-            let requestProtocol = protocolOverride ?? connection.inferredOpenAIProtocol
+            let requestProtocol = connection.inferredOpenAIProtocol
             let url = try requestProtocol == .responses ? connection.responsesURL() : connection.chatURL()
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
@@ -737,7 +677,7 @@ enum LLMClient {
             return array.map { text(from: $0, depth: depth + 1) }.joined()
         }
         if let object = value as? [String: Any] {
-            for key in ["text", "output_text", "content", "value", "delta", "choices", "message", "output", "response", "result", "data"] {
+            for key in ["text", "output_text", "content", "value", "delta", "choices", "message", "output", "response", "result", "data", "answer", "reply", "completion", "response_text", "generated_text"] {
                 if let nested = object[key] {
                     let result = text(from: nested, depth: depth + 1)
                     if !result.isEmpty { return result }
@@ -748,48 +688,53 @@ enum LLMClient {
     }
 
     private static func reasoning(from object: [String: Any]) -> String {
-        for key in ["reasoning_content", "reasoning", "thinking", "thought", "analysis", "reasoning_text"] {
+        for key in ["reasoning_content", "reasoningContent", "reasoning", "thinking", "thought", "thoughts", "analysis", "analysis_text", "reasoning_text"] {
             let result = text(from: object[key])
             if !result.isEmpty { return result }
         }
         return ""
     }
 
-    private static func parseOpenAIChoice(_ choice: [String: Any]) -> LLMStreamDelta? {
-        let finishReason = choice["finish_reason"] as? String
-        if let delta = choice["delta"] as? [String: Any] {
-            let content = text(from: delta["content"] ?? delta["text"] ?? delta["refusal"])
-            let reasoning = reasoning(from: delta)
-            if !content.isEmpty || !reasoning.isEmpty || finishReason != nil {
-                return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning, finishReason: finishReason)
-            }
+    private static func visibleText(_ row: [String: Any]) -> String {
+        for key in ["content", "text", "output_text", "refusal"] {
+            let value = text(from: row[key])
+            if !value.isEmpty { return value }
         }
-        if let message = choice["message"] as? [String: Any] {
-            let content = text(from: message["content"] ?? message["text"] ?? message["refusal"])
-            let reasoning = reasoning(from: message)
-            if !content.isEmpty || !reasoning.isEmpty || finishReason != nil {
-                return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning, finishReason: finishReason)
-            }
-        }
-        let content = text(from: choice["content"] ?? choice["text"] ?? choice["refusal"])
-        let reasoning = reasoning(from: choice)
-        if !content.isEmpty || !reasoning.isEmpty || finishReason != nil {
-            return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning, finishReason: finishReason)
-        }
-        return nil
+        return ""
     }
 
-    private static func parseGenericOpenAI(_ object: [String: Any]) -> LLMStreamDelta? {
+    private static func parseOpenAIChoice(_ choice: [String: Any]) -> LLMStreamDelta? {
+        let finishReason = choice["finish_reason"] as? String
+        let items: [Any?] = [choice["delta"], choice["message"], choice]
+        for item in items {
+            let row = item as? [String: Any] ?? [:]
+            let content = (item as? String) ?? visibleText(row)
+            let thought = reasoning(from: row)
+            if !content.isEmpty || !thought.isEmpty {
+                return LLMStreamDelta(contentDelta: content, reasoningDelta: thought, finishReason: finishReason)
+            }
+        }
+        return finishReason.map { LLMStreamDelta(contentDelta: "", reasoningDelta: "", finishReason: $0) }
+    }
+
+    static func parseGenericOpenAI(_ object: [String: Any], depth: Int = 0) -> LLMStreamDelta? {
+        guard depth < 12, object["error"] == nil || object["error"] is NSNull,
+              object["success"] as? Bool != false, object["status"] as? String != "failed" else { return nil }
         let eventType = (object["type"] as? String ?? "").lowercased()
+        if eventType == "error" || eventType == "response.failed" { return nil }
+        if let first = (object["choices"] as? [[String: Any]])?.first,
+           let parsed = parseOpenAIChoice(first) { return parsed }
         if eventType.contains("reasoning") || eventType.contains("thinking") {
             let delta = text(from: object["delta"] ?? object["text"] ?? object["reasoning"])
             return delta.isEmpty ? nil : LLMStreamDelta(contentDelta: "", reasoningDelta: delta)
         }
-        // Responses streaming emits the complete text in `.done` after earlier `.delta` events.
-        // Do not append that full value a second time.
-        if eventType.contains("output_text.done") || eventType.hasSuffix(".done") || eventType.hasSuffix(".completed") { return nil }
-        for key in ["output_text", "output", "response", "result", "content", "text", "refusal", "delta", "data"] {
+        for key in ["response", "result", "data"] {
+            if let nested = object[key] as? [String: Any],
+               let parsed = parseGenericOpenAI(nested, depth: depth + 1) { return parsed }
+        }
+        for key in ["output_text", "output", "response", "result", "content", "text", "refusal", "delta", "data", "answer", "reply", "completion", "response_text", "generated_text"] {
             if let value = object[key] {
+                if ["response", "result", "data"].contains(key), value is [String: Any] { continue }
                 let content = text(from: value)
                 if !content.isEmpty {
                     return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning(from: object))
@@ -802,17 +747,17 @@ enum LLMClient {
 
     static func parseSSEPayload(_ jsonString: String, provider: APIProviderType) -> LLMStreamDelta? {
         guard let data = jsonString.data(using: .utf8),
-              let raw = try? JSONSerialization.jsonObject(with: data) else {
+              let raw = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) else {
             // A few non-standard relays stream plain text chunks. Never treat HTML as model text.
             let plain = jsonString.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !plain.isEmpty, !plain.hasPrefix("<") else { return nil }
+            guard !plain.isEmpty, !plain.hasPrefix("<"), !plain.hasPrefix("{"), !plain.hasPrefix("[") else { return nil }
             return LLMStreamDelta(contentDelta: plain, reasoningDelta: "")
         }
         if let object = raw as? [String: Any] {
+            let eventType = (object["type"] as? String ?? "").lowercased()
             switch provider {
             case .openAICompatible:
-                if let choices = object["choices"] as? [[String: Any]], let first = choices.first,
-                   let parsed = parseOpenAIChoice(first) { return parsed }
+                if eventType.hasSuffix(".done") || eventType.hasSuffix(".completed") { return nil }
                 return parseGenericOpenAI(object)
             case .anthropicClaude:
                 if let delta = object["delta"] as? [String: Any] {
@@ -860,17 +805,27 @@ enum LLMClient {
     }
 
     static func parseSingleJSONResponse(_ data: Data, provider: APIProviderType) -> LLMStreamDelta? {
-        guard let raw = try? JSONSerialization.jsonObject(with: data) else {
+        guard let raw = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) else {
             let plain = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !plain.isEmpty, !plain.hasPrefix("<") else { return nil }
+            guard !plain.isEmpty, !plain.hasPrefix("<"), !plain.hasPrefix("{"), !plain.hasPrefix("[") else { return nil }
+            if plain.hasPrefix("data:") || plain.hasPrefix("event:") || plain.hasPrefix(":") {
+                var reply = LLMStreamDelta(contentDelta: "", reasoningDelta: "")
+                for line in plain.split(whereSeparator: { $0.isNewline }) where line.hasPrefix("data:") {
+                    let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                    if payload == "[DONE]" { break }
+                    guard let part = parseSSEPayload(payload, provider: provider) else { continue }
+                    reply.contentDelta += part.contentDelta
+                    reply.reasoningDelta += part.reasoningDelta
+                    reply.finishReason = part.finishReason ?? reply.finishReason
+                }
+                return reply.contentDelta.isEmpty && reply.reasoningDelta.isEmpty ? nil : reply
+            }
             return LLMStreamDelta(contentDelta: plain, reasoningDelta: "")
         }
         if let string = raw as? String { return LLMStreamDelta(contentDelta: string, reasoningDelta: "") }
         guard let object = raw as? [String: Any] else { return nil }
         switch provider {
         case .openAICompatible:
-            if let choices = object["choices"] as? [[String: Any]], let first = choices.first,
-               let parsed = parseOpenAIChoice(first) { return parsed }
             return parseGenericOpenAI(object)
         case .anthropicClaude:
             if let contentArr = object["content"] as? [Any] {

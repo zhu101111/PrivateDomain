@@ -27,7 +27,7 @@
 
 #### 自定义接口
 
-**OpenAI 兼容聊天接口**。默认按 `/chat/completions` 发送，同时兼容常见中转对 `content` 文本片段、`data`/`result` 包装和 Responses 的 `output_text` 返回格式。接口编辑页的「OpenAI 请求协议」可选「自动兼容」「Chat Completions」或「Responses」。填写基础地址时使用 `https://example.org/v1`，只有服务商要求完整非标准地址时才开启「使用完整请求地址」。自动模式在明确收到协议不存在的 404/405/501 时会尝试 `/responses`，根地址返回 404 时也会补试 `/v1`，不会对正常业务错误重复扣费。以 [SuperFast API 的接口说明](https://sfapi.de/tutorials/api-examples.html) 为例，Chat Completions 使用 `https://api.sfapi.de/v1`，Responses 使用同一基础地址的 `/v1/responses`。
+**OpenAI 兼容聊天接口**。默认按 `/chat/completions` 发送，同时兼容常见中转对 `content` 文本片段、`data`/`result` 包装和 Responses 的 `output_text` 返回格式。接口编辑页的「OpenAI 请求协议」可选「自动兼容」「Chat Completions」或「Responses」。填写基础地址时使用 `https://example.org/v1`，只有服务商要求完整非标准地址时才开启「使用完整请求地址」。自动模式在明确收到协议不存在的 404/405/501 时会尝试 `/responses`，根地址返回 404 时也会补试 `/v1`，遇到鉴权或限流错误时停止切换地址。以 [SuperFast API 的接口说明](https://sfapi.de/tutorials/api-examples.html) 为例，Chat Completions 使用 `https://api.sfapi.de/v1`，Responses 使用同一基础地址的 `/v1/responses`。
 
 **Gemini 原生生图**。如果密钥分组指定 Gemini 协议，填入服务商的根地址或保留原有 `/v1/images/generations` 地址，选中 `gemini-` 开头的生图模型，再开启「Gemini 原生协议」。在设置中点保存，或在聊天配图页直接切换。默认关闭。开启后应用使用同一服务的 `/v1beta/models/{模型}:generateContent` 和原请求头发送非流式请求，自动提取返回的图片。原自定义参数、返回字段和轮询配置暂时停用，关闭后恢复。模型列表仍使用原设置。若服务要求 `x-goog-api-key`，在自定义请求头中按服务商文档设置。
 
@@ -95,9 +95,11 @@
 | `project.yml` | XcodeGen 工程定义（iOS 16.0 / Swift 5.0 / App 与 UnitTest 双 Target） |
 | `Sources/` | 应用源码、数据模型、酒馆引擎服务、SwiftUI 视图与资源文件 |
 | `Tests/` | 格式解析、酒馆引擎、群聊隔离、回溯逻辑与界面预览单元测试 |
-| `.github/workflows/build-ipa.yml` | GitHub Actions（`macos-15`）自动化单测、构建与无签名 IPA 打包工作流 |
+| `.github/workflows/build-ipa.yml` | GitHub Actions（`macos-15-intel`）自动化单测、构建与无签名 IPA 打包工作流 |
 
 ## 构建与侧载安装
 
-1. 仓库通过 GitHub Actions（`macos-15`）自动执行 `xcodegen generate`、运行 iOS 模拟器单元测试并构建打包无签名 `PrivateDomain-unsigned.ipa`（位于 Actions Artifact 或本地 `build/PrivateDomain-unsigned.ipa`）。
+构建机排队过久时，可在 Actions → Build iOS IPA → Run workflow 的 runner 选项中选择其他 macOS 构建机，无需修改源码。
+
+1. 仓库通过 GitHub Actions（`macos-15-intel`）自动执行 `xcodegen generate`、运行 iOS 模拟器单元测试并构建打包无签名 `PrivateDomain-unsigned.ipa`（位于 Actions Artifact 或本地 `build/PrivateDomain-unsigned.ipa`）。
 2. 使用 **Sideloadly**、**AltStore**、**SideStore** 或 **TrollStore** 将 `.ipa` 侧载安装至 iOS 16+ 设备即可使用。

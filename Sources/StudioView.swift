@@ -334,11 +334,10 @@ struct WebSearchView: View {
     @MainActor private func send(_ connection: APIConnection) {
         guard ready, task == nil else { return }
         let turn = SearchTurn(question: term, presetName: preset?.name)
-        let request = Result {
-            try StudioResearch.request(connection, model: chat.options.model, prompt: turn.question,
-                                       deepSeekTools: chat.options.deepSeekTools, mode: chat.mode,
-                                       instructions: preset?.instructions ?? "", after: chat.turns)
-        }
+        let history = chat.turns
+        let options = chat.options
+        let mode = chat.mode
+        let instructions = preset?.instructions ?? ""
         let index = chat.turns.count
         chat.turns.append(turn)
         chat.updatedAt = Date()
@@ -355,13 +354,22 @@ struct WebSearchView: View {
                 }
             }
             do {
-                let data = try await StudioStream.read(request.get(), partial: { text in
-                    if isRunning(turn.id) { chat.turns[index].answer = text }
-                }) { update in
-                    guard isRunning(turn.id) else { return }
-                    chat.turns[index].status = update
-                    if !update.hasPrefix("正在整理回复"), chat.turns[index].activity.last != update {
-                        chat.turns[index].activity.append(update)
+                let data = try await LLMClient.withEndpointFallback(connection) { candidate in
+                    let request = try StudioResearch.request(candidate, model: options.model, prompt: turn.question,
+                                                             deepSeekTools: options.deepSeekTools, mode: mode,
+                                                             instructions: instructions, after: history)
+                    do {
+                        return try await StudioStream.read(request, partial: { text in
+                            if isRunning(turn.id) { chat.turns[index].answer = text }
+                        }) { update in
+                            guard isRunning(turn.id) else { return }
+                            chat.turns[index].status = update
+                            if !update.hasPrefix("正在整理回复"), chat.turns[index].activity.last != update {
+                                chat.turns[index].activity.append(update)
+                            }
+                        }
+                    } catch StudioResearch.Failure.http(let code) {
+                        throw LLMClientError.httpError(code, StudioResearch.Failure.http(code).localizedDescription)
                     }
                 }
                 guard isRunning(turn.id) else { return }

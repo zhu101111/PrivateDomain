@@ -74,7 +74,7 @@
 | `Sources/StudioResearch.swift`、`Sources/StudioStream.swift`、`Sources/Services/StudioCardDraft.swift` | 构建请求、接收流式搜索结果、在本机生成可编辑的角色草稿 | 原件 |
 | `Sources/Resources/Assets.xcassets/` | 应用图标、主题色和三张雾港插画（Wanqing、Chenzhou、MistHarbor） | 原件 |
 | `Tests/` | 格式解析、酒馆引擎、多角色群聊物理隔离/场景精确人数与晚入场防泄漏/导演特征档案与硬拦截、第一人称强制锁定、前置导演 HTML 净化、实时状态栏正则与 MVU（`[InitVar]`/`<UpdateVariable>`/`<StatusPlaceHolderImpl/>`）桥接、WebView 高度防跳顶及完整回溯单元测试和界面截图测试 | 原件 |
-| `.github/workflows/build-ipa.yml` | `macos-15` 全自动单测、Release 构建、`Info.plist` 门禁校验与无签名 `.ipa` 打包 | 原件 |
+| `.github/workflows/build-ipa.yml` | `macos-15-intel` 全自动单测、Release 构建、`Info.plist` 门禁校验与无签名 `.ipa` 打包 | 原件 |
 | `build/PrivateDomain-unsigned.ipa` | 云编译产出的无签名侧载安装包 | 可重跑生成 |
 
 模拟器界面预览由 `Tests/InterfacePreviewTests.swift` 使用隔离的演示工作区生成。构建产物 `InterfacePreviews` 中的截图可重新生成。本机 `build/ui-preview/` 保存界面对比和本次插画提示词。

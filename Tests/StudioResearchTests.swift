@@ -40,6 +40,15 @@ final class StudioResearchTests: XCTestCase {
         XCTAssertNil(StudioItem.web("file:///private"))
     }
 
+    func testStudioResponsesStreamAndStandaloneString() throws {
+        var stream = StudioStream()
+        _ = try stream.accept(["type": "response.output_text.delta", "delta": "正文"])
+        _ = try stream.accept(["type": "response.output_text.done", "text": "正文"])
+        _ = try stream.accept(["type": "response.completed", "response": ["output_text": "正文"]])
+        XCTAssertEqual(try StudioResearch.unpack(stream.finish()).0, "正文")
+        XCTAssertEqual(try StudioResearch.unpack(JSONEncoder().encode("直接回答")).0, "直接回答")
+    }
+
     func testOfficialLegacyModelsAndMode() throws {
         for (name, mode) in [("deepseek-chat", "disabled"), ("deepseek-reasoner", "enabled")] {
             var c = connection

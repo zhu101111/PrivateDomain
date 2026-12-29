@@ -86,8 +86,7 @@ struct StudioResearch: Codable {
 
     static func unpack(_ data: Data) throws -> (String, StudioResearch, [URL:String]) {
         typealias Object = [String:Any]
-        guard let root = try JSONSerialization.jsonObject(with: data) as? Object,
-              let parsed = LLMClient.parseSingleJSONResponse(data, provider: .openAICompatible),
+        guard let parsed = LLMClient.parseSingleJSONResponse(data, provider: .openAICompatible),
               !parsed.contentDelta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.format }
         let content = parsed.contentDelta
         var draft = StudioResearch()
@@ -119,7 +118,7 @@ struct StudioResearch: Codable {
         }
         // Search citations and tool metadata across both Chat Completions and Responses envelopes.
         // The latter stores them under output items instead of choices[0].message.
-        scan(root, depth: 0)
+        if let root = try? JSONSerialization.jsonObject(with: data) { scan(root, depth: 0) }
         return (content, draft, excerpts)
     }
 
