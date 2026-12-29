@@ -27,7 +27,10 @@ struct StudioStream {
             guard reason == "stop" || reason == "length" else { throw StudioResearch.Failure.format }
             complete = true
         }
-        let parsed = LLMClient.parseGenericOpenAI(chunk)
+        let eventType = (chunk["type"] as? String ?? "").lowercased()
+        let parsed = eventType.hasSuffix(".done") || eventType.hasSuffix(".completed")
+            ? nil
+            : LLMClient.parseGenericOpenAI(chunk)
         let piece = parsed?.contentDelta ?? ""
         content += piece
         if let e = choice["server_tool_event"] as? Object, let call = e["call"] as? Object {
