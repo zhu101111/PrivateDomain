@@ -50,7 +50,7 @@ enum LLMClient {
         }
         let lowerModel = connection.modelName.lowercased()
         let lowerName = connection.name.lowercased()
-        let isThinkingCapable = ["deepseek", "reasoner", "r1", "think", "o1", "o3", "o4", "claude", "gemini", "sonnet", "opus", "pro", "qwen", "kimi", "glm", "grok", "gpt-5"]
+        let isThinkingCapable = ["deepseek", "reasoner", "r1", "think", "o1", "o3", "o4", "claude", "gemini", "sonnet", "opus", "pro", "qwen", "kimi", "glm", "grok", "gpt-5", "gpt-6", "codex"]
             .contains { lowerModel.contains($0) || lowerName.contains($0) }
         if isThinkingCapable {
             return max(preset.maxResponseTokens, 8192)
@@ -74,22 +74,27 @@ enum LLMClient {
 
         switch connection.provider {
         case .openAICompatible:
-            let url = try connection.chatURL(models: true)
-            var req = URLRequest(url: url)
-            req.timeoutInterval = 20
-            if !connection.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                req.setValue("Bearer \(connection.apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
+            func load(_ candidate: APIConnection) async throws -> Data {
+                let url = try candidate.modelsURL()
+                var req = URLRequest(url: url)
+                req.timeoutInterval = 20
+                if !candidate.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    req.setValue("Bearer \(candidate.apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
+                }
+                for (k, v) in candidate.customHeaders { req.setValue(v, forHTTPHeaderField: k) }
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                try validateHTTP(resp, data: data)
+                return data
             }
-            for (k, v) in connection.customHeaders {
-                req.setValue(v, forHTTPHeaderField: k)
+            let data: Data
+            do {
+                data = try await load(connection)
+            } catch LLMClientError.httpError(let code, _) where code == 404 && connection.v1BaseURL != nil {
+                var versioned = connection
+                versioned.baseURL = connection.v1BaseURL!
+                data = try await load(versioned)
             }
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            try validateHTTP(resp, data: data)
-            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let list = obj["data"] as? [[String: Any]] else {
-                return []
-            }
-            return list.compactMap { $0["id"] as? String }.sorted()
+            return parseModelIDs(data)
 
         case .anthropicClaude:
             let urlString = "\(base)/models"
@@ -133,6 +138,25 @@ enum LLMClient {
         return "连接成功（\(elapsedMs)ms）：\(reply.contentDelta.prefix(60))"
     }
 
+    static func parseModelIDs(_ data: Data) -> [String] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        func records(_ value: Any) -> [Any] {
+            if let list = value as? [Any] { return list }
+            guard let object = value as? [String: Any] else { return [] }
+            for key in ["data", "models", "items", "results", "result"] where object[key] != nil {
+                let nested = records(object[key]!)
+                if !nested.isEmpty { return nested }
+            }
+            return []
+        }
+        let ids = records(root).compactMap { item -> String? in
+            if let string = item as? String { return string }
+            guard let object = item as? [String: Any] else { return nil }
+            return ["id", "model", "model_name", "name", "title"].compactMap { object[$0] as? String }.first
+        }
+        return Array(Set(ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+    }
+
     // MARK: - Streaming & Non-Streaming Generation
 
     static func streamCompletion(
@@ -173,20 +197,55 @@ enum LLMClient {
                         imageBase64Lookup: imageBase64Lookup
                     )
 
-                    let (bytes, response) = try await streamingSession.bytes(for: request)
-                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    var stream = try await streamingSession.bytes(for: request)
+                    if let http = stream.1 as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                         var errorBody = ""
-                        for try await line in bytes.lines {
+                        for try await line in stream.0.lines {
                             errorBody += line + "\n"
                             if errorBody.count > 512 { break }
                         }
-                        AppLogStore.shared.log(
-                            .llm,
-                            level: .error,
-                            "HTTP \(http.statusCode) · \(connection.name)",
-                            detail: String(errorBody.prefix(320))
-                        )
-                        throw LLMClientError.httpError(http.statusCode, errorBody)
+                        var candidates: [(APIConnection, OpenAICompatibleProtocol?)] = []
+                        if http.statusCode == 404, let v1 = connection.v1BaseURL {
+                            var versioned = connection
+                            versioned.baseURL = v1
+                            candidates.append((versioned, nil))
+                        }
+                        if shouldRetryResponses(connection, statusCode: http.statusCode) {
+                            candidates.append((connection, .responses))
+                            if let v1 = connection.v1BaseURL {
+                                var versioned = connection
+                                versioned.baseURL = v1
+                                candidates.append((versioned, .responses))
+                            }
+                        }
+                        var recovered = false
+                        for (candidate, protocolOverride) in candidates {
+                            let retry = try buildRequest(
+                                connection: candidate,
+                                preset: preset,
+                                messages: messages,
+                                stream: true,
+                                forceJSONObject: false,
+                                imageBase64Lookup: imageBase64Lookup,
+                                protocolOverride: protocolOverride
+                            )
+                            let retryStream = try await streamingSession.bytes(for: retry)
+                            if let retryHTTP = retryStream.1 as? HTTPURLResponse, (200...299).contains(retryHTTP.statusCode) {
+                                stream = retryStream
+                                recovered = true
+                                break
+                            }
+                            for try await _ in retryStream.0.lines { break }
+                        }
+                        if !recovered {
+                            AppLogStore.shared.log(
+                                .llm,
+                                level: .error,
+                                "HTTP \(http.statusCode) · \(connection.name)",
+                                detail: String(errorBody.prefix(320))
+                            )
+                            throw LLMClientError.httpError(http.statusCode, errorBody)
+                        }
                     }
 
                     var emittedAny = false
@@ -194,7 +253,7 @@ enum LLMClient {
                     var totalReasoningChars = 0
                     var lastFinishReason: String? = nil
 
-                    for try await rawLine in bytes.lines {
+                    for try await rawLine in stream.0.lines {
                         if Task.isCancelled { break }
                         let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !line.isEmpty else { continue }
@@ -215,7 +274,7 @@ enum LLMClient {
                                     continuation.yield(delta)
                                 }
                             }
-                        } else if line.hasPrefix("{") {
+                        } else if line.hasPrefix("{") || line.hasPrefix("\"") {
                             // Some reverse proxies return plain JSON even when stream=true
                             if let delta = parseSingleJSONResponse(Data(line.utf8), provider: connection.provider),
                                (!delta.contentDelta.isEmpty || !delta.reasoningDelta.isEmpty) {
@@ -268,20 +327,54 @@ enum LLMClient {
         messages: [AssembledPromptMessage],
         imageBase64Lookup: (String) -> String?
     ) async throws -> LLMStreamDelta {
-        let request = try buildRequest(
-            connection: connection,
-            preset: preset,
-            messages: messages,
-            stream: false,
-            forceJSONObject: false,
-            imageBase64Lookup: imageBase64Lookup
-        )
-        let (data, response) = try await streamingSession.data(for: request)
-        try validateHTTP(response, data: data)
-        if let parsed = parseSingleJSONResponse(data, provider: connection.provider) {
-            return parsed
+        func perform(_ candidate: APIConnection, protocolOverride: OpenAICompatibleProtocol? = nil) async throws -> LLMStreamDelta {
+            let request = try buildRequest(
+                connection: candidate,
+                preset: preset,
+                messages: messages,
+                stream: false,
+                forceJSONObject: false,
+                imageBase64Lookup: imageBase64Lookup,
+                protocolOverride: protocolOverride
+            )
+            let (data, response) = try await streamingSession.data(for: request)
+            try validateHTTP(response, data: data)
+            if let parsed = parseSingleJSONResponse(data, provider: candidate.provider),
+               !parsed.contentDelta.isEmpty || !parsed.reasoningDelta.isEmpty {
+                return parsed
+            }
+            throw LLMClientError.emptyResponse
         }
-        throw LLMClientError.emptyResponse
+
+        do {
+            return try await perform(connection)
+        } catch LLMClientError.httpError(let code, let body) {
+            var candidates: [(APIConnection, OpenAICompatibleProtocol?)] = []
+            if code == 404, let v1 = connection.v1BaseURL {
+                var versioned = connection
+                versioned.baseURL = v1
+                candidates.append((versioned, nil))
+            }
+            if shouldRetryResponses(connection, statusCode: code) {
+                candidates.append((connection, .responses))
+                if let v1 = connection.v1BaseURL {
+                    var versioned = connection
+                    versioned.baseURL = v1
+                    candidates.append((versioned, .responses))
+                }
+            }
+            for (candidate, protocolOverride) in candidates {
+                if let parsed = try? await perform(candidate, protocolOverride: protocolOverride) { return parsed }
+            }
+            throw LLMClientError.httpError(code, body)
+        }
+    }
+
+    private static func shouldRetryResponses(_ connection: APIConnection, statusCode: Int) -> Bool {
+        guard connection.provider == .openAICompatible,
+              connection.openAIProtocol == .automatic,
+              connection.inferredOpenAIProtocol == .chatCompletions else { return false }
+        return [404, 405, 501].contains(statusCode)
     }
 
     /// Sends a structured JSON-mode request (OpenAI `response_format: json_object` with automatic non-JSON-mode fallback on 400,
@@ -399,7 +492,8 @@ enum LLMClient {
         messages: [AssembledPromptMessage],
         stream: Bool,
         forceJSONObject: Bool = false,
-        imageBase64Lookup: (String) -> String?
+        imageBase64Lookup: (String) -> String?,
+        protocolOverride: OpenAICompatibleProtocol? = nil
     ) throws -> URLRequest {
         let base = normalizedBaseURL(connection.baseURL)
         guard !base.isEmpty else { throw LLMClientError.invalidBaseURL }
@@ -407,7 +501,8 @@ enum LLMClient {
 
         switch connection.provider {
         case .openAICompatible:
-            let url = try connection.chatURL()
+            let requestProtocol = protocolOverride ?? connection.inferredOpenAIProtocol
+            let url = try requestProtocol == .responses ? connection.responsesURL() : connection.chatURL()
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.timeoutInterval = 120
@@ -421,6 +516,53 @@ enum LLMClient {
 
             // Consolidate system prompt and merge consecutive turns for maximum proxy/DeepSeek/Claude-via-OpenAI compatibility
             let normalized = normalizeMessages(messages, ensureLeadingUserTurn: true)
+            if requestProtocol == .responses {
+                var input: [[String: Any]] = []
+                for msg in normalized.dialogue {
+                    var parts: [[String: Any]] = []
+                    if !msg.content.isEmpty {
+                        parts.append(["type": "input_text", "text": msg.content])
+                    }
+                    if connection.supportsVision {
+                        for imgName in msg.imageFileNames {
+                            if let b64 = imageBase64Lookup(imgName) {
+                                parts.append([
+                                    "type": "input_image",
+                                    "image_url": "data:image/jpeg;base64,\(b64)"
+                                ])
+                            }
+                        }
+                    }
+                    if !parts.isEmpty {
+                        input.append(["role": msg.role.rawValue, "content": parts])
+                    }
+                }
+                if !normalized.systemPrompt.isEmpty {
+                    input.insert([
+                        "role": "system",
+                        "content": [["type": "input_text", "text": normalized.systemPrompt]]
+                    ], at: 0)
+                }
+                let resolvedMaxTokens = effectiveMaxResponseTokens(for: connection, preset: preset)
+                var body: [String: Any] = [
+                    "model": connection.resolvedModel(connection.modelName),
+                    "input": input,
+                    "max_output_tokens": resolvedMaxTokens,
+                    "stream": stream
+                ]
+                let lowerModel = connection.modelName.lowercased()
+                let reasoningModel = ["gpt-5", "gpt-6", "codex", "o1", "o3", "o4", "reasoner", "thinking"]
+                    .contains { lowerModel.contains($0) }
+                if !reasoningModel {
+                    body["temperature"] = preset.temperature
+                    body["top_p"] = preset.topP
+                }
+                if forceJSONObject && !stream {
+                    body["text"] = ["format": ["type": "json_object"]]
+                }
+                req.httpBody = try JSONSerialization.data(withJSONObject: body)
+                return req
+            }
             var apiMessages: [[String: Any]] = []
             if !normalized.systemPrompt.isEmpty {
                 apiMessages.append(["role": "system", "content": normalized.systemPrompt])
@@ -583,105 +725,186 @@ enum LLMClient {
 
     // MARK: - Response Parsers
 
-    private static func parseSSEPayload(_ jsonString: String, provider: APIProviderType) -> LLMStreamDelta? {
-        guard let data = jsonString.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
+    // These response shapes are deliberately decoded from JSON objects instead of strict Codable
+    // models. OpenAI-compatible gateways often preserve the protocol envelope while changing
+    // content from a String to an array of text parts, or wrap the response in `result`/`data`.
+    // The parser accepts those variations without changing the request contract.
+    static func text(from value: Any?, depth: Int = 0) -> String {
+        guard depth < 12 else { return "" }
+        if let string = value as? String { return string }
+        if value is NSNull { return "" }
+        if let array = value as? [Any] {
+            return array.map { text(from: $0, depth: depth + 1) }.joined()
         }
-
-        switch provider {
-        case .openAICompatible:
-            guard let choices = obj["choices"] as? [[String: Any]], let first = choices.first else { return nil }
-            let finishReason = first["finish_reason"] as? String
-            if let delta = first["delta"] as? [String: Any] {
-                let content = (delta["content"] as? String) ?? ""
-                let reasoning = (delta["reasoning_content"] as? String)
-                    ?? (delta["reasoning"] as? String)
-                    ?? ""
-                return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning, finishReason: finishReason)
-            }
-            if let message = first["message"] as? [String: Any] {
-                return LLMStreamDelta(
-                    contentDelta: (message["content"] as? String) ?? "",
-                    reasoningDelta: (message["reasoning_content"] as? String) ?? "",
-                    finishReason: finishReason
-                )
-            }
-            if let fr = finishReason, !fr.isEmpty {
-                return LLMStreamDelta(contentDelta: "", reasoningDelta: "", finishReason: fr)
-            }
-            return nil
-
-        case .anthropicClaude:
-            if let delta = obj["delta"] as? [String: Any] {
-                let stopReason = delta["stop_reason"] as? String
-                let type = (delta["type"] as? String) ?? ""
-                if type == "thinking_delta", let t = delta["thinking"] as? String {
-                    return LLMStreamDelta(contentDelta: "", reasoningDelta: t, finishReason: stopReason)
-                }
-                if let text = delta["text"] as? String {
-                    return LLMStreamDelta(contentDelta: text, reasoningDelta: "", finishReason: stopReason)
-                }
-                if let sr = stopReason, !sr.isEmpty {
-                    return LLMStreamDelta(contentDelta: "", reasoningDelta: "", finishReason: sr)
+        if let object = value as? [String: Any] {
+            for key in ["text", "output_text", "content", "value", "delta", "choices", "message", "output", "response", "result", "data"] {
+                if let nested = object[key] {
+                    let result = text(from: nested, depth: depth + 1)
+                    if !result.isEmpty { return result }
                 }
             }
-            return nil
-
-        case .googleGemini:
-            guard let candidates = obj["candidates"] as? [[String: Any]], let first = candidates.first else { return nil }
-            let finishReason = first["finishReason"] as? String
-            if let content = first["content"] as? [String: Any],
-               let parts = content["parts"] as? [[String: Any]] {
-                var visible = ""
-                var reasoning = ""
-                for p in parts {
-                    guard let txt = p["text"] as? String else { continue }
-                    if (p["thought"] as? Bool) == true {
-                        reasoning += txt
-                    } else {
-                        visible += txt
-                    }
-                }
-                return LLMStreamDelta(contentDelta: visible, reasoningDelta: reasoning, finishReason: finishReason)
-            }
-            if let fr = finishReason, !fr.isEmpty {
-                return LLMStreamDelta(contentDelta: "", reasoningDelta: "", finishReason: fr)
-            }
-            return nil
         }
+        return ""
     }
 
-    private static func parseSingleJSONResponse(_ data: Data, provider: APIProviderType) -> LLMStreamDelta? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    private static func reasoning(from object: [String: Any]) -> String {
+        for key in ["reasoning_content", "reasoning", "thinking", "thought", "analysis", "reasoning_text"] {
+            let result = text(from: object[key])
+            if !result.isEmpty { return result }
+        }
+        return ""
+    }
+
+    private static func parseOpenAIChoice(_ choice: [String: Any]) -> LLMStreamDelta? {
+        let finishReason = choice["finish_reason"] as? String
+        if let delta = choice["delta"] as? [String: Any] {
+            let content = text(from: delta["content"] ?? delta["text"] ?? delta["refusal"])
+            let reasoning = reasoning(from: delta)
+            if !content.isEmpty || !reasoning.isEmpty || finishReason != nil {
+                return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning, finishReason: finishReason)
+            }
+        }
+        if let message = choice["message"] as? [String: Any] {
+            let content = text(from: message["content"] ?? message["text"] ?? message["refusal"])
+            let reasoning = reasoning(from: message)
+            if !content.isEmpty || !reasoning.isEmpty || finishReason != nil {
+                return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning, finishReason: finishReason)
+            }
+        }
+        let content = text(from: choice["content"] ?? choice["text"] ?? choice["refusal"])
+        let reasoning = reasoning(from: choice)
+        if !content.isEmpty || !reasoning.isEmpty || finishReason != nil {
+            return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning, finishReason: finishReason)
+        }
+        return nil
+    }
+
+    private static func parseGenericOpenAI(_ object: [String: Any]) -> LLMStreamDelta? {
+        let eventType = (object["type"] as? String ?? "").lowercased()
+        if eventType.contains("reasoning") || eventType.contains("thinking") {
+            let delta = text(from: object["delta"] ?? object["text"] ?? object["reasoning"])
+            return delta.isEmpty ? nil : LLMStreamDelta(contentDelta: "", reasoningDelta: delta)
+        }
+        // Responses streaming emits the complete text in `.done` after earlier `.delta` events.
+        // Do not append that full value a second time.
+        if eventType.contains("output_text.done") || eventType.hasSuffix(".done") || eventType.hasSuffix(".completed") { return nil }
+        for key in ["output_text", "output", "response", "result", "content", "text", "refusal", "delta", "data"] {
+            if let value = object[key] {
+                let content = text(from: value)
+                if !content.isEmpty {
+                    return LLMStreamDelta(contentDelta: content, reasoningDelta: reasoning(from: object))
+                }
+            }
+        }
+        let reasoningText = reasoning(from: object)
+        return reasoningText.isEmpty ? nil : LLMStreamDelta(contentDelta: "", reasoningDelta: reasoningText)
+    }
+
+    static func parseSSEPayload(_ jsonString: String, provider: APIProviderType) -> LLMStreamDelta? {
+        guard let data = jsonString.data(using: .utf8),
+              let raw = try? JSONSerialization.jsonObject(with: data) else {
+            // A few non-standard relays stream plain text chunks. Never treat HTML as model text.
+            let plain = jsonString.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !plain.isEmpty, !plain.hasPrefix("<") else { return nil }
+            return LLMStreamDelta(contentDelta: plain, reasoningDelta: "")
+        }
+        if let object = raw as? [String: Any] {
+            switch provider {
+            case .openAICompatible:
+                if let choices = object["choices"] as? [[String: Any]], let first = choices.first,
+                   let parsed = parseOpenAIChoice(first) { return parsed }
+                return parseGenericOpenAI(object)
+            case .anthropicClaude:
+                if let delta = object["delta"] as? [String: Any] {
+                    let stopReason = delta["stop_reason"] as? String
+                    let type = (delta["type"] as? String) ?? ""
+                    if type == "thinking_delta" {
+                        let thought = text(from: delta["thinking"])
+                        return LLMStreamDelta(contentDelta: "", reasoningDelta: thought, finishReason: stopReason)
+                    }
+                    let visible = text(from: delta["text"] ?? delta["content"])
+                    if !visible.isEmpty || stopReason != nil {
+                        return LLMStreamDelta(contentDelta: visible, reasoningDelta: "", finishReason: stopReason)
+                    }
+                }
+                let visible = text(from: object["text"] ?? object["content"])
+                if !visible.isEmpty { return LLMStreamDelta(contentDelta: visible, reasoningDelta: "") }
+                return nil
+            case .googleGemini:
+                if let candidates = object["candidates"] as? [[String: Any]], let first = candidates.first {
+                    let finishReason = first["finishReason"] as? String
+                    if let content = first["content"] as? [String: Any],
+                       let parts = content["parts"] as? [Any] {
+                        var visible = ""
+                        var thought = ""
+                        for part in parts {
+                            guard let row = part as? [String: Any] else { continue }
+                            let value = text(from: row["text"])
+                            if row["thought"] as? Bool == true { thought += value } else { visible += value }
+                        }
+                        if !visible.isEmpty || !thought.isEmpty || finishReason != nil {
+                            return LLMStreamDelta(contentDelta: visible, reasoningDelta: thought, finishReason: finishReason)
+                        }
+                    }
+                    if let finishReason, !finishReason.isEmpty {
+                        return LLMStreamDelta(contentDelta: "", reasoningDelta: "", finishReason: finishReason)
+                    }
+                }
+                return nil
+            }
+        }
+        if let string = raw as? String, !string.isEmpty {
+            return LLMStreamDelta(contentDelta: string, reasoningDelta: "")
+        }
+        return nil
+    }
+
+    static func parseSingleJSONResponse(_ data: Data, provider: APIProviderType) -> LLMStreamDelta? {
+        guard let raw = try? JSONSerialization.jsonObject(with: data) else {
+            let plain = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !plain.isEmpty, !plain.hasPrefix("<") else { return nil }
+            return LLMStreamDelta(contentDelta: plain, reasoningDelta: "")
+        }
+        if let string = raw as? String { return LLMStreamDelta(contentDelta: string, reasoningDelta: "") }
+        guard let object = raw as? [String: Any] else { return nil }
         switch provider {
         case .openAICompatible:
-            if let choices = obj["choices"] as? [[String: Any]],
-               let msg = choices.first?["message"] as? [String: Any] {
-                return LLMStreamDelta(
-                    contentDelta: (msg["content"] as? String) ?? "",
-                    reasoningDelta: (msg["reasoning_content"] as? String) ?? ""
-                )
-            }
-            return nil
+            if let choices = object["choices"] as? [[String: Any]], let first = choices.first,
+               let parsed = parseOpenAIChoice(first) { return parsed }
+            return parseGenericOpenAI(object)
         case .anthropicClaude:
-            if let contentArr = obj["content"] as? [[String: Any]] {
+            if let contentArr = object["content"] as? [Any] {
                 var textOut = ""
                 var thinkOut = ""
-                for item in contentArr {
-                    if let t = item["thinking"] as? String { thinkOut += t }
-                    if let txt = item["text"] as? String { textOut += txt }
+                for value in contentArr {
+                    guard let item = value as? [String: Any] else { continue }
+                    textOut += text(from: item["text"])
+                    thinkOut += text(from: item["thinking"] ?? item["reasoning"])
                 }
-                return LLMStreamDelta(contentDelta: textOut, reasoningDelta: thinkOut)
+                if !textOut.isEmpty || !thinkOut.isEmpty {
+                    return LLMStreamDelta(contentDelta: textOut, reasoningDelta: thinkOut)
+                }
             }
+            let visible = text(from: object["text"] ?? object["content"])
+            if !visible.isEmpty { return LLMStreamDelta(contentDelta: visible, reasoningDelta: "") }
             return nil
         case .googleGemini:
-            if let candidates = obj["candidates"] as? [[String: Any]],
+            if let candidates = object["candidates"] as? [[String: Any]],
                let content = candidates.first?["content"] as? [String: Any],
-               let parts = content["parts"] as? [[String: Any]] {
-                let text = parts.compactMap { $0["text"] as? String }.joined()
-                return LLMStreamDelta(contentDelta: text, reasoningDelta: "")
+               let parts = content["parts"] as? [Any] {
+                var textOut = ""
+                var thinkOut = ""
+                for value in parts {
+                    guard let item = value as? [String: Any] else { continue }
+                    let value = text(from: item["text"])
+                    if item["thought"] as? Bool == true { thinkOut += value } else { textOut += value }
+                }
+                if !textOut.isEmpty || !thinkOut.isEmpty {
+                    return LLMStreamDelta(contentDelta: textOut, reasoningDelta: thinkOut)
+                }
             }
+            let visible = text(from: object["text"])
+            if !visible.isEmpty { return LLMStreamDelta(contentDelta: visible, reasoningDelta: "") }
             return nil
         }
     }

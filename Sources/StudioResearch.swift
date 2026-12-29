@@ -46,7 +46,8 @@ struct StudioResearch: Codable {
 
     static func request(_ conn: APIConnection, model: String, prompt: String, deepSeekTools: Bool? = nil,
                         mode: StudioMode = .search, instructions: String = "", after turns: [SearchTurn] = []) throws -> URLRequest {
-        let url = try conn.chatURL()
+        let useResponses = conn.inferredOpenAIProtocol == .responses
+        let url = try useResponses ? conn.responsesURL() : conn.chatURL()
         let key = conn.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = conn.resolvedModel(model)
         let tools = deepSeekTools ?? conn.isOfficialDeepSeek
@@ -57,9 +58,24 @@ struct StudioResearch: Codable {
         if !key.isEmpty { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
         for (field, value) in conn.customHeaders { req.setValue(value, forHTTPHeaderField: field) }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var payload: [String:Any] = ["model":resolved, "stream":tools,
-            "messages": messages(prompt, mode: mode, instructions: instructions, after: turns)]
-        if tools {
+        let dialogue = messages(prompt, mode: mode, instructions: instructions, after: turns)
+        var payload: [String:Any]
+        if useResponses {
+            let input: [[String: Any]] = dialogue.map { row in
+                [
+                    "role": row["role"] ?? "user",
+                    "content": [["type": "input_text", "text": row["content"] ?? ""]]
+                ]
+            }
+            payload = ["model": resolved, "stream": false, "input": input]
+            if tools {
+                payload["reasoning"] = ["effort": "medium"]
+                payload["max_output_tokens"] = 8192
+            }
+        } else {
+            payload = ["model":resolved, "stream":tools, "messages": dialogue]
+        }
+        if tools && !useResponses {
             payload["tools"] = [["type":"deepseek_web_search"]]
             payload["thinking"] = ["type":"enabled"]
             payload["max_tokens"] = 8192
@@ -71,8 +87,9 @@ struct StudioResearch: Codable {
     static func unpack(_ data: Data) throws -> (String, StudioResearch, [URL:String]) {
         typealias Object = [String:Any]
         guard let root = try JSONSerialization.jsonObject(with: data) as? Object,
-              let choice = (root["choices"] as? [Object])?.first, let message = choice["message"] as? Object,
-              let content = message["content"] as? String else { throw Failure.format }
+              let parsed = LLMClient.parseSingleJSONResponse(data, provider: .openAICompatible),
+              !parsed.contentDelta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.format }
+        let content = parsed.contentDelta
         var draft = StudioResearch()
         var excerpts: [URL:String] = [:]
         func scan(_ value: Any, depth: Int) {
@@ -100,10 +117,9 @@ struct StudioResearch: Codable {
                 for v in dict.values { scan(v, depth: depth+1) }
             }
         }
-        for key in ["server_tool_calls","annotations","citations","search_results"] {
-            if let value = message[key] { scan(value, depth: 0) }
-        }
-        if let usage = root["usage"] { scan(usage, depth: 0) }
+        // Search citations and tool metadata across both Chat Completions and Responses envelopes.
+        // The latter stores them under output items instead of choices[0].message.
+        scan(root, depth: 0)
         return (content, draft, excerpts)
     }
 

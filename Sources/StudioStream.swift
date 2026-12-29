@@ -21,7 +21,7 @@ struct StudioStream {
             guard reason == "stop" || reason == "length" else { throw StudioResearch.Failure.format }
             complete = true
         }
-        let piece = d["content"] as? String ?? ""
+        let piece = LLMClient.text(from: d["content"] ?? d["text"])
         content += piece
         if let e = choice["server_tool_event"] as? Object, let call = e["call"] as? Object {
             let action = call["action"] as? Object ?? [:]
@@ -41,7 +41,8 @@ struct StudioStream {
                 return "网页查阅完成"
             }
         }
-        let phase = !piece.isEmpty ? "正在整理回复" : ((d["reasoning_content"] as? String)?.isEmpty == false ? "模型正在分析" : "")
+        let reasoning = LLMClient.text(from: d["reasoning_content"] ?? d["reasoning"] ?? d["thinking"])
+        let phase = !piece.isEmpty ? "正在整理回复" : (!reasoning.isEmpty ? "模型正在分析" : "")
         guard !phase.isEmpty, phase != lastPhase || Date().timeIntervalSince(lastUpdate) >= 2 else { return nil }
         lastPhase = phase; lastUpdate = Date()
         return piece.isEmpty ? phase : "\(phase) · 已收到 \(content.count) 字"

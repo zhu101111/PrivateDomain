@@ -410,7 +410,14 @@ private struct APIConnectionEditorSheet: View {
 
                         if connection.provider == .openAICompatible {
                             Toggle("使用完整请求地址", isOn: $connection.exactChatEndpoint)
-                            Text(connection.exactChatEndpoint ? "按原地址发送 Chat Completions 请求，非标准路径请手填模型。" : "填写基础地址，例如 https://example.org/v1，自动补齐 /chat/completions。")
+                            Text(connection.exactChatEndpoint ? "按原地址发送所选 OpenAI 协议请求，非标准路径请手填模型。" : "填写基础地址，例如 https://example.org/v1，自动补齐所选 OpenAI 协议路径。")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Picker("OpenAI 请求协议", selection: $connection.openAIProtocol) {
+                                ForEach(OpenAICompatibleProtocol.allCases, id: \.self) { protocolType in
+                                    Text(protocolType.displayTitle).tag(protocolType)
+                                }
+                            }
+                            Text(connection.openAIProtocol.hint)
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         TextField(connection.provider == .openAICompatible && connection.exactChatEndpoint ? "完整请求地址" : "接口地址 (Base URL)", text: $connection.baseURL)
@@ -452,7 +459,7 @@ private struct APIConnectionEditorSheet: View {
                                 Text(isFetchingModels ? "正在加载模型列表…" : "从服务器自动拉取可用模型")
                             }
                         }
-                        .disabled(isFetchingModels || (connection.provider == .openAICompatible && (try? connection.chatURL(models: true)) == nil))
+                        .disabled(isFetchingModels || (connection.provider == .openAICompatible && (try? connection.modelsURL()) == nil))
 
                         if !connection.availableModels.isEmpty {
                             Picker("快速选择模型", selection: $connection.modelName) {

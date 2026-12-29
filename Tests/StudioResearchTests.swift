@@ -19,6 +19,14 @@ final class StudioResearchTests: XCTestCase {
         XCTAssertEqual(decoded.2.count,1)
     }
 
+    func testLiveStreamAcceptsContentPartsFromRelay() throws {
+        var stream = StudioStream()
+        _ = try stream.accept(["choices":[["delta":["content":[["type":"text","text":"中转"],["type":"text","text":"回复"]]]]]])
+        _ = try stream.accept(["choices":[["delta":["content":"","reasoning_content":"","role":"assistant"],"finish_reason":"stop"]]])
+        let decoded = try StudioResearch.unpack(stream.finish())
+        XCTAssertEqual(decoded.0, "中转回复")
+    }
+
     func testStandaloneQuery() throws {
         let request = try StudioResearch.request(connection, model: "test", prompt: "今天的天气")
         let body = try XCTUnwrap(request.httpBody)

@@ -4,6 +4,10 @@
 
 ## 核心特性
 
+### 2.21.1 · OpenAI 兼容中转与 Responses 解析
+
+修复部分 OpenAI 兼容中转返回内容为空的问题。支持内容片段数组、`data/result` 包装、OpenAI Responses `output_text` 与 SSE 事件，设置页可选择自动、Chat Completions 或 Responses。自动模式会在明确的协议路径错误时尝试 `/responses`，根地址 404 时补试 `/v1`。
+
 ### 2.21.0 · 查找对话、保存草稿和恢复数据
 
 - 左侧栏按会话标题或角色名筛选，可叠加置顶和群聊筛选。未发送的内容只显示「草稿」标记。普通消息与导演指令分开保存在本机，切换会话或重新打开应用可继续写。待发送图片只在当前运行期间保留。聊天草稿不进入模型输入和导出备份。
@@ -22,6 +26,8 @@
 - **插图仅供阅读**。点「插入剧情」后图片跟随该条消息的当前候选，点图看大图，也可移除。它不会成为模型输入或触发回复。可另存到所选角色的「剧情素材」。只有明确添加到输入框并发送，才会作为聊天图片处理。插图与附件按 JPEG 保存，最长边 4096 像素，每张不超过 8 MB。
 
 #### 自定义接口
+
+**OpenAI 兼容聊天接口**。默认按 `/chat/completions` 发送，同时兼容常见中转对 `content` 文本片段、`data`/`result` 包装和 Responses 的 `output_text` 返回格式。接口编辑页的「OpenAI 请求协议」可选「自动兼容」「Chat Completions」或「Responses」。填写基础地址时使用 `https://example.org/v1`，只有服务商要求完整非标准地址时才开启「使用完整请求地址」。自动模式在明确收到协议不存在的 404/405/501 时会尝试 `/responses`，根地址返回 404 时也会补试 `/v1`，不会对正常业务错误重复扣费。以 [SuperFast API 的接口说明](https://sfapi.de/tutorials/api-examples.html) 为例，Chat Completions 使用 `https://api.sfapi.de/v1`，Responses 使用同一基础地址的 `/v1/responses`。
 
 **Gemini 原生生图**。如果密钥分组指定 Gemini 协议，填入服务商的根地址或保留原有 `/v1/images/generations` 地址，选中 `gemini-` 开头的生图模型，再开启「Gemini 原生协议」。在设置中点保存，或在聊天配图页直接切换。默认关闭。开启后应用使用同一服务的 `/v1beta/models/{模型}:generateContent` 和原请求头发送非流式请求，自动提取返回的图片。原自定义参数、返回字段和轮询配置暂时停用，关闭后恢复。模型列表仍使用原设置。若服务要求 `x-goog-api-key`，在自定义请求头中按服务商文档设置。
 

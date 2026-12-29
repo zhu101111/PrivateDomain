@@ -38,11 +38,34 @@ enum APIProviderType: String, Codable, CaseIterable, Sendable {
     }
 }
 
+enum OpenAICompatibleProtocol: String, Codable, CaseIterable, Sendable {
+    case automatic = "automatic"
+    case chatCompletions = "chat_completions"
+    case responses = "responses"
+
+    var displayTitle: String {
+        switch self {
+        case .automatic: return "自动兼容"
+        case .chatCompletions: return "Chat Completions"
+        case .responses: return "Responses"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .automatic: return "默认使用 Chat Completions，完整地址填入 /responses 时自动切换。"
+        case .chatCompletions: return "请求 /chat/completions，适用于多数 OpenAI 兼容中转。"
+        case .responses: return "请求 /responses，适用于 GPT/Codex 等 Responses 专用模型。"
+        }
+    }
+}
+
 struct APIConnection: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var name: String
     var provider: APIProviderType
     var exactChatEndpoint = false
+    var openAIProtocol: OpenAICompatibleProtocol
     var baseURL: String
     var apiKey: String
     var modelName: String
@@ -57,6 +80,7 @@ struct APIConnection: Identifiable, Codable, Hashable, Sendable {
         name: String,
         provider: APIProviderType = .openAICompatible,
         baseURL: String? = nil,
+        openAIProtocol: OpenAICompatibleProtocol = .automatic,
         apiKey: String = "",
         modelName: String? = nil,
         availableModels: [String] = [],
@@ -69,6 +93,7 @@ struct APIConnection: Identifiable, Codable, Hashable, Sendable {
         self.name = name
         self.provider = provider
         self.baseURL = baseURL ?? provider.defaultBaseURL
+        self.openAIProtocol = openAIProtocol
         self.apiKey = apiKey
         self.modelName = modelName ?? provider.defaultModelName
         self.availableModels = availableModels
@@ -85,6 +110,7 @@ struct APIConnection: Identifiable, Codable, Hashable, Sendable {
         let prov = try c.decodeIfPresent(APIProviderType.self, forKey: .provider) ?? .openAICompatible
         self.provider = prov
         self.exactChatEndpoint = try c.decodeIfPresent(Bool.self, forKey: .exactChatEndpoint) ?? false
+        self.openAIProtocol = try c.decodeIfPresent(OpenAICompatibleProtocol.self, forKey: .openAIProtocol) ?? .automatic
         self.baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? prov.defaultBaseURL
         self.apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
         self.modelName = try c.decodeIfPresent(String.self, forKey: .modelName) ?? prov.defaultModelName
@@ -196,12 +222,77 @@ extension APIConnection {
             var path = parts.percentEncodedPath
             while path.hasSuffix("/") { path.removeLast() }
             let suffix = "/chat/completions"
-            if path.hasSuffix(suffix) { path.removeLast(suffix.count) }
+            if path.lowercased().hasSuffix(suffix) { path.removeLast(suffix.count) }
+            else if path.lowercased().hasSuffix("/responses") { path.removeLast("/responses".count) }
             else if models && exactChatEndpoint { throw LLMClientError.invalidBaseURL }
-            if path.hasSuffix("/models") { path.removeLast("/models".count) }
+            if path.lowercased().hasSuffix("/models") { path.removeLast("/models".count) }
             parts.percentEncodedPath = path + (models ? "/models" : suffix)
         }
         guard let url = parts.url else { throw LLMClientError.invalidBaseURL }
         return url
+    }
+
+    func responsesURL() throws -> URL {
+        let raw = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: raw),
+              let host = parts.host?.lowercased(), !host.isEmpty,
+              parts.scheme?.lowercased() == "https" || (parts.scheme?.lowercased() == "http" && host != "api.deepseek.com"),
+              parts.user == nil, parts.password == nil, parts.fragment == nil else {
+            throw LLMClientError.invalidBaseURL
+        }
+        var path = parts.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        if exactChatEndpoint && !path.lowercased().hasSuffix("/responses") {
+            guard let url = parts.url else { throw LLMClientError.invalidBaseURL }
+            return url
+        }
+        if path.lowercased().hasSuffix("/chat/completions") {
+            path.removeLast("/chat/completions".count)
+        } else if path.lowercased().hasSuffix("/responses") {
+            path.removeLast("/responses".count)
+        }
+        parts.percentEncodedPath = path + "/responses"
+        guard let url = parts.url else { throw LLMClientError.invalidBaseURL }
+        return url
+    }
+
+    func modelsURL() throws -> URL {
+        let raw = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: raw),
+              let host = parts.host?.lowercased(), !host.isEmpty,
+              parts.scheme?.lowercased() == "https" || (parts.scheme?.lowercased() == "http" && host != "api.deepseek.com"),
+              parts.user == nil, parts.password == nil, parts.fragment == nil else {
+            throw LLMClientError.invalidBaseURL
+        }
+        var path = parts.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        var removedKnownEndpoint = false
+        for suffix in ["/chat/completions", "/responses", "/models"] where path.lowercased().hasSuffix(suffix) {
+            path.removeLast(suffix.count)
+            removedKnownEndpoint = true
+            break
+        }
+        if exactChatEndpoint && !removedKnownEndpoint { throw LLMClientError.invalidBaseURL }
+        parts.percentEncodedPath = path + "/models"
+        guard let url = parts.url else { throw LLMClientError.invalidBaseURL }
+        return url
+    }
+
+    var inferredOpenAIProtocol: OpenAICompatibleProtocol {
+        guard provider == .openAICompatible else { return .chatCompletions }
+        if openAIProtocol != .automatic { return openAIProtocol }
+        let path = URLComponents(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.path.lowercased() ?? ""
+        return path.hasSuffix("/responses") ? .responses : .chatCompletions
+    }
+
+    /// Some gateways document only their host while exposing the OpenAI-compatible API below /v1.
+    /// Keep the entered URL unchanged and expose this candidate only after a versionless route returns 404.
+    var v1BaseURL: String? {
+        guard provider == .openAICompatible, !exactChatEndpoint,
+              var parts = URLComponents(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = parts.host, !host.isEmpty,
+              parts.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty else { return nil }
+        parts.percentEncodedPath = "/v1"
+        return parts.string
     }
 }
