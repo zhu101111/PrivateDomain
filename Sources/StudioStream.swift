@@ -74,6 +74,10 @@ struct StudioStream {
         var lastPreview = Date.distantPast
         for try await line in bytes.lines {
             try Task.checkCancellation()
+            if !sse && json.isEmpty {
+                if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+                try LLMClient.checkFirstLine(line)
+            }
             guard line.hasPrefix("data:") else {
                 if !sse && !line.hasPrefix(":") { json += line + "\n" }
                 continue

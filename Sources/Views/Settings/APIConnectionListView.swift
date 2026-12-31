@@ -382,7 +382,7 @@ private struct APIRouteEditorSheet: View {
     }
 }
 
-private struct APIConnectionEditorSheet: View {
+struct APIConnectionEditorSheet: View {
     @EnvironmentObject private var store: TavernStore
     @Environment(\.dismiss) private var dismiss
 
@@ -390,6 +390,47 @@ private struct APIConnectionEditorSheet: View {
     @State private var isFetchingModels: Bool = false
     @State private var isTesting: Bool = false
     @State private var statusText: String = ""
+
+    private func testConnection(completing endpoint: URL? = nil) {
+        if let endpoint { connection.baseURL = endpoint.absoluteString }
+        let candidate = connection
+        isTesting = true
+        statusText = ""
+        Task {
+            defer { isTesting = false }
+            do {
+                let result = try await LLMClient.testConnection(candidate)
+                guard connection == candidate else { return }
+                statusText = result
+                Haptics.success()
+            } catch {
+                guard connection == candidate else { return }
+                statusText = "测试失败：\(error.localizedDescription)"
+                Haptics.error()
+            }
+        }
+    }
+
+    @ViewBuilder private var addressHelp: some View {
+        if let suggested = connection.suggestedChatEndpoint {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("这里填的像是基础地址", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.orange)
+                Text("完整地址模式会直接向上面的地址发送请求。若服务商给的是基础地址，可关闭此模式或补全路径。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button {
+                    connection.baseURL = suggested.absoluteString
+                    statusText = ""
+                } label: {
+                    Label("补全为 \(suggested.path)", systemImage: "wand.and.stars")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.borderless)
+                .disabled(isTesting || isFetchingModels)
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -424,6 +465,7 @@ private struct APIConnectionEditorSheet: View {
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                        addressHelp
 
                         SecureField("API 密钥（本地模型可留空）", text: $connection.apiKey)
                             .textInputAutocapitalization(.never)
@@ -474,26 +516,21 @@ private struct APIConnectionEditorSheet: View {
                         Toggle("支持多模态图片识别 (Vision)", isOn: $connection.supportsVision)
                         Toggle("设为全局默认 API", isOn: $connection.isDefault)
 
-                        Button {
-                            isTesting = true
-                            statusText = ""
-                            Task {
-                                do {
-                                    statusText = try await LLMClient.testConnection(connection)
-                                    Haptics.success()
-                                } catch {
-                                    statusText = "测试失败：\(error.localizedDescription)"
-                                    Haptics.error()
-                                }
-                                isTesting = false
+                        if let suggested = connection.suggestedChatEndpoint {
+                            Button("补全地址并测试连接") {
+                                testConnection(completing: suggested)
                             }
+                            .disabled(isTesting || isFetchingModels)
+                        }
+                        Button {
+                            testConnection()
                         } label: {
                             HStack {
                                 if isTesting { ProgressView().padding(.trailing, 6) }
-                                Text(isTesting ? "正在测试连通性…" : "发送测试请求验证连接")
+                                Text(isTesting ? "正在测试连通性…" : (connection.suggestedChatEndpoint == nil ? "发送测试请求验证连接" : "按原地址测试"))
                             }
                         }
-                        .disabled(isTesting)
+                        .disabled(isTesting || isFetchingModels)
 
                         if !statusText.isEmpty {
                             Text(statusText)

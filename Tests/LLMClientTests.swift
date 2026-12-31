@@ -2,6 +2,77 @@ import XCTest
 @testable import PrivateDomain
 
 final class LLMClientTests: XCTestCase {
+    func testExactBaseCanBeCompletedBeforeTestingAndSaving() throws {
+        for address in ["https://api-cn.sfapi.de", "https://api-cn.sfapi.de/v1/"] {
+            var c = APIConnection(name: "relay", baseURL: address, modelName: "deepseek-v4.1-flash-1214")
+            c.exactChatEndpoint = true
+            XCTAssertThrowsError(try c.modelsURL())
+            let endpoint = try XCTUnwrap(c.suggestedChatEndpoint)
+            XCTAssertEqual(try c.chatURL().absoluteString, address)
+            XCTAssertEqual(endpoint.absoluteString, "https://api-cn.sfapi.de/v1/chat/completions")
+            c.baseURL = endpoint.absoluteString
+            let saved = try JSONDecoder().decode(APIConnection.self, from: JSONEncoder().encode(c))
+            XCTAssertNil(saved.suggestedChatEndpoint)
+            XCTAssertEqual(try saved.modelsURL().path, "/v1/models")
+            for stream in [false, true] {
+                let request = try LLMClient.buildRequest(
+                    connection: saved, preset: ChatPreset(name: "Ping"), messages: [],
+                    stream: stream, imageBase64Lookup: { _ in nil }
+                )
+                XCTAssertEqual(request.url, endpoint)
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+                XCTAssertEqual(body["model"] as? String, "deepseek-v4.1-flash-1214")
+            }
+            XCTAssertEqual(try StudioResearch.request(saved, model: saved.modelName, prompt: "test").url, endpoint)
+        }
+    }
+
+    func testEndpointSuggestionRespectsProviderProtocolPrefixAndQuery() throws {
+        var c = APIConnection(name: "relay", baseURL: "https://example.org/gateway/v1/?version=a%2Bb", openAIProtocol: .responses)
+        XCTAssertNil(c.suggestedChatEndpoint)
+        c.exactChatEndpoint = true
+        XCTAssertEqual(c.suggestedChatEndpoint?.absoluteString, "https://example.org/gateway/v1/responses?version=a%2Bb")
+        c.baseURL = "https://example.org/v1/models"
+        XCTAssertEqual(c.suggestedChatEndpoint?.path, "/v1/responses")
+        c.provider = .anthropicClaude
+        XCTAssertNil(c.suggestedChatEndpoint)
+    }
+
+    func testNoSuggestionForCustomEndpointsOrInvalidAddresses() throws {
+        var c = APIConnection(name: "custom")
+        c.exactChatEndpoint = true
+        for path in ["/run/?version=2", "/v1/chat/completions/", "/responses", "/v1/responses?version=1"] {
+            c.baseURL = "https://example.org" + path
+            XCTAssertNil(c.suggestedChatEndpoint)
+            XCTAssertEqual(try c.chatURL().absoluteString, c.baseURL)
+        }
+        for invalid in ["file:///v1", "https://user@host/v1", "https://example.org/v1#frag"] {
+            c.baseURL = invalid
+            XCTAssertNil(c.suggestedChatEndpoint)
+        }
+    }
+
+    func testWebPageWithSuccessfulHTTPStatusIsNotAnEmptyModelReply() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.org/v1"))
+        let ok = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let missing = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil))
+        for page in ["<!doctype html>", "\u{feff}  <HTML lang=\"zh-CN\">", "<!--login--><html>"] {
+            let bytes = Data(page.utf8)
+            XCTAssertThrowsError(try LLMClient.validateHTTP(ok, data: bytes)) { error in
+                guard case LLMClientError.webPage = error else { return XCTFail("Expected website diagnostic") }
+                XCTAssertTrue(error.localizedDescription.contains("网页"))
+            }
+            XCTAssertThrowsError(try LLMClient.checkFirstLine(page))
+            XCTAssertThrowsError(try LLMClient.validateHTTP(missing, data: bytes)) { error in
+                guard case LLMClientError.httpError(404, _) = error else { return XCTFail("Preserve route status") }
+            }
+        }
+        let json = #"{"choices":[{"message":{"content":"<html>card</html>"}}]}"#
+        XCTAssertNoThrow(try LLMClient.validateHTTP(ok, data: Data(json.utf8)))
+        XCTAssertNoThrow(try LLMClient.checkFirstLine("data: " + json))
+        XCTAssertEqual(LLMClient.parseSingleJSONResponse(Data(json.utf8), provider: .openAICompatible)?.contentDelta, "<html>card</html>")
+    }
+
     func testOpenAIChatContentPartsAndNestedRelayEnvelope() throws {
         let parts = #"{"choices":[{"message":{"content":[{"type":"text","text":"第一段"},{"type":"text","text":"第二段"}],"reasoning_content":"分析"}}]}"#
         let parsed = try XCTUnwrap(LLMClient.parseSingleJSONResponse(Data(parts.utf8), provider: .openAICompatible))

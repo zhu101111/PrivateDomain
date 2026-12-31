@@ -4,6 +4,17 @@
 
 ## 核心特性
 
+### 2.21.2 · 中转地址补全
+
+以 SuperFast 国内线路的 DeepSeek 为例，保留「自动兼容」即可。选择下面任一填法。
+
+| 使用完整请求地址 | 地址 |
+| --- | --- |
+| 关闭 | `https://api-cn.sfapi.de/v1` |
+| 开启 | `https://api-cn.sfapi.de/v1/chat/completions` |
+
+完整地址模式下，若填入域名、`/v1` 或模型列表路径，可点「补全地址并测试连接」，确认成功后点「保存连接」。使用 Responses 时会补到 `/responses`。服务商有特殊路径时可按原地址测试。若提示「接口返回了网页」，请检查是否填了控制台网址或被转到登录页。
+
 ### 2.21.1 · OpenAI 兼容中转与 Responses 解析
 
 修复部分 OpenAI 兼容中转返回内容为空的问题。支持内容片段数组、`data/result` 包装、OpenAI Responses `output_text` 与 SSE 事件，设置页可选择自动、Chat Completions 或 Responses。自动模式会在明确的协议路径错误时尝试 `/responses`，根地址 404 时补试 `/v1`。

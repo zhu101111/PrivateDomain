@@ -8,7 +8,7 @@ on:
       runner:
         description: macOS runner
         type: choice
-        default: macos-15-intel
+        default: macos-26
         options:
           - macos-15-intel
           - macos-15
@@ -17,7 +17,7 @@ on:
 
 jobs:
   build-ipa:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
 
     steps:
       - name: Checkout repository

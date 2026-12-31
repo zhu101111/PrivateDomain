@@ -1,5 +1,7 @@
 # 私人邻域（PrivateDomain）项目索引
 
+2.21.2（Build 69）在完整请求地址模式下提示补全域名、`/v1` 和模型列表地址。只在用户选择补全时修改编辑中的地址。测试、聊天、联网制卡和模型列表能识别返回网页的接口。入口见 `Sources/Views/Settings/APIConnectionListView.swift`，地址规则见 `Sources/Models/APIConnection.swift`，网页检查复用 `Sources/Services/HTTPDocument.swift`。回归用例见 `Tests/LLMClientTests.swift`，模拟器预览由 `Tests/InterfacePreviewTests.swift` 生成。
+
 2.21.1（Build 68）修复 OpenAI 兼容中转的响应识别。聊天解析兼容内容片段数组、`data`/`result` 包装、OpenAI Responses 的 `output_text` 与 SSE 事件，并在自动协议模式下对明确的 404/405/501 协议不匹配回退到 `/responses`。设置页可选择自动、Chat Completions 或 Responses。实现见 `Sources/Models/APIConnection.swift`、`Sources/Services/LLMClient.swift`、`Sources/StudioResearch.swift` 和 `Sources/Views/Settings/APIConnectionListView.swift`，回归用例见 `Tests/LLMClientTests.swift`。
 
 2.21.0 增加按会话保存的文字草稿、消息收藏和分支内检索。翻查历史时只显示相邻的 30 条消息。工作区加载失败时暂停写入，完整备份须先预览确认。关键实现见 `Sources/Services/ChatHistory.swift`、`Sources/Models/ChatDraft.swift`、`Sources/Services/WorkspaceRecovery.swift` 和 `Sources/Views/Chats/SessionSearchSheet.swift`。新增回归测试在 `Tests/ChatHistoryTests.swift` 与 `Tests/WorkspaceRecoveryTests.swift`。模拟器样例在构建产物 `InterfacePreviews` 中，`build/ui-preview/` 的预览可随构建重新生成。

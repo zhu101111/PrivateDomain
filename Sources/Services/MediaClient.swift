@@ -309,12 +309,8 @@ enum MediaClient {
     // Gateways sometimes return a successful HTTP status for the dashboard or a login page.
     // Diagnose the stage without displaying URLs, headers, prompts or raw server content.
     private static func checkImageResponse(_ data: Data, downloaded: Bool) throws {
-        let prefix = String(decoding: data.prefix(512), as: UTF8.self)
-            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
-            .lowercased()
-        if prefix.hasPrefix("<!doctype html") || prefix.hasPrefix("<html") ||
-            prefix.hasPrefix("<head") || prefix.hasPrefix("<body") ||
-            (prefix.hasPrefix("<!--") && prefix.contains("<html")) {
+        let prefix = data.documentPrefix
+        if prefix.isHTMLDocument {
             if downloaded {
                 throw MediaFailure("图片下载链接打开的是网页。请检查链接是否过期、需要登录或被拦截。")
             }

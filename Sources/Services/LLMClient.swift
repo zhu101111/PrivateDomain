@@ -16,6 +16,7 @@ enum LLMClientError: LocalizedError {
     case invalidBaseURL
     case missingAPIKey
     case httpError(Int, String)
+    case webPage
     case emptyResponse
 
     var errorDescription: String? {
@@ -27,6 +28,8 @@ enum LLMClientError: LocalizedError {
         case .httpError(let code, let body):
             let clipped = String(body.prefix(240))
             return "接口返回错误（HTTP \(code)）：\(clipped)"
+        case .webPage:
+            return "接口返回了网页。请核对 API 路径或检查是否跳转到了登录页。使用完整请求地址时，请填到 /v1/chat/completions 或 /v1/responses。"
         case .emptyResponse:
             return "模型未返回有效文本内容，请检查模型名或参数配置。"
         }
@@ -230,6 +233,9 @@ enum LLMClient {
                         try Task.checkCancellation()
                         let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !line.isEmpty else { continue }
+                        if !isSSE && !emittedAny && buffered.isEmpty {
+                            try checkFirstLine(line)
+                        }
                         if line.hasPrefix("data:") {
                             isSSE = true
                             let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -864,11 +870,16 @@ enum LLMClient {
         }
     }
 
-    private static func validateHTTP(_ response: URLResponse, data: Data) throws {
+    static func checkFirstLine(_ line: String) throws {
+        if Data(line.utf8.prefix(512)).documentPrefix.isHTMLDocument { throw LLMClientError.webPage }
+    }
+
+    static func validateHTTP(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else { return }
         guard (200...299).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? "Unknown error"
             throw LLMClientError.httpError(http.statusCode, body)
         }
+        if data.documentPrefix.isHTMLDocument { throw LLMClientError.webPage }
     }
 }

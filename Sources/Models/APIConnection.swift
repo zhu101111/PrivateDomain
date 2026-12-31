@@ -287,8 +287,26 @@ extension APIConnection {
         return path.split(separator: "/").last == "responses" ? .responses : .chatCompletions
     }
 
+    /// An explicit custom endpoint may legitimately be a root URL. Offer an edit
+    /// in the connection sheet, without rerouting saved conversations or retries.
+    var suggestedChatEndpoint: URL? {
+        guard provider == .openAICompatible, exactChatEndpoint,
+              let original = try? chatURL(),
+              let parts = URLComponents(url: original, resolvingAgainstBaseURL: false) else { return nil }
+        let path = parts.percentEncodedPath.lowercased().split(separator: "/")
+        var base = self
+        base.exactChatEndpoint = false
+        if path.isEmpty {
+            guard let versioned = base.v1BaseURL else { return nil }
+            base.baseURL = versioned
+        } else if path.last != "v1" && path.last != "models" {
+            return nil
+        }
+        return inferredOpenAIProtocol == .responses ? (try? base.responsesURL()) : (try? base.chatURL())
+    }
+
     /// Some gateways document only their host while exposing the OpenAI-compatible API below /v1.
-    /// Keep the entered URL unchanged and expose this candidate only after a versionless route returns 404.
+    /// Used for an explicit editor suggestion or a missing-route retry. Never change the saved base.
     var v1BaseURL: String? {
         guard provider == .openAICompatible, !exactChatEndpoint,
               var parts = URLComponents(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines)),

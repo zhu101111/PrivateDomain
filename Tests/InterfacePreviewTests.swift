@@ -90,6 +90,9 @@ final class InterfacePreviewTests: XCTestCase {
             CharacterDetailView(characterId: store.workspace.characters[0].id, onStartSession: { _ in })
         })
         try await capture("more", MoreHubView(onDismiss: {}, onStartSession: { _ in }))
+        var relay = APIConnection(name: "自定义接口", baseURL: "https://example.org/v1", modelName: "deepseek-v4.1-flash-1214")
+        relay.exactChatEndpoint = true
+        try await capture("chat-endpoint", APIConnectionEditorSheet(connection: relay))
         try await capture("studio-start", NavigationStack { WebSearchView(mode: .card) })
         let demo = APIConnection(name: "演示", baseURL: "https://api.deepseek.com", modelName: "deepseek-flash")
         store.workspace.apiConnections.append(demo)
