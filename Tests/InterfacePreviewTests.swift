@@ -52,6 +52,52 @@ final class InterfacePreviewTests: XCTestCase {
         XCTAssertNotNil(buttonImage)
     }
 
+    @MainActor func testWallpaperRendersAndManualAdvanceSkipsUnselectedImages() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let storage = StorageService(customRoot: root)
+        let store = TavernStore(storage: storage)
+        for _ in 0..<100 where !store.isLoaded { try await Task.sleep(nanoseconds: 30_000_000) }
+        let id = UUID()
+        let bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
+        for (index, color) in [UIColor.red, UIColor.green, UIColor.blue].enumerated() {
+            let bytes = UIGraphicsImageRenderer(bounds: bounds).pngData { context in
+                color.setFill()
+                context.fill(bounds)
+            }
+            let name = try XCTUnwrap(storage.saveMedia(bytes))
+            store.workspace.gallery.items.append(GalleryPhoto(fileName: name, boundCharacterIds: [id], useAsWallpaper: index != 1))
+        }
+        store.workspace.gallery.wallpaper = WallpaperSettings(enabled: true, intervalSeconds: 0, shuffle: false)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let content = GalleryWallpaperView(characterIDs: [id], themeDim: 0).background(Color.green).environmentObject(store)
+        window.rootViewController = UIHostingController(rootView: content)
+        window.isHidden = false
+        window.layoutIfNeeded()
+
+        @MainActor func waitForChannel(_ channel: Int) async throws {
+            let sample = CGSize(width: 4, height: 4)
+            let space = CGColorSpaceCreateDeviceRGB()
+            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+            let pixel = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            for _ in 0..<50 {
+                try await Task.sleep(nanoseconds: 100_000_000)
+                let image = UIGraphicsImageRenderer(size: sample).image { renderer in
+                    renderer.cgContext.translateBy(x: -window.bounds.midX, y: -window.bounds.midY)
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                context.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                if pixel[channel] > 200 && pixel[1] < 50 && pixel[2 - channel] < 50 { return }
+            }
+            XCTFail("Expected wallpaper channel \(channel), saw RGB \(pixel[0]),\(pixel[1]),\(pixel[2])")
+        }
+        try await waitForChannel(0)
+        store.wallpaperAdvance += 1
+        try await waitForChannel(2)
+    }
+
     @MainActor func testSampleScreens() async throws {
         let temp = FileManager.default.temporaryDirectory
         let root = temp.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -74,7 +120,7 @@ final class InterfacePreviewTests: XCTestCase {
             let host = UIHostingController(rootView: content)
             window.rootViewController = host
             window.layoutIfNeeded()
-            try await Task.sleep(nanoseconds: 550_000_000)
+            try await Task.sleep(nanoseconds: name.hasPrefix("gallery-chat") ? 1_500_000_000 : 550_000_000)
             let format = UIGraphicsImageRendererFormat()
             format.scale = 2
             let png = UIGraphicsImageRenderer(bounds: window.bounds, format: format).pngData { _ in
@@ -232,6 +278,7 @@ final class InterfacePreviewTests: XCTestCase {
         try await capture("gallery-edit", GalleryEditor(photos: store.workspace.gallery.items))
         try await capture("gallery-scenes", StudioGallery(cards: cards, sessionID: group.id,
             target: SceneTarget(reply), attach: { _ in }))
+        store.workspace.gallery.wallpaper.shuffle = false
         try await capture("gallery-chat", MainTabView())
         try await capture("gallery-drawer", RightSessionDrawerView(sessionId: group.id, onCloseDrawer: {},
             onJumpToMessage: { _ in }).frame(width: width).background(TavoPalette.drawerDark.ignoresSafeArea()))

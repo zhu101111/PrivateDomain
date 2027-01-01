@@ -117,10 +117,11 @@ struct GalleryWallpaperView: View {
         let settings = gallery.wallpaper
         let names = gallery.wallpapers(for: characterIDs).map(\.fileName)
         GeometryReader { proxy in
-            let pixels = Int(max(proxy.size.width, proxy.size.height) * scale)
+            let pixels = Int(max(proxy.size.width, proxy.size.height) * max(1, scale))
             let request = WallpaperRequest(names: names, pixels: pixels, interval: settings.intervalSeconds,
                                            shuffle: settings.shuffle, advance: store.wallpaperAdvance, active: phase == .active)
             ZStack {
+                Color.clear
                 if let current, names.contains(current.id) {
                     Image(uiImage: current.image).resizable().scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
@@ -148,7 +149,8 @@ struct GalleryWallpaperView: View {
     @MainActor private func rotate(_ request: WallpaperRequest) async {
         let names = request.names
         guard !names.isEmpty, request.pixels > 0 else { current = nil; next = nil; return }
-        guard request.active else { return }
+        // A static first frame does not need the app timer. UIKit-hosted windows
+        // can appear before SwiftUI publishes the foreground phase.
         var advance = lastAdvance != nil && lastAdvance != request.advance
         lastAdvance = request.advance
         if current?.pixels != request.pixels || !names.contains(current?.id ?? "") {
@@ -156,12 +158,12 @@ struct GalleryWallpaperView: View {
             current = nil
             let first = await load(request.shuffle ? names.shuffled() : names, pixels: request.pixels)
             guard !Task.isCancelled, let first else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.5)) { current = first }
+            withAnimation(reduceMotion || !request.active ? nil : .easeInOut(duration: 0.5)) { current = first }
             changed = Date()
             advance = false
         }
         guard names.count > 1 else { next = nil; return }
-        while !Task.isCancelled {
+        while !Task.isCancelled && (request.active || advance) {
             guard let id = current?.id, let index = names.firstIndex(of: id) else { return }
             let remaining = Array(names.dropFirst(index + 1)) + Array(names.prefix(index))
             let choices = request.shuffle ? remaining.shuffled() : remaining
@@ -179,7 +181,7 @@ struct GalleryWallpaperView: View {
             }
             guard !Task.isCancelled else { return }
             advance = false
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.65)) { current = next }
+            withAnimation(reduceMotion || !request.active ? nil : .easeInOut(duration: 0.65)) { current = next }
             next = nil
             changed = Date()
             // Let SwiftUI release the outgoing layer before decoding another frame.
