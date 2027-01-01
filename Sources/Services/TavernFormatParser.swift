@@ -66,6 +66,9 @@ enum TavernFormatParser {
     // MARK: - Unified File Entrypoint
 
     static func parseFile(data: Data, fileName: String) throws -> TavernImportPayload {
+        if data.count > 8 * 1024 * 1024, data.starts(with: BackupMediaIndex.prefix) {
+            return .backup(try BackupMediaIndex.open(data))
+        }
         let lowerName = fileName.lowercased()
         let baseName = (fileName as NSString).deletingPathExtension
 

@@ -163,8 +163,9 @@ final class TavernStore: ObservableObject {
         for task in memoryDelays.values { task.cancel() }
         for task in memoryRequests.values { task.cancel() }
         await saveWorkItem?.value
+        let local = isLoaded ? workspace : nil
         let restored = try await Task.detached(priority: .userInitiated) { [storage, preserve = !isLoaded] in
-            try storage.installBackup(bundle, preserveOriginal: preserve)
+            try storage.installBackup(bundle, preserveOriginal: preserve, local: local)
         }.value
         installWorkspace(restored)
         indexGallery()
@@ -745,7 +746,8 @@ final class TavernStore: ObservableObject {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         do {
-            let data = try Data(contentsOf: url)
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            if data.starts(with: BackupMediaIndex.prefix) { throw WorkspaceError.useRestore }
             try importRawData(data, fileName: url.lastPathComponent)
         } catch {
             showToast("导入失败：\(error.localizedDescription)", isError: true)
@@ -787,7 +789,7 @@ final class TavernStore: ObservableObject {
                 skipped += 1
                 continue
             }
-            guard let data = try? Data(contentsOf: item.url) else {
+            guard let data = try? Data(contentsOf: item.url, options: .mappedIfSafe) else {
                 failed += 1
                 continue
             }

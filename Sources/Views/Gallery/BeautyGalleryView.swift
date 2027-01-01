@@ -162,7 +162,7 @@ struct BeautyGalleryView: View {
     }
 
     private func photoGrid(_ photos: [GalleryPhoto]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], alignment: .center, spacing: 15) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12, alignment: .top)], alignment: .center, spacing: 15) {
             ForEach(photos) { photo in
                 Button {
                     if selecting {

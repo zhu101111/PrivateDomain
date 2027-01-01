@@ -45,7 +45,7 @@ extension StorageService {
 
     /// Never replace existing media. If a backup reuses a name for different bytes,
     /// assign a fresh name and update only the incoming workspace.
-    func installBackup(_ bundle: TavernBackupBundle, preserveOriginal: Bool) throws -> TavernWorkspaceData {
+    func installBackup(_ bundle: TavernBackupBundle, preserveOriginal: Bool, local: TavernWorkspaceData? = nil) throws -> TavernWorkspaceData {
         var restored = bundle.workspace
         restored.localDrafts = nil
         let names = collectReferencedMedia(in: restored)
@@ -72,6 +72,7 @@ extension StorageService {
                 try FileManager.default.copyItem(at: workspaceFileURL, to: copy)
             }
             restored.migrateGallery()
+            if let local { restored.preserveLocalPhotos(from: local) }
             try saveWorkspace(restored)
             return restored
         } catch {

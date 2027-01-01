@@ -4,7 +4,7 @@
 
 - 角色库点张数直接全屏，角色详情首屏可横滑、添加和看全部。左抽屉、角色库和更多页可进入美图库，切换「浏览分类」和「角色绑定」进行多选整理。删除角色保留美照和原角色名。
 - 聊天右抽屉可看会话角色美照，选择已勾选壁纸的范围、遮罩和间隔（默认 120 秒）。聊天「＋ → 角色剧情图」只取本会话角色的剧情图与旧视频。插入剧情只供阅读，添加到输入框后才成为待发附件。
-- 数据原件为 Data/workspace.json 和媒体资源目录内扁平原图。工作区仍为 schema 2。手动导入默认两项用途都关闭。省空间会转为最高 4096 像素 JPEG。备份默认不带独立美图库，勾选后分块打包原图。独立原图可在系统文件 App 拷出。
+- 数据原件为 Data/workspace.json 和媒体资源目录内扁平原图。工作区仍为 schema 2。手动导入默认两项用途都关闭。省空间会转为最高 4096 像素 JPEG。备份默认不带独立美图库，勾选后分块打包原图。独立原图可在系统文件 App 拷出。恢复备份时会保留本机独有的美图，缺失角色转为原名快照。
 - 源码入口见 Sources/Models/BeautyGallery.swift、Sources/ViewModels/TavernStore+Gallery.swift、Sources/Services/GalleryMediaService.swift、Sources/Services/GalleryBackup.swift、Sources/Views/Gallery/。Tests/BeautyGalleryTests.swift 覆盖迁移、引用、用途、去重与大图恢复。Tests/InterfacePreviewTests.swift 生成 gallery 系列模拟器截图，可重新生成。
 
 2.21.2（Build 69）在完整请求地址模式下提示补全域名、`/v1` 和模型列表地址。只在用户选择补全时修改编辑中的地址。测试、聊天、联网制卡和模型列表能识别返回网页的接口。入口见 `Sources/Views/Settings/APIConnectionListView.swift`，地址规则见 `Sources/Models/APIConnection.swift`，网页检查复用 `Sources/Services/HTTPDocument.swift`。回归用例见 `Tests/LLMClientTests.swift`，模拟器预览由 `Tests/InterfacePreviewTests.swift` 生成。

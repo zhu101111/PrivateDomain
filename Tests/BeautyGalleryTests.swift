@@ -61,6 +61,30 @@ final class BeautyGalleryTests: XCTestCase {
         XCTAssertEqual(try svc.loadWorkspace()?.gallery.items.first?.id, photo.id)
     }
 
+    @MainActor func testCharXForceRescanAddsMissingAssetsWithoutReplacingVideosOrRepeating() async throws {
+        let svc = storage()
+        let store = TavernStore(storage: svc)
+        for _ in 0..<100 where !store.isLoaded { try await Task.sleep(nanoseconds: 30_000_000) }
+        let video = CharacterAssetReference(ext: "mp4", localFileName: "legacy.mp4")
+        let card = CharacterCard(name: "合并测试", description: "夜景", assets: [video])
+        store.workspace = TavernWorkspaceData(characters: [card])
+        store.workspace.migrateGallery()
+        let json = try TavernFormatParser.exportCharacterJSONData(card, embeddedLorebook: nil)
+        let archive = ZipArchiveCodec.createArchive(entries: [
+            ZipEntry(path: "card.json", data: json),
+            ZipEntry(path: "assets/images/harbor.png", data: PNGChunkCodec.makePlaceholderAvatarPNG(title: "月"))
+        ])
+        try archive.write(to: svc.subfolderURL(.characters).appendingPathComponent("harbor.charx"))
+        for _ in 0..<2 { _ = store.scanDedicatedFolders(forceRescan: true) }
+        XCTAssertEqual(store.workspace.characters.count, 1)
+        XCTAssertEqual(store.workspace.characters[0].assets.count, 2)
+        XCTAssertEqual(store.workspace.characters[0].assets.first, video)
+        XCTAssertEqual(store.workspace.gallery.items.count, 1)
+        XCTAssertEqual(store.workspace.gallery.items.first?.useAsSceneArt, false)
+        XCTAssertEqual(store.workspace.gallery.items.first?.boundCharacterIds, [card.id])
+        await store.flushPendingChanges()
+    }
+
     func testOriginalBytesAndHashDeduplication() async throws {
         let svc = storage()
         let png = try XCTUnwrap(UIImage(named: "Wanqing")?.pngData())
@@ -74,6 +98,26 @@ final class BeautyGalleryTests: XCTestCase {
         let again = try await GalleryMediaService.shared.save(png, compact: false, excluding: [hash], storage: svc)
         XCTAssertNil(again)
         XCTAssertEqual(svc.computeStats().mediaFileCount, 1)
+    }
+
+    func testCompactModeKeeps4KDetailAndLowResolutionIsNotUpscaled() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let svc = storage()
+        for width in [480, 4608] {
+            let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: 160)
+            let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { context in
+                UIColor.cyan.setFill()
+                context.fill(bounds)
+            }
+            let result = try await GalleryMediaService.shared.save(png, compact: true, excluding: [], storage: svc)
+            let photo = try XCTUnwrap(result)
+            XCTAssertEqual(photo.pixelWidth, min(4096, width))
+            XCTAssertTrue(photo.fileName.hasSuffix(".jpg") || photo.fileName.hasSuffix(".jpeg"))
+            let url = try XCTUnwrap(svc.mediaURL(for: photo.fileName))
+            let thumbnail = await GalleryImageLoader.shared.image(at: url, pixels: 560)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(thumbnail?.cgImage?.width), 560)
+        }
     }
 
     func testSceneAndWallpaperMustOptInAndMatchCurrentCharacters() {
@@ -155,6 +199,20 @@ final class BeautyGalleryTests: XCTestCase {
         _ = try other.installBackup(large, preserveOriginal: false)
         XCTAssertEqual(other.loadMediaData(fileName: original), bytes)
         XCTAssertEqual(other.loadMediaData(fileName: avatar), Data([7,8]))
+    }
+
+    func testPartialRestorePreservesLocalOnlyPhotosBeforeCleanup() throws {
+        let svc = storage()
+        let name = try XCTUnwrap(svc.saveMedia(Data([1, 2, 3])))
+        let card = CharacterCard(name: "旧角色")
+        var local = TavernWorkspaceData(characters: [card])
+        local.gallery.items = [GalleryPhoto(fileName: name, boundCharacterIds: [card.id])]
+        let backup = TavernBackupBundle(workspace: TavernWorkspaceData())
+        let restored = try svc.installBackup(backup, preserveOriginal: false, local: local)
+        XCTAssertEqual(restored.gallery.items.first?.formerCharacterNames, [card.displayName])
+        XCTAssertEqual(restored.gallery.items.first?.boundCharacterIds, [])
+        XCTAssertEqual(svc.cleanupOrphanMedia(referencedFileNames: svc.collectReferencedMedia(in: restored)), 0)
+        XCTAssertNotNil(svc.mediaURL(for: name))
     }
 
     func testResolutionThresholdsAndCategoryRemoval() {

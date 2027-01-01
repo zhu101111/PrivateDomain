@@ -42,6 +42,8 @@ actor GalleryMediaService {
                                width: rotated ? h : w, height: rotated ? w : h, bytes: Int64(data.count), ext: ext)
     }
 
+    func animation(at url: URL) -> GalleryAnimation? { GalleryAnimation(url) }
+
     func metadata(at url: URL) -> GalleryMetadata? {
         autoreleasepool { try? Self.inspect(Data(contentsOf: url, options: .mappedIfSafe)) }
     }
@@ -101,14 +103,14 @@ actor GalleryImageLoader {
         return thumbnail(source, pixels: pixels)
     }
 
-    private static func thumbnail(_ source: CGImageSource, pixels: Int) -> UIImage? {
+    fileprivate static func thumbnail(_ source: CGImageSource, pixels: Int, index: Int = 0) -> UIImage? {
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: max(1, pixels)
         ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, index, opts as CFDictionary) else { return nil }
         return UIImage(cgImage: cg)
     }
 
@@ -122,6 +124,31 @@ actor GalleryImageLoader {
                   let image = Self.thumbnail(source, pixels: pixels) else { return nil }
             if cached { AvatarImageCache.shared.setImage(image, forKey: key) }
             return image
+        }
+    }
+}
+
+// Decode only the next frame of a visible animation. Do not cache the frame array.
+actor GalleryAnimation {
+    private let source: CGImageSource
+    private let count: Int
+    private var index = 0
+
+    init?(_ url: URL) {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(source) > 1 else { return nil }
+        self.source = source
+        count = CGImageSourceGetCount(source)
+    }
+
+    func next() -> (UIImage, UInt64)? {
+        autoreleasepool {
+            guard !Task.isCancelled, let image = GalleryImageLoader.thumbnail(source, pixels: 2048, index: index) else { return nil }
+            let info = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any]
+            let properties = (info?["{GIF}"] ?? info?["{WebP}"]) as? [String: Any]
+            let delay = (properties?["UnclampedDelayTime"] ?? properties?["DelayTime"]) as? Double ?? 0.1
+            index = (index + 1) % count
+            return (image, UInt64(min(60, max(0.033, delay)) * 1_000_000_000))
         }
     }
 }

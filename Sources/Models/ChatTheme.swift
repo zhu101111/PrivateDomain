@@ -335,6 +335,12 @@ struct TavernWorkspaceData: Codable, Sendable {
         self.quickPhrases = try c.decodeIfPresent([QuickPhrase].self, forKey: .quickPhrases) ?? []
         self.deletedSessions = try c.decodeIfPresent([ChatSession].self, forKey: .deletedSessions) ?? []
         if decoder.userInfo[StorageService.workspaceValidation] != nil {
+            guard gallery.items.allSatisfy({ StorageService.isMediaName($0.fileName) }),
+                  Set(gallery.items.map(\.id)).count == gallery.items.count,
+                  Set(gallery.items.map(\.fileName)).count == gallery.items.count,
+                  Set(gallery.categories.map(\.id)).count == gallery.categories.count,
+                  WallpaperSettings.intervals.contains(gallery.wallpaper.intervalSeconds),
+                  (0...1).contains(gallery.wallpaper.dimOpacity ?? 0) else { throw WorkspaceError.invalid }
             var ids = Set<UUID>()
             for room in sessions + deletedSessions {
                 guard ids.insert(room.id).inserted else { throw WorkspaceError.invalid }

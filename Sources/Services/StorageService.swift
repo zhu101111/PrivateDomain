@@ -318,10 +318,10 @@ final class StorageService: @unchecked Sendable {
     }
 
     func restoreMedia(from bundle: TavernBackupBundle) {
-        for (fileName, b64) in bundle.embeddedMediaBase64 {
-            if let data = Data(base64Encoded: b64) {
-                saveNamedMedia(data, fileName: fileName)
-            }
+        var names = Set(bundle.embeddedMediaBase64.keys)
+        if let index = bundle.streamedMedia { names.formUnion(index.ranges.keys) }
+        for fileName in names where Self.isMediaName(fileName) {
+            if let data = try? bundle.mediaBytes(named: fileName) { saveNamedMedia(data, fileName: fileName) }
         }
     }
 

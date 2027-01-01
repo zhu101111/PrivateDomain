@@ -22,6 +22,7 @@ struct GalleryImportView: View {
     @State private var wallpaper = false
     @State private var progress = 0
     @State private var total = 0
+    @State private var writing = false
     @State private var failed = 0
     @State private var summary: String?
     @State private var newName = ""
@@ -36,7 +37,7 @@ struct GalleryImportView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     sources
-                    if total > 0 {
+                    if total > 0 && !writing {
                         ProgressView("正在处理 \(progress) / \(total)", value: Double(progress), total: Double(total))
                             .padding(.horizontal, 16)
                     }
@@ -89,6 +90,7 @@ struct GalleryImportView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("导入 \(items.count) 张") {
                         total = items.count
+                        writing = true
                         Task { await save() }
                     }.disabled(total > 0 || items.isEmpty)
                 }
@@ -102,7 +104,16 @@ struct GalleryImportView: View {
             .alert("导入完成", isPresented: Binding(get: { summary != nil }, set: { _ in }), presenting: summary) { _ in
                 Button("完成") { summary = nil; dismiss() }
             } message: { Text($0) }
-            .onDisappear { for item in items { discard(item) } }
+            .onDisappear { if !files && selections.isEmpty { for item in items { discard(item) } } }
+        }
+        .overlay {
+            if writing {
+                ZStack {
+                    Color.black.opacity(0.45).ignoresSafeArea()
+                    ProgressView("正在导入 \(progress) / \(items.count)", value: Double(progress), total: Double(max(1, items.count)))
+                        .padding(20).frame(maxWidth: 256).liquidGlass(in: RoundedRectangle(cornerRadius: 20))
+                }
+            }
         }
         .interactiveDismissDisabled(total > 0)
         .preferredColorScheme(.dark).tint(TavoPalette.champagne)
@@ -218,6 +229,7 @@ struct GalleryImportView: View {
         await store.flushPendingChanges()
         store.refreshStorageStats()
         total = 0
+        writing = false
         summary = "已添加 \(added) 张，跳过重复 \(duplicates) 张，失败 \(failed) 张。" + (store.saveFailed ? "工作区保存失败，请检查剩余空间。" : "")
     }
 }

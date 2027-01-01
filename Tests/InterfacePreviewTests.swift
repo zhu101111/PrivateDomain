@@ -228,6 +228,11 @@ final class InterfacePreviewTests: XCTestCase {
         try await capture("gallery", BeautyGalleryView())
         try await capture("gallery-bindings", BeautyGalleryView(bindings: true))
         try await capture("gallery-viewer", FullscreenImageGalleryView(selection: GallerySelection(photos: store.workspace.gallery.items)))
+        try await capture("gallery-import", GalleryImportView(characterID: cards[0].id))
+        try await capture("gallery-edit", GalleryEditor(photos: store.workspace.gallery.items))
+        try await capture("gallery-scenes", StudioGallery(cards: cards, sessionID: group.id,
+            target: SceneTarget(reply), attach: { _ in }))
+        try await capture("gallery-chat", MainTabView())
         try await capture("gallery-drawer", RightSessionDrawerView(sessionId: group.id, onCloseDrawer: {},
             onJumpToMessage: { _ in }).frame(width: width).background(TavoPalette.drawerDark.ignoresSafeArea()))
     }

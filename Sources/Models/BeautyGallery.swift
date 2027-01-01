@@ -112,11 +112,11 @@ struct BeautyGallery: Codable, Equatable, Sendable {
     mutating func migrate(_ cards: [CharacterCard], deleted: [CharacterCard]) {
         guard !migratedLegacyAssets else { return }
         migratedLegacyAssets = true
-        for card in cards { register(card.assets, for: card, deleted: false) }
-        for card in deleted { register(card.assets, for: card, deleted: true) }
+        for card in cards { register(card.assets, for: card, deleted: false, legacy: true) }
+        for card in deleted { register(card.assets, for: card, deleted: true, legacy: true) }
     }
 
-    mutating func register(_ assets: [CharacterAssetReference], for card: CharacterCard, deleted: Bool) {
+    mutating func register(_ assets: [CharacterAssetReference], for card: CharacterCard, deleted: Bool, legacy: Bool = false) {
         guard !assets.isEmpty else { return }
         var indices: [String: Int] = [:]
         for i in items.indices { indices[items[i].fileName] = i }
@@ -127,7 +127,7 @@ struct BeautyGallery: Codable, Equatable, Sendable {
                 items.append(GalleryPhoto(fileName: name, title: asset.name, source: .charx))
                 indices[name] = i
             }
-            if asset.name == "剧情插图" && asset.type == "image" {
+            if legacy && asset.name == "剧情插图" {
                 items[i].source = .generated
                 items[i].useAsSceneArt = true
             }
@@ -153,6 +153,26 @@ extension CharacterAssetReference {
 }
 
 extension TavernWorkspaceData {
+    // Restore chat data without making local-only photos orphaned by a partial backup.
+    mutating func preserveLocalPhotos(from previous: TavernWorkspaceData) {
+        var local = previous.gallery
+        let live = Set(characters.map(\.id))
+        for card in previous.characters + previous.deletedCharacters where !live.contains(card.id) {
+            local.detach(card)
+        }
+        if gallery.items.isEmpty && gallery.categories.isEmpty { gallery.wallpaper = local.wallpaper }
+        var tagIDs = Set(gallery.categories.map(\.id))
+        for tag in local.categories where tagIDs.insert(tag.id).inserted { gallery.categories.append(tag) }
+        var ids = Set(gallery.items.map(\.id))
+        var names = Set(gallery.items.map(\.fileName))
+        let incomingHashes = Set(gallery.items.compactMap(\.contentHash))
+        for var photo in local.items where names.insert(photo.fileName).inserted {
+            if let hash = photo.contentHash, incomingHashes.contains(hash) { continue }
+            if !ids.insert(photo.id).inserted { photo.id = UUID() }
+            gallery.items.append(photo)
+        }
+    }
+
     mutating func migrateGallery() {
         gallery.migrate(characters, deleted: deletedCharacters)
     }

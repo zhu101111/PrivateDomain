@@ -147,6 +147,8 @@ private struct ZoomableImagePage: View {
     let nearby: Bool
     let toggle: () -> Void
     let close: () -> Void
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var preview: UIImage?
     @State private var full: UIImage?
     @State private var zoomed = false
@@ -169,6 +171,16 @@ private struct ZoomableImagePage: View {
                 let result = await GalleryImageLoader.shared.image(at: url, pixels: 2048)
                 if !Task.isCancelled { preview = result; failed = result == nil }
             } else { failed = true }
+        }
+        .task(id: active && !zoomed && phase == .active && !reduceMotion) {
+            guard active, !zoomed, phase == .active, !reduceMotion,
+                  ["gif", "webp"].contains((fileName as NSString).pathExtension.lowercased()),
+                  let url = store.storage.mediaURL(for: fileName), let animation = await GalleryMediaService.shared.animation(at: url) else { return }
+            while !Task.isCancelled, let (image, delay) = await animation.next() {
+                guard !Task.isCancelled else { return }
+                preview = image
+                do { try await Task.sleep(nanoseconds: delay) } catch { return }
+            }
         }
         .task(id: zoomed && active) {
             guard active, zoomed, let url = store.storage.mediaURL(for: fileName) else { full = nil; return }
@@ -228,7 +240,7 @@ private final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
         addGestureRecognizer(swipe)
     }
 
-    required init?(coder: NSCoder) { nil }
+    required init?(coder: NSCoder) { return nil }
 
     func display(_ image: UIImage) {
         guard picture.image !== image else { return }

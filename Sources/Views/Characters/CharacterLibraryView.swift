@@ -186,10 +186,7 @@ struct CharacterLibraryView: View {
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     Button { showingGallery = true } label: {
-                        VStack(spacing: 0) {
-                            Text("美图库").font(.subheadline.bold())
-                            Text(store.workspace.gallery.summary).font(.system(size: 9)).lineLimit(1).minimumScaleFactor(0.6)
-                        }
+                        Text("美图库").font(.subheadline.bold())
                     }.foregroundColor(TavoPalette.champagne)
                     NavigationLink {
                         WebSearchView(mode: .card)
@@ -230,9 +227,15 @@ struct CharacterLibraryView: View {
     private func libraryControls(count: Int) -> some View {
         let pending = store.pendingFolderImportCount
         return HStack(spacing: 12) {
-            Text("\(count) 位角色")
-                .font(.subheadline.weight(.medium)).monospacedDigit()
-                .foregroundColor(TavoPalette.textSecondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(count) 位角色").font(.subheadline.weight(.medium)).monospacedDigit()
+                    .foregroundColor(TavoPalette.textSecondary)
+                Button { showingGallery = true } label: {
+                    Text("美照 \(store.workspace.gallery.summary)")
+                        .font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.85)
+                        .foregroundColor(TavoPalette.champagne)
+                }
+            }
             Spacer(minLength: 0)
             Button {
                 _ = store.scanDedicatedFolders()

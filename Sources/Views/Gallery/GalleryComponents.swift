@@ -151,6 +151,10 @@ struct GalleryEditor: View {
         NavigationStack {
             Form {
                 Section("绑定角色 · 可多选") {
+                    if photos.count > 1 {
+                        Text("「部分」表示所选图片的设置不同。保存时只调整你改动的选项。")
+                            .font(.caption).foregroundColor(TavoPalette.textSecondary)
+                    }
                     if store.workspace.characters.isEmpty { Text("角色库为空，可先保留未绑定状态。") }
                     ForEach(store.workspace.characters) { card in
                         choice(card.displayName, value: characters[card.id] ?? common { $0.boundCharacterIds.contains(card.id) },
