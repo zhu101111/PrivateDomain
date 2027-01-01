@@ -74,7 +74,7 @@ final class Build75Tests: XCTestCase {
         encoder.dateEncodingStrategy = .iso8601
         legacySvc.ensureDedicatedFolderStructure()
         try encoder.encode(ws).write(to: legacySvc.workspaceFileURL, options: [.atomic])
-        let legacyLoaded = try legacySvc.loadWorkspace()
+        let legacyLoaded = try XCTUnwrap(legacySvc.loadWorkspace())
         XCTAssertEqual(legacyLoaded.characters.first?.name, "缇宝")
     }
 
