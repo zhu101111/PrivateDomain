@@ -771,13 +771,9 @@ private struct ChatFloatingComposerView: View {
                     HStack(spacing: 8) {
                         ForEach(Array(pendingImageData.enumerated()), id: \.offset) { idx, data in
                             ZStack(alignment: .topTrailing) {
-                                if let img = UIImage(data: data) {
-                                    Image(uiImage: img)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 56, height: 56)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                }
+                                ComposerPhotoThumbnail(data: data)
+                                    .frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 Button {
                                     guard pendingImageData.indices.contains(idx) else { return }
                                     drafts.images[sessionId]?.remove(at: idx)

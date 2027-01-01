@@ -219,6 +219,7 @@ private final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
     var close: (() -> Void)?
     var changed: ((Bool) -> Void)?
     private var viewport = CGSize.zero
+    private lazy var pull = UIPanGestureRecognizer(target: self, action: #selector(pullDown(_:)))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -233,11 +234,10 @@ private final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
         let double = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
         double.numberOfTapsRequired = 2
         single.require(toFail: double)
-        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(pullDown))
-        swipe.direction = .down
         addGestureRecognizer(single)
         addGestureRecognizer(double)
-        addGestureRecognizer(swipe)
+        pull.maximumNumberOfTouches = 1
+        addGestureRecognizer(pull)
     }
 
     required init?(coder: NSCoder) { return nil }
@@ -279,5 +279,22 @@ private final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
         zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
                         width: size.width, height: size.height), animated: true)
     }
-    @objc private func pullDown() { if zoomScale <= 1.01 { close?() } }
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === pull {
+            let velocity = pull.velocity(in: self)
+            return zoomScale <= 1.01 && pull.numberOfTouches == 1 && velocity.y > abs(velocity.x) * 1.3
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    @objc private func pullDown(_ recognizer: UIPanGestureRecognizer) {
+        let dy = max(0, recognizer.translation(in: self).y)
+        if recognizer.state == .changed {
+            picture.transform = CGAffineTransform(translationX: 0, y: dy)
+        } else if recognizer.state == .ended && (dy > bounds.height * 0.14 || recognizer.velocity(in: self).y > 750) {
+            close?()
+        } else if recognizer.state != .began {
+            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2) { self.picture.transform = .identity }
+        }
+    }
 }

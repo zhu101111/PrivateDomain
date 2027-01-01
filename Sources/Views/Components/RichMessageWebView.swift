@@ -99,7 +99,6 @@ struct RichMessageWebView: UIViewRepresentable {
     var onStatDataWrite: ((String) -> Void)? = nil
     let onHeightChange: (CGFloat) -> Void
 
-    private static let sharedProcessPool = WKProcessPool()
     /// Keep `nil` (`about:blank`) so BOTH `http://` and `https://` card images load with zero Mixed Content blocking,
     /// while our bridge's in-memory storage shim ensures `localStorage` never throws `SecurityError`.
     private static let sandboxBaseURL: URL? = nil
@@ -110,7 +109,6 @@ struct RichMessageWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.processPool = Self.sharedProcessPool
         config.dataDetectorTypes = []
         let controller = WKUserContentController()
         controller.add(context.coordinator, name: "heightUpdate")

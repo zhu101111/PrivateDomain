@@ -6,6 +6,25 @@ struct GallerySelection: Identifiable {
     var index = 0
 }
 
+struct ComposerPhotoThumbnail: View {
+    let data: Data
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        TavoPalette.cardDark.overlay {
+            if let thumbnail { Image(uiImage: thumbnail).resizable().scaledToFill() }
+            else { ProgressView() }
+        }
+        .task(id: data) {
+            thumbnail = nil
+            let preview = await Task.detached(priority: .userInitiated) {
+                GalleryImageLoader.thumbnail(data, pixels: 192)
+            }.value
+            if !Task.isCancelled { thumbnail = preview }
+        }
+    }
+}
+
 struct GalleryImage: View {
     @EnvironmentObject private var store: TavernStore
     var fileName = ""
