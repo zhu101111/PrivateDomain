@@ -199,19 +199,20 @@ enum AutoContinueMerger {
 
     /// Detects whether text contains HTML/CSS/SVG/table/code/rich markdown constructs that benefit from rich WebView rendering.
     static func requiresRichHTMLRendering(_ text: String) -> Bool {
-        guard text.contains("<") || text.contains("```") else { return false }
-        let lower = text.lowercased()
-        let htmlSignals = [
-            "<!doctype", "<html", "<head", "<body", "<script", "<iframe", "<canvas",
-            "<div", "<span", "<style", "<table", "<details", "<summary",
-            "<svg", "<section", "<article", "<header", "<footer", "<hr",
-            "<br", "<img", "<progress", "<meter", "<blockquote", "<h1", "<h2", "<h3",
-            "<ul", "<ol", "<li", "<p ", "<p>", "<b", "<i", "<u", "<font",
-            "<button", "<form", "<input",
-            "```html", "```svg", "```css", "```"
-        ]
-        for sig in htmlSignals {
-            if lower.contains(sig) { return true }
+        if text.contains("<") || text.contains("```") {
+            let lower = text.lowercased()
+            let htmlSignals = [
+                "<!doctype", "<html", "<head", "<body", "<script", "<iframe", "<canvas",
+                "<div", "<span", "<style", "<table", "<details", "<summary",
+                "<svg", "<section", "<article", "<header", "<footer", "<hr",
+                "<br", "<img", "<progress", "<meter", "<blockquote", "<h1", "<h2", "<h3",
+                "<ul", "<ol", "<li", "<p ", "<p>", "<b", "<i", "<u", "<font",
+                "<button", "<form", "<input",
+                "```html", "```svg", "```css", "```"
+            ]
+            for sig in htmlSignals {
+                if lower.contains(sig) { return true }
+            }
         }
         if text.contains("\n|") && text.contains("|---") { return true }
         if text.hasPrefix("# ") || text.contains("\n# ") || text.contains("\n## ") || text.contains("\n### ") { return true }
