@@ -63,6 +63,8 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
     var creator: String
     var characterVersion: String
     var tags: [String]
+    /// Display-only worldview grouping label (never sent to models/director or exported to card files).
+    var worldLabel: String? = nil
     var avatarFileName: String?
     var assets: [CharacterAssetReference]
     var versions: [CharacterCardVersion] = []
@@ -100,6 +102,7 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         creator: String = "",
         characterVersion: String = "1.0",
         tags: [String] = [],
+        worldLabel: String? = nil,
         avatarFileName: String? = nil,
         assets: [CharacterAssetReference] = [],
         versions: [CharacterCardVersion] = [],
@@ -134,6 +137,7 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         self.creator = creator
         self.characterVersion = characterVersion
         self.tags = tags
+        self.worldLabel = worldLabel
         self.avatarFileName = avatarFileName
         self.assets = assets
         self.versions = versions
@@ -171,6 +175,7 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         self.creator = try c.decodeIfPresent(String.self, forKey: .creator) ?? ""
         self.characterVersion = try c.decodeIfPresent(String.self, forKey: .characterVersion) ?? "1.0"
         self.tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        self.worldLabel = try c.decodeIfPresent(String.self, forKey: .worldLabel)
         self.avatarFileName = try c.decodeIfPresent(String.self, forKey: .avatarFileName)
         self.versions = try c.decodeIfPresent([CharacterCardVersion].self, forKey: .versions) ?? []
         self.activeVersionId = try c.decodeIfPresent(UUID.self, forKey: .activeVersionId)
@@ -205,6 +210,11 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
 
     var displayName: String {
         nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? name : nickname
+    }
+
+    var normalizedWorldLabel: String? {
+        let trimmed = worldLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// Unified list of all Lorebooks persistently bound to this character (embedded + user-bound, deduplicated).

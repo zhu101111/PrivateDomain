@@ -25,6 +25,66 @@ extension TavernStore {
         scheduleSave()
     }
 
+    func rescanAllGalleryPNGs() async -> Int {
+        let targets = workspace.gallery.items.filter { $0.fileName.lowercased().hasSuffix(".png") }
+        var found = [UUID: GalleryMetadata]()
+        for item in targets {
+            guard !Task.isCancelled else { return 0 }
+            if let url = storage.mediaURL(for: item.fileName),
+               let info = await GalleryMediaService.shared.metadata(at: url) { found[item.id] = info }
+        }
+        var detected = 0
+        var copy = workspace.gallery
+        for i in copy.items.indices {
+            if let info = found[copy.items[i].id] {
+                info.apply(to: &copy.items[i])
+                if info.hasEmbeddedCard { detected += 1 }
+            }
+        }
+        workspace.gallery = copy
+        scheduleSave()
+        showToast("重扫完成：识别到 \(detected) 张含角色卡 PNG")
+        return detected
+    }
+
+    /// Registers existing characters' embedded PNG cards into the gallery so version-card pickers can discover legacy imports.
+    func registerCharacterCardPNGsToGallery() async -> Int {
+        var existingByFile = Dictionary(uniqueKeysWithValues: workspace.gallery.items.enumerated().map { ($1.fileName, $0) })
+        var added = 0
+        var galleryCopy = workspace.gallery
+        for cIdx in workspace.characters.indices {
+            let root = workspace.characters[cIdx]
+            let files: [(String, UUID?)] = [(root.avatarFileName, nil)].compactMap { name, slot in name.map { ($0, slot) } }
+                + root.versions.compactMap { slot in slot.avatarFileName.map { ($0, slot.id) } }
+            for (fileName, slotId) in files where fileName.lowercased().hasSuffix(".png") {
+                guard !Task.isCancelled, let url = storage.mediaURL(for: fileName),
+                      let info = await GalleryMediaService.shared.metadata(at: url), info.hasEmbeddedCard else { continue }
+                let photoId: UUID
+                if let gIdx = existingByFile[fileName] {
+                    photoId = galleryCopy.items[gIdx].id
+                    info.apply(to: &galleryCopy.items[gIdx])
+                    if !galleryCopy.items[gIdx].boundCharacterIds.contains(root.id) {
+                        galleryCopy.items[gIdx].boundCharacterIds.append(root.id)
+                    }
+                } else {
+                    var photo = GalleryPhoto(fileName: fileName, title: root.displayName, boundCharacterIds: [root.id])
+                    info.apply(to: &photo)
+                    galleryCopy.items.insert(photo, at: 0)
+                    added += 1
+                    photoId = photo.id
+                    existingByFile = Dictionary(uniqueKeysWithValues: galleryCopy.items.enumerated().map { ($1.fileName, $0) })
+                }
+                if let slotId, let vIdx = workspace.characters[cIdx].versions.firstIndex(where: { $0.id == slotId }) {
+                    workspace.characters[cIdx].versions[vIdx].galleryPhotoId = photoId
+                }
+            }
+        }
+        workspace.gallery = galleryCopy
+        scheduleSave()
+        showToast(added > 0 ? "已补录 \(added) 张含卡 PNG 到美图库" : "没有新增的含卡 PNG 原图")
+        return added
+    }
+
     func saveCardAssets(_ parsed: ParsedCharacterImport, existing: [CharacterAssetReference]) -> [CharacterAssetReference] {
         var additions = [CharacterAssetReference]()
         for asset in parsed.extraAssets {

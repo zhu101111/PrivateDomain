@@ -105,9 +105,10 @@ struct ChatRoomView: View {
                                         let speakerCard = store.resolvedCharacter(id: msg.speakerCharacterId ?? session.primaryCharacterId, in: session)
                                         let siblingIds = siblingMap[msg.parentId] ?? [msg.id]
                                         let streaming = store.streamingMessageIDs[sessionId] == msg.id
-                                        let displayText = streaming
+                                        let rawDisplayText = streaming
                                             ? RegexEngine.storyDisplay(msg.content)
                                             : store.renderedDisplayContent(for: msg, in: session, depthFromBottom: depthFromBottom, hasDepthBoundedRegex: hasDepthBoundedRegex)
+                                        let displayText = streaming ? rawDisplayText : ChoiceExtractor.stripChoiceTags(from: rawDisplayText)
                                         let bubbleMsg = (msg.role == .assistant && !msg.renderedHTML.isEmpty && statusBarSpeakers.contains(msg.speakerCharacterId ?? session.primaryCharacterId))
                                             ? { var copy = msg; copy.renderedHTML = ""; return copy }()
                                             : msg
@@ -194,6 +195,26 @@ struct ChatRoomView: View {
                                         )
                                         .equatable()
                                         .id(msg.id)
+                                        if isLastAssistant && !isGenerating && !streaming && !session.observing {
+                                            let choices = ChoiceExtractor.extract(from: msg.content)
+                                            if !choices.isEmpty {
+                                                ChoiceStripView(
+                                                    choices: choices,
+                                                    theme: theme,
+                                                    isDisabled: isGenerating,
+                                                    onSelectSend: { option in
+                                                        _ = store.sendUserMessage(in: sessionId, text: option, attachedImageData: [])
+                                                    },
+                                                    onFillDraft: { option in
+                                                        store.drafts.update(option, in: sessionId, director: false)
+                                                    },
+                                                    onRegenerateChoices: {
+                                                        _ = store.sendUserMessage(in: sessionId, text: ChoiceExtractor.regeneratePrompt, attachedImageData: [])
+                                                    }
+                                                )
+                                                .id("choices_\(msg.id.uuidString)_\(msg.currentSwipeIndex)")
+                                            }
+                                        }
                                         }
                                     }
                                     if range.upperBound < totalBranchCount {

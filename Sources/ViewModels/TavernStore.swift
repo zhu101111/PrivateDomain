@@ -75,6 +75,8 @@ final class TavernStore: ObservableObject {
     private var needsSave = false
     private var displayRenderCache: [String: String] = [:]
     private var displayCacheEpoch: Int = 0
+    let lookup = WorkspaceLookupIndex()
+    private var lastSavedWorkspace: TavernWorkspaceData?
 
     init(storage: StorageService? = nil, externalRewindCleanupHook: RewindExternalCleanupHook? = nil) {
         self.storage = storage ?? StorageService.shared
@@ -120,6 +122,8 @@ final class TavernStore: ObservableObject {
         if loaded.activeSessionId == nil { loaded.activeSessionId = loaded.sessions.first?.id }
         invalidateDisplayRenderCache()
         workspace = loaded
+        lastSavedWorkspace = FileManager.default.fileExists(atPath: storage.manifestFileURL.path) ? loaded : nil
+        lookup.refresh(characters: loaded.characters, lorebooks: loaded.lorebooks, regexScripts: loaded.regexScripts)
     }
 
     func scheduleSave(immediately: Bool = false) {
@@ -134,10 +138,71 @@ final class TavernStore: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             var snapshot = self.workspace
             snapshot.localDrafts = self.drafts.texts.isEmpty ? nil : self.drafts.texts
+            let prev = self.lastSavedWorkspace
             do {
-                try await Task.detached(priority: .utility) { [snapshot, svc = self.storage] in
-                    try svc.saveWorkspace(snapshot)
+                try await Task.detached(priority: .utility) { [snapshot, prev, svc = self.storage] in
+                    guard let prev else {
+                        try svc.saveShardedWorkspace(
+                            snapshot,
+                            dirty: .all,
+                            dirtySessionIds: Set(snapshot.sessions.map(\.id)),
+                            dirtyDeletedSessionIds: Set(snapshot.deletedSessions.map(\.id)),
+                            removedSessionIds: [],
+                            removedDeletedSessionIds: []
+                        )
+                        return
+                    }
+                    var dirty: WorkspaceDirtyFlags = []
+                    if !WorkspaceLookupIndex.sameBuffer(snapshot.characters, prev.characters) { dirty.insert(.characters) }
+                    if !WorkspaceLookupIndex.sameBuffer(snapshot.lorebooks, prev.lorebooks) { dirty.insert(.lorebooks) }
+                    if !WorkspaceLookupIndex.sameBuffer(snapshot.regexScripts, prev.regexScripts) { dirty.insert(.regex) }
+
+                    var dirtySessions = Set<UUID>()
+                    var removedSessions = Set<UUID>()
+                    if !WorkspaceLookupIndex.sameBuffer(snapshot.sessions, prev.sessions) {
+                        let oldById = Dictionary(uniqueKeysWithValues: prev.sessions.map { ($0.id, $0) })
+                        var currentIds = Set<UUID>()
+                        for s in snapshot.sessions {
+                            currentIds.insert(s.id)
+                            if let old = oldById[s.id] {
+                                if !WorkspaceLookupIndex.sameBuffer(s.messages, old.messages) || s != old {
+                                    dirtySessions.insert(s.id)
+                                }
+                            } else {
+                                dirtySessions.insert(s.id)
+                            }
+                        }
+                        removedSessions = Set(oldById.keys).subtracting(currentIds)
+                    }
+
+                    var dirtyDeleted = Set<UUID>()
+                    var removedDeleted = Set<UUID>()
+                    if !WorkspaceLookupIndex.sameBuffer(snapshot.deletedSessions, prev.deletedSessions) {
+                        let oldById = Dictionary(uniqueKeysWithValues: prev.deletedSessions.map { ($0.id, $0) })
+                        var currentIds = Set<UUID>()
+                        for s in snapshot.deletedSessions {
+                            currentIds.insert(s.id)
+                            if let old = oldById[s.id] {
+                                if !WorkspaceLookupIndex.sameBuffer(s.messages, old.messages) || s != old {
+                                    dirtyDeleted.insert(s.id)
+                                }
+                            } else {
+                                dirtyDeleted.insert(s.id)
+                            }
+                        }
+                        removedDeleted = Set(oldById.keys).subtracting(currentIds)
+                    }
+
+                    try svc.saveShardedWorkspace(
+                        snapshot,
+                        dirty: dirty,
+                        dirtySessionIds: dirtySessions,
+                        dirtyDeletedSessionIds: dirtyDeleted,
+                        removedSessionIds: removedSessions,
+                        removedDeletedSessionIds: removedDeleted
+                    )
                 }.value
+                self.lastSavedWorkspace = snapshot
                 if !Task.isCancelled {
                     self.needsSave = false
                     if self.saveFailed { self.saveFailed = false }
@@ -355,9 +420,29 @@ final class TavernStore: ObservableObject {
         )
     }
 
+    func refreshLookup() {
+        lookup.refresh(characters: workspace.characters, lorebooks: workspace.lorebooks, regexScripts: workspace.regexScripts)
+    }
+
     func character(for id: UUID?) -> CharacterCard? {
         guard let id = id else { return nil }
-        return workspace.characters.first(where: { $0.id == id })
+        refreshLookup()
+        return lookup.charactersById[id]
+    }
+
+    func lorebook(for id: UUID) -> Lorebook? {
+        refreshLookup()
+        return lookup.lorebooksById[id]
+    }
+
+    func lorebookOwnerIds(for lorebookId: UUID) -> [UUID] {
+        refreshLookup()
+        return lookup.lorebookOwners[lorebookId] ?? []
+    }
+
+    func allWorldLabels() -> [String] {
+        refreshLookup()
+        return lookup.worldLabels
     }
 
     func characters(for session: ChatSession) -> [CharacterCard] {
@@ -469,10 +554,11 @@ final class TavernStore: ObservableObject {
     /// - Single chat automatically activates ALL lorebooks bound to the character (embedded + user-bound) without manual selection.
     /// - Group chat activates ONLY global/shared lorebooks + the speaking character's own bound lorebooks, NEVER leaking another character's exclusive lorebooks!
     func activeLorebooks(for session: ChatSession, speakerCharacterId: UUID? = nil) -> [Lorebook] {
+        refreshLookup()
         var ids = Set<UUID>()
         var result: [Lorebook] = []
 
-        let allBound = Set(workspace.characters.flatMap(\.allVersions).flatMap(\.allBoundLorebookIds))
+        let allBound = lookup.allBoundLorebookIds
         let participants = speakerCharacterId.map { [$0] } ?? session.characterIds
         let selected = participants.compactMap { resolvedCharacter(id: $0, in: session) }
         func append(_ book: Lorebook) {
@@ -481,12 +567,12 @@ final class TavernStore: ObservableObject {
         for book in workspace.lorebooks where book.isGlobalActive { append(book) }
         for card in selected {
             for id in card.allBoundLorebookIds {
-                if let book = workspace.lorebooks.first(where: { $0.id == id }) { append(book) }
+                if let book = lookup.lorebooksById[id] { append(book) }
             }
         }
         // Legacy single rooms used to copy the original card's books into this list.
         for id in session.attachedLorebookIds where !allBound.contains(id) {
-            if let book = workspace.lorebooks.first(where: { $0.id == id }) { append(book) }
+            if let book = lookup.lorebooksById[id] { append(book) }
         }
         return result
     }
@@ -496,19 +582,14 @@ final class TavernStore: ObservableObject {
     /// - Character-bound scripts (`ownerCharacterId != nil` or listed in any character's `embeddedRegexIds`) apply
     ///   ONLY when that character is the active speaker — automatic zero-click activation in both single & group chat with zero cross-bleed!
     func activeRegexScripts(for session: ChatSession, speakerCharacterId: UUID? = nil) -> [RegexScript] {
+        refreshLookup()
         let globalSelectedSet: Set<UUID>? = session.attachedRegexIds.map(Set.init)
         let isGroup = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
         let effectiveSpeakerId = speakerCharacterId ?? (!isGroup ? session.primaryCharacterId : nil)
         let speakerCard = effectiveSpeakerId.flatMap { resolvedCharacter(id: $0, in: session) }
         let speakerBoundSet = Set(speakerCard?.embeddedRegexIds ?? [])
         let owner = character(for: effectiveSpeakerId).map { session.lockedSlot(for: $0) }
-
-        var anyCharacterBoundRegexIds = Set<UUID>()
-        for card in workspace.characters.flatMap(\.allVersions) {
-            for rid in card.embeddedRegexIds {
-                anyCharacterBoundRegexIds.insert(rid)
-            }
-        }
+        let anyCharacterBoundRegexIds = lookup.allBoundRegexIds
 
         return workspace.regexScripts.filter { script in
             guard !script.disabled else { return false }
@@ -527,13 +608,9 @@ final class TavernStore: ObservableObject {
     }
 
     func activeGlobalRegexScripts(for session: ChatSession) -> [RegexScript] {
+        refreshLookup()
         let globalSelectedSet: Set<UUID>? = session.attachedRegexIds.map(Set.init)
-        var anyCharacterBoundRegexIds = Set<UUID>()
-        for card in workspace.characters.flatMap(\.allVersions) {
-            for rid in card.embeddedRegexIds {
-                anyCharacterBoundRegexIds.insert(rid)
-            }
-        }
+        let anyCharacterBoundRegexIds = lookup.allBoundRegexIds
         return workspace.regexScripts.filter { script in
             guard !script.disabled else { return false }
             if script.ownerCharacterId != nil || anyCharacterBoundRegexIds.contains(script.id) {
@@ -549,8 +626,16 @@ final class TavernStore: ObservableObject {
     func regexScripts(ownedBy characterId: UUID, versionId: UUID? = nil) -> [RegexScript] {
         guard let card = character(for: characterId) else { return [] }
         let slot = versionId ?? card.activeSlotID
-        let ids = Set(card.resolvedCard(for: slot).embeddedRegexIds)
-        return workspace.regexScripts.filter { $0.ownerCharacterId == slot || ids.contains($0.id) }
+        let ids = card.resolvedCard(for: slot).embeddedRegexIds
+        var seen = Set<UUID>()
+        var result: [RegexScript] = []
+        for script in lookup.regexByOwner[slot] ?? [] where seen.insert(script.id).inserted {
+            result.append(script)
+        }
+        for rid in ids where seen.insert(rid).inserted {
+            if let script = lookup.regexById[rid] { result.append(script) }
+        }
+        return result
     }
 
     // Suppress duplicate dedicated cards on old replies without rewriting the saved swipe.
@@ -564,9 +649,8 @@ final class TavernStore: ObservableObject {
     }
 
     func hasDepthBoundedDisplayRegex() -> Bool {
-        workspace.regexScripts.contains {
-            !$0.disabled && (!$0.promptOnly || $0.markdownOnly) && ($0.minDepth != nil || $0.maxDepth != nil)
-        }
+        refreshLookup()
+        return lookup.hasDepthBoundedRegex
     }
 
     func statusBarSpeakers(for session: ChatSession, messages: [ChatMessage]) -> Set<UUID?> {

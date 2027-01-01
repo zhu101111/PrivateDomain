@@ -103,6 +103,8 @@ struct Lorebook: Identifiable, Codable, Hashable, Sendable {
     var tokenBudget: Int
     var recursiveScanning: Bool
     var isGlobalActive: Bool
+    /// Display-only worldview grouping label (never alters prompt injection).
+    var worldLabel: String? = nil
     var entries: [LorebookEntry]
     var updatedAt: Date
 
@@ -114,6 +116,7 @@ struct Lorebook: Identifiable, Codable, Hashable, Sendable {
         tokenBudget: Int = 1500,
         recursiveScanning: Bool = true,
         isGlobalActive: Bool = false,
+        worldLabel: String? = nil,
         entries: [LorebookEntry] = [],
         updatedAt: Date = Date()
     ) {
@@ -124,6 +127,7 @@ struct Lorebook: Identifiable, Codable, Hashable, Sendable {
         self.tokenBudget = tokenBudget
         self.recursiveScanning = recursiveScanning
         self.isGlobalActive = isGlobalActive
+        self.worldLabel = worldLabel
         self.entries = entries
         self.updatedAt = updatedAt
     }
@@ -137,7 +141,13 @@ struct Lorebook: Identifiable, Codable, Hashable, Sendable {
         self.tokenBudget = try c.decodeIfPresent(Int.self, forKey: .tokenBudget) ?? 1500
         self.recursiveScanning = try c.decodeIfPresent(Bool.self, forKey: .recursiveScanning) ?? true
         self.isGlobalActive = try c.decodeIfPresent(Bool.self, forKey: .isGlobalActive) ?? false
+        self.worldLabel = try c.decodeIfPresent(String.self, forKey: .worldLabel)
         self.entries = try c.decodeIfPresent([LorebookEntry].self, forKey: .entries) ?? []
         self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+
+    var normalizedWorldLabel: String? {
+        let trimmed = worldLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
     }
 }

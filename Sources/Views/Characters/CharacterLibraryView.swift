@@ -11,9 +11,15 @@ struct CharacterLibraryView: View {
     @State private var galleryPreview: GallerySelection?
     @State private var searchText: String = ""
     @State private var selectedTag: String = "全部"
+    @State private var selectedWorld: String? = nil
     @State private var showingCreateHub: Bool = false
     @State private var pendingLaunch: ChatLaunch?
     @State private var editingCard: CharacterCard?
+    @State private var mergeSourceCard: CharacterCard?
+
+    private var worldLabels: [String] {
+        store.allWorldLabels()
+    }
 
     private var allTags: [String] {
         var set = Set<String>()
@@ -28,10 +34,16 @@ struct CharacterLibraryView: View {
         return store.workspace.characters.filter { card in
             if selectedTag == "收藏" && !card.isFavorite { return false }
             if selectedTag != "全部" && selectedTag != "收藏" && !card.tags.contains(selectedTag) { return false }
+            if let selectedWorld {
+                if selectedWorld == "__unassigned__" {
+                    if card.normalizedWorldLabel != nil { return false }
+                } else if card.normalizedWorldLabel != selectedWorld { return false }
+            }
             guard !q.isEmpty else { return true }
             return card.name.localizedCaseInsensitiveContains(q)
                 || card.nickname.localizedCaseInsensitiveContains(q)
                 || card.description.localizedCaseInsensitiveContains(q)
+                || (card.normalizedWorldLabel?.localizedCaseInsensitiveContains(q) ?? false)
                 || card.tags.contains(where: { $0.localizedCaseInsensitiveContains(q) })
         }
     }
@@ -55,8 +67,9 @@ struct CharacterLibraryView: View {
 
     var body: some View {
         let results = filteredCharacters
-        let filtering = selectedTag != "全部" || !searchText.isEmpty
+        let filtering = selectedTag != "全部" || selectedWorld != nil || !searchText.isEmpty
         let recent = latestSoloChats()
+        let worlds = worldLabels
         let counts = store.workspace.gallery.items.reduce(into: [UUID: Int]()) { result, photo in
             for id in photo.boundCharacterIds { result[id, default: 0] += 1 }
         }
@@ -104,6 +117,36 @@ struct CharacterLibraryView: View {
                         .padding(.horizontal, 16)
                     }
 
+                    if !worlds.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(worlds + ["__unassigned__"], id: \.self) { world in
+                                    let active = selectedWorld == world
+                                    let label = world == "__unassigned__" ? "未标世界观" : world
+                                    Button {
+                                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                                            selectedWorld = active ? nil : world
+                                        }
+                                        Haptics.selection()
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "globe.asia.australia")
+                                                .font(.system(size: 10, weight: .semibold))
+                                            Text(label)
+                                                .font(.caption.weight(active ? .semibold : .medium))
+                                        }
+                                        .padding(.horizontal, 11)
+                                        .frame(height: 30)
+                                        .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.lamplight)
+                                        .background(active ? AnyShapeStyle(TavoPalette.lamplight) : AnyShapeStyle(TavoPalette.lamplight.opacity(0.12)), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                    }
+
                     libraryControls(count: results.count)
                     if results.isEmpty {
                         EmptyStateCard(
@@ -114,6 +157,7 @@ struct CharacterLibraryView: View {
                         ) {
                             if filtering {
                                 selectedTag = "全部"
+                                selectedWorld = nil
                                 searchText = ""
                             } else { showingCreateHub = true }
                         }
@@ -143,6 +187,9 @@ struct CharacterLibraryView: View {
                                             copy.isFavorite.toggle()
                                             store.upsertCharacter(copy)
                                             Haptics.selection()
+                                        },
+                                        onMergeAsVersion: {
+                                            mergeSourceCard = card
                                         },
                                         onDelete: {
                                             store.deleteCharacter(id: card.id)
@@ -217,6 +264,9 @@ struct CharacterLibraryView: View {
             .sheet(item: $editingCard) { card in
                 CharacterEditorView(existingCard: card)
             }
+            .sheet(item: $mergeSourceCard) { source in
+                MergeCharacterAsVersionSheet(sourceCard: source) { _ in }
+            }
             .onAppear {
                 store.refreshPendingFolderCount()
             }
@@ -285,6 +335,7 @@ private struct TavoPortraitCharacterCard: View {
     let onStartChat: () -> Void
     let onEdit: () -> Void
     let onToggleFavorite: () -> Void
+    let onMergeAsVersion: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
@@ -339,6 +390,9 @@ private struct TavoPortraitCharacterCard: View {
                             Button(action: onToggleFavorite) {
                                 Label(card.isFavorite ? "取消收藏" : "收藏角色", systemImage: card.isFavorite ? "star.slash" : "star")
                             }
+                            Button(action: onMergeAsVersion) {
+                                Label("合并为其他角色的版本卡", systemImage: "square.stack.3d.down.right")
+                            }
                             Divider()
                             Button(role: .destructive, action: onDelete) {
                                 Label("移至最近删除", systemImage: "trash")
@@ -359,12 +413,23 @@ private struct TavoPortraitCharacterCard: View {
                     Spacer()
 
                     VStack(alignment: .leading, spacing: 3) {
-                        if card.slotCount > 1 {
-                            HStack(spacing: 5) {
-                                Circle().fill(TavoPalette.champagne).frame(width: 6, height: 6)
-                                Text("\(card.activeLabel) · \(card.slotCount)版").lineLimit(1)
-                            }.font(.caption2.bold()).padding(.horizontal, 7).padding(.vertical, 4)
+                        HStack(spacing: 4) {
+                            if let world = card.normalizedWorldLabel {
+                                Text(world)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundColor(TavoPalette.lamplight)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Color.black.opacity(0.58), in: Capsule())
+                            }
+                            if card.slotCount > 1 {
+                                HStack(spacing: 4) {
+                                    Circle().fill(TavoPalette.champagne).frame(width: 5, height: 5)
+                                    Text("\(card.activeLabel) · \(card.slotCount)版").lineLimit(1)
+                                }
+                                .font(.caption2.bold()).padding(.horizontal, 7).padding(.vertical, 3)
                                 .background(.black.opacity(0.52), in: Capsule())
+                            }
                         }
                         Text(card.displayName)
                             .font(compact ? .subheadline.weight(.semibold) : .title3.weight(.semibold))

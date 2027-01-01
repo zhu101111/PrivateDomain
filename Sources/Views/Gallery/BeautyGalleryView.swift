@@ -99,6 +99,17 @@ struct BeautyGalleryView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { Button("关闭") { dismiss() } }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Menu {
+                        Button("重扫所有 PNG 含卡信息") {
+                            Task { _ = await store.rescanAllGalleryPNGs() }
+                        }
+                        Button("补录角色卡原图 PNG") {
+                            Task { _ = await store.registerCharacterCardPNGsToGallery() }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                    }
+                    .accessibilityLabel("重扫含卡 PNG")
                     Button(selecting ? "完成" : "多选") { selecting.toggle(); selected.removeAll() }
                     Button { importing = true } label: { Label("添加美图", systemImage: "plus.circle.fill") }
                 }

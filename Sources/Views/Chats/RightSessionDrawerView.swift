@@ -125,6 +125,8 @@ struct RightSessionDrawerView: View {
                                         }
                                         hairlineInset
                                         deviceTimeToggle(enabled: session.deviceTimeEnabled)
+                                        hairlineInset
+                                        interactiveChoiceToggle(enabled: session.interactiveChoiceMode)
                                     }
                                 }
                             }
@@ -296,6 +298,27 @@ struct RightSessionDrawerView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("读取系统时间").font(.subheadline.weight(.medium)).foregroundColor(TavoPalette.textPrimary)
                     Text("仅此对话向模型发送本地时间").font(.caption2).foregroundColor(TavoPalette.textSecondary)
+                }
+            }
+        }
+        .tint(TavoPalette.champagne)
+        .padding(.horizontal, 14).padding(.vertical, 9)
+    }
+
+    private func interactiveChoiceToggle(enabled: Bool) -> some View {
+        Toggle(isOn: Binding(get: { enabled }, set: { value in
+            guard let index = sessionIndex else { return }
+            store.workspace.sessions[index].interactiveChoiceMode = value
+            store.scheduleSave(immediately: true)
+            Haptics.selection()
+        })) {
+            HStack(spacing: 10) {
+                Image(systemName: "signpost.right")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(TavoPalette.champagne).frame(width: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("互动选项模式").font(.subheadline.weight(.medium)).foregroundColor(TavoPalette.textPrimary)
+                    Text("开启后每轮附 3～4 个可点击分支选项").font(.caption2).foregroundColor(TavoPalette.textSecondary)
                 }
             }
         }

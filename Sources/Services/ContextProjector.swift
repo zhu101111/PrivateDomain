@@ -214,6 +214,9 @@ enum ContextProjector {
             // Use the same instant as time macros, outside the cached prefix and stored transcript.
             dynamicSections.append(DeviceTimeContext.prompt(at: macroCtx.referenceDate))
         }
+        if session.interactiveChoiceMode {
+            dynamicSections.append(ChoiceExtractor.promptInstruction)
+        }
 
         if isGroup {
             let sceneName = targetState.currentScene

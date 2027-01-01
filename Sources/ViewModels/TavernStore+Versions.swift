@@ -147,4 +147,134 @@ extension TavernStore {
         scheduleSave(immediately: true)
         return slot
     }
+
+    /// Merges an existing standalone character card into another character's version slot without losing settings,
+    /// lorebooks, regex scripts, or chat history (sessions referencing the source card lock to the new slot).
+    @discardableResult
+    func mergeCharacter(_ sourceId: UUID, into targetId: UUID, label: String = "") -> UUID? {
+        guard sourceId != targetId,
+              let sIdx = workspace.characters.firstIndex(where: { $0.id == sourceId }),
+              let tIdx = workspace.characters.firstIndex(where: { $0.id == targetId }) else { return nil }
+        let source = workspace.characters.remove(at: sIdx)
+        let targetIndex = workspace.characters.firstIndex(where: { $0.id == targetId }) ?? tIdx
+        let target = workspace.characters[targetIndex]
+
+        let slot = UUID()
+        let preferred = [label, source.characterVersion, source.name]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? "并入版本"
+        var title = preferred
+        var number = 2
+        while title == target.label(for: target.id) || target.versions.contains(where: { $0.label == title }) {
+            title = "\(preferred) \(number)"
+            number += 1
+        }
+
+        var snapshot = source.baseSnapshot
+        snapshot.id = target.id
+        var ownedRegexIds = Set(source.embeddedRegexIds)
+        for idx in workspace.regexScripts.indices {
+            if workspace.regexScripts[idx].ownerCharacterId == sourceId || ownedRegexIds.contains(workspace.regexScripts[idx].id) {
+                workspace.regexScripts[idx].ownerCharacterId = slot
+                ownedRegexIds.insert(workspace.regexScripts[idx].id)
+            }
+        }
+        snapshot.embeddedRegexIds = Array(ownedRegexIds)
+
+        var linkedPhotoId: UUID?
+        if let avatar = source.avatarFileName {
+            if let gIdx = workspace.gallery.items.firstIndex(where: { $0.fileName == avatar }) {
+                linkedPhotoId = workspace.gallery.items[gIdx].id
+                if !workspace.gallery.items[gIdx].boundCharacterIds.contains(target.id) {
+                    workspace.gallery.items[gIdx].boundCharacterIds.append(target.id)
+                }
+                workspace.gallery.items[gIdx].boundCharacterIds.removeAll { $0 == sourceId }
+            }
+        }
+        for idx in workspace.gallery.items.indices where workspace.gallery.items[idx].boundCharacterIds.contains(sourceId) {
+            workspace.gallery.items[idx].boundCharacterIds.removeAll { $0 == sourceId }
+            if !workspace.gallery.items[idx].boundCharacterIds.contains(target.id) {
+                workspace.gallery.items[idx].boundCharacterIds.append(target.id)
+            }
+        }
+
+        if workspace.characters[targetIndex].normalizedWorldLabel == nil, let wl = source.normalizedWorldLabel {
+            workspace.characters[targetIndex].worldLabel = wl
+        }
+        workspace.characters[targetIndex].versions.append(
+            CharacterCardVersion(id: slot, label: title, galleryPhotoId: linkedPhotoId, avatarFileName: source.avatarFileName, snapshot: snapshot)
+        )
+        workspace.characters[targetIndex].updatedAt = Date()
+
+        func remapSessions(_ list: inout [ChatSession]) {
+            for i in list.indices {
+                guard list[i].characterIds.contains(sourceId) else { continue }
+                list[i].characterIds = list[i].characterIds.map { $0 == sourceId ? targetId : $0 }
+                // Deduplicate in case both cards were in the same group room.
+                var seen = Set<UUID>()
+                list[i].characterIds = list[i].characterIds.filter { seen.insert($0).inserted }
+                list[i].lock(workspace.characters[targetIndex], to: slot)
+            }
+        }
+        remapSessions(&workspace.sessions)
+        remapSessions(&workspace.deletedSessions)
+
+        saveVersionChange("已将「\(source.displayName)」归入「\(target.displayName)」为版本「\(title)」，原全局版本保持不变。")
+        return slot
+    }
+
+    func setCharacterWorldLabel(_ label: String?, for id: UUID) {
+        guard let idx = workspace.characters.firstIndex(where: { $0.id == id }) else { return }
+        let clean = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        workspace.characters[idx].worldLabel = (clean?.isEmpty == false) ? clean : nil
+        workspace.characters[idx].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func setLorebookWorldLabel(_ label: String?, for id: UUID) {
+        guard let idx = workspace.lorebooks.firstIndex(where: { $0.id == id }) else { return }
+        let clean = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        workspace.lorebooks[idx].worldLabel = (clean?.isEmpty == false) ? clean : nil
+        workspace.lorebooks[idx].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func updateLorebookBoundCharacters(lorebookId: UUID, characterIds: Set<UUID>, syncAllVersions: Bool) {
+        var changed = false
+        for i in workspace.characters.indices {
+            let cid = workspace.characters[i].id
+            let shouldBind = characterIds.contains(cid)
+            func apply(to card: inout CharacterCard) {
+                if shouldBind {
+                    if !card.boundLorebookIds.contains(lorebookId) {
+                        card.boundLorebookIds.append(lorebookId)
+                        changed = true
+                    }
+                } else {
+                    if card.boundLorebookIds.contains(lorebookId) {
+                        card.boundLorebookIds.removeAll { $0 == lorebookId }
+                        changed = true
+                    }
+                    if card.embeddedLorebookId == lorebookId {
+                        card.embeddedLorebookId = nil
+                        changed = true
+                    }
+                }
+            }
+            if syncAllVersions {
+                apply(to: &workspace.characters[i])
+                for j in workspace.characters[i].versions.indices {
+                    apply(to: &workspace.characters[i].versions[j].snapshot)
+                }
+            } else {
+                let currentHas = workspace.characters[i].resolvedCard().allBoundLorebookIds.contains(lorebookId)
+                if shouldBind != currentHas {
+                    workspace.characters[i].updateActiveData { apply(to: &$0) }
+                }
+            }
+        }
+        if changed {
+            invalidateDisplayRenderCache()
+            scheduleSave()
+        }
+    }
 }

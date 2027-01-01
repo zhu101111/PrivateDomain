@@ -225,7 +225,21 @@ struct GalleryImportView: View {
             discardURL(url)
             return
         }
-        items.append(PendingPhoto(url: url, scene: scene, wallpaper: wallpaper, info: info, mount: mounting && info.hasEmbeddedCard))
+        // Automatically check "mount as version card" when a PNG carries character metadata,
+        // and preselect a matching character if none was chosen yet (never auto-activating global version).
+        let shouldMount = info.hasEmbeddedCard
+        if shouldMount && characters.isEmpty, let cardName = info.embeddedCardName?.trimmingCharacters(in: .whitespacesAndNewlines), !cardName.isEmpty {
+            let exact = store.workspace.characters.first {
+                $0.name.caseInsensitiveCompare(cardName) == .orderedSame || $0.displayName.caseInsensitiveCompare(cardName) == .orderedSame
+            }
+            let prefix = exact ?? store.workspace.characters.first {
+                cardName.lowercased().hasPrefix($0.name.lowercased()) || $0.name.lowercased().hasPrefix(cardName.lowercased())
+            }
+            if let match = prefix {
+                characters.insert(match.id)
+            }
+        }
+        items.append(PendingPhoto(url: url, scene: scene, wallpaper: wallpaper, info: info, mount: shouldMount))
     }
 
     private func discard(_ photo: PendingPhoto) {

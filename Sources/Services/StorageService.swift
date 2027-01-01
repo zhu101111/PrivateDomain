@@ -169,6 +169,9 @@ final class StorageService: @unchecked Sendable {
 
     // Only a missing file represents a first launch. All other failures block autosave.
     func loadWorkspace() throws -> TavernWorkspaceData? {
+        if let sharded = try loadShardedWorkspace() {
+            return sharded
+        }
         let data: Data
         do { data = try Data(contentsOf: workspaceFileURL) }
         catch CocoaError.fileReadNoSuchFile { return nil }
@@ -232,7 +235,7 @@ final class StorageService: @unchecked Sendable {
     }
 
     func computeStats() -> StorageStats {
-        let wsSize = (try? fileManager.attributesOfItem(atPath: workspaceFileURL.path)[.size] as? Int64) ?? 0
+        let wsSize = computeWorkspaceDiskBytes()
         var mediaTotal: Int64 = 0
         var count = 0
         if let files = try? fileManager.contentsOfDirectory(at: mediaDirectory, includingPropertiesForKeys: [.fileSizeKey]) {
@@ -290,8 +293,10 @@ final class StorageService: @unchecked Sendable {
         }
 
         if !includeGalleryInBackup {
-            // Shared avatars, old card assets, theme and message files still have their own references.
-            sanitized.gallery = BeautyGallery(migratedLegacyAssets: workspace.gallery.migratedLegacyAssets)
+            // Preserve gallery photo records referenced by character version slots so version links never dangle on restore.
+            let versionPhotoIds = Set((workspace.characters + workspace.deletedCharacters).flatMap { $0.versions.compactMap(\.galleryPhotoId) })
+            let versionItems = workspace.gallery.items.filter { versionPhotoIds.contains($0.id) }
+            sanitized.gallery = BeautyGallery(items: versionItems, migratedLegacyAssets: workspace.gallery.migratedLegacyAssets)
         }
         return sanitized
     }

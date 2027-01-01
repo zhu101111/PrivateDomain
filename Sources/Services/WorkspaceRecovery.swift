@@ -67,13 +67,20 @@ extension StorageService {
                 created.append(target)
             }
             if !remap.isEmpty { restored.remapMedia(remap) }
-            if preserveOriginal {
+            if preserveOriginal, FileManager.default.fileExists(atPath: workspaceFileURL.path) {
                 let copy = dataDirectory.appendingPathComponent("workspace-unreadable-\(UUID().uuidString).json")
                 try FileManager.default.copyItem(at: workspaceFileURL, to: copy)
             }
             restored.migrateGallery()
             if let local { restored.preserveLocalPhotos(from: local) }
-            try saveWorkspace(restored)
+            try saveShardedWorkspace(
+                restored,
+                dirty: .all,
+                dirtySessionIds: Set(restored.sessions.map(\.id)),
+                dirtyDeletedSessionIds: Set(restored.deletedSessions.map(\.id)),
+                removedSessionIds: [],
+                removedDeletedSessionIds: []
+            )
             return restored
         } catch {
             for url in created { try? FileManager.default.removeItem(at: url) }

@@ -32,6 +32,8 @@ struct CharacterDetailView: View {
     @State private var addingVersion = false
     @State private var changeSlot: SlotSelection?
     @State private var preview: GallerySelection?
+    @State private var showingWorldSheet = false
+    @State private var showingMergeSheet = false
 
     private var card: CharacterCard? {
         store.character(for: characterId)
@@ -67,6 +69,23 @@ struct CharacterDetailView: View {
                             }
                         }
                         VersionShelf(root: root, add: { addingVersion = true }, choose: { changeSlot = SlotSelection(id: $0) })
+                        Button {
+                            showingWorldSheet = true
+                            Haptics.selection()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "globe.asia.australia")
+                                    .font(.caption.weight(.semibold))
+                                Text(root.normalizedWorldLabel.map { "世界观 · \($0)" } ?? "＋ 标记世界观（仅展示，不发给模型）")
+                                    .font(.caption.weight(.medium))
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption2)
+                            }
+                            .foregroundColor(root.normalizedWorldLabel == nil ? TavoPalette.textSecondary : TavoPalette.lamplight)
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                            .background(TavoPalette.lamplight.opacity(root.normalizedWorldLabel == nil ? 0.06 : 0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                         CharacterPhotoStrip(photos: photos, add: { importingPhotos = true }, all: { showingGallery = true }) { i in
                             preview = GallerySelection(photos: photos, index: i, characterID: root.id)
                         }
@@ -138,6 +157,11 @@ struct CharacterDetailView: View {
                             } label: {
                                 Label("导出为 .charx 资源包", systemImage: "archivebox")
                             }
+                            Button {
+                                showingMergeSheet = true
+                            } label: {
+                                Label("合并为其他角色的版本卡", systemImage: "square.stack.3d.down.right")
+                            }
                             Divider()
                             Button(role: .destructive) {
                                 confirmDelete = true
@@ -154,6 +178,28 @@ struct CharacterDetailView: View {
                 .fullScreenCover(item: $preview) { FullscreenImageGalleryView(selection: $0) }
                 .sheet(isPresented: $showingEditor) {
                     CharacterEditorView(existingCard: root)
+                }
+                .sheet(isPresented: $showingWorldSheet) {
+                    let currentWorld = root.normalizedWorldLabel
+                    let matching = currentWorld.map { wl in
+                        store.workspace.lorebooks.filter { $0.normalizedWorldLabel == wl }
+                    } ?? []
+                    WorldLabelSheet(
+                        title: "设置世界观标签",
+                        existingLabels: store.allWorldLabels(),
+                        currentLabel: currentWorld,
+                        matchingLorebooks: matching,
+                        boundLorebookIds: Set(card.allBoundLorebookIds),
+                        onSave: { store.setCharacterWorldLabel($0, for: root.id) },
+                        onAlsoBindLorebook: { bookId in
+                            var updated = card.allBoundLorebookIds
+                            if !updated.contains(bookId) { updated.append(bookId) }
+                            store.updateCharacterBoundLorebooks(characterId: root.id, lorebookIds: updated)
+                        }
+                    )
+                }
+                .sheet(isPresented: $showingMergeSheet) {
+                    MergeCharacterAsVersionSheet(sourceCard: root) { _ in dismiss() }
                 }
                 .sheet(isPresented: $showingLorebookBinder) {
                     CharacterLorebookBinderSheet(characterId: card.id)
@@ -315,9 +361,7 @@ struct CharacterDetailView: View {
 
     @ViewBuilder
     private func characterBindingSection(card: CharacterCard) -> some View {
-        let boundBooks = card.allBoundLorebookIds.compactMap { lid in
-            store.workspace.lorebooks.first(where: { $0.id == lid })
-        }
+        let boundBooks = card.allBoundLorebookIds.compactMap { store.lorebook(for: $0) }
         let boundRegexes = store.regexScripts(ownedBy: card.id)
 
         VStack(alignment: .leading, spacing: 10) {
@@ -489,7 +533,9 @@ private struct CharacterLorebookBinderSheet: View {
                                     Text(book.name)
                                         .font(.subheadline.weight(.medium))
                                         .foregroundColor(TavoPalette.textPrimary)
-                                    Text("\(book.entries.count) 条条目\(book.isGlobalActive ? " · 全局生效" : "")")
+                                    let ownerCount = store.lorebookOwnerIds(for: book.id).count
+                                    let scopeText = book.isGlobalActive ? " · 全局生效" : (ownerCount >= 2 ? " · 共用 \(ownerCount) 位角色" : (ownerCount == 1 ? " · 专属" : " · 未关联"))
+                                    Text("\(book.entries.count) 条条目\(scopeText)")
                                         .font(.caption2)
                                         .foregroundColor(TavoPalette.textSecondary)
                                 }

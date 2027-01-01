@@ -61,6 +61,7 @@ extension CharacterCard {
         var result = slot?.snapshot.baseSnapshot ?? baseSnapshot
         result.id = id
         result.isFavorite = isFavorite
+        result.worldLabel = worldLabel
         if !nickname.isEmpty { result.nickname = nickname }
         result.avatarFileName = syncAvatarOnVersionSwitch
             ? slot?.avatarFileName ?? result.avatarFileName ?? avatarFileName

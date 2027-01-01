@@ -711,7 +711,16 @@ struct DrawerCreateGroupSheet: View {
                     HStack(spacing: 10) {
                         AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 40, shape: .circle)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(card.displayName).foregroundColor(TavoPalette.textPrimary)
+                            HStack(spacing: 5) {
+                                Text(card.displayName).foregroundColor(TavoPalette.textPrimary)
+                                if let wl = root.normalizedWorldLabel {
+                                    Text(wl)
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundColor(TavoPalette.lamplight)
+                                        .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                        .background(TavoPalette.lamplight.opacity(0.14), in: Capsule())
+                                }
+                            }
                             Text("\(card.allBoundLorebookIds.count) 本世界书 · \(regexCount) 条专属正则")
                                 .font(.caption2).foregroundColor(TavoPalette.plumMuted)
                         }
@@ -747,6 +756,7 @@ struct DrawerCreateGroupSheet: View {
                 }
                 Section {
                     let presentCount = selectedIds.subtracting(offStageIds).count
+                    let selectedWorlds = Set(store.workspace.characters.filter { selectedIds.contains($0.id) }.compactMap(\.normalizedWorldLabel)).sorted()
                     if !selectedIds.isEmpty {
                         HStack {
                             Text("开场默认场景人数")
@@ -755,6 +765,15 @@ struct DrawerCreateGroupSheet: View {
                             Text("共 \(presentCount + 1) 人（\(presentCount) 角色 + 你）")
                                 .font(.caption.weight(.semibold))
                                 .foregroundColor(TavoPalette.champagne)
+                        }
+                        if selectedWorlds.count >= 2 {
+                            HStack(spacing: 6) {
+                                Image(systemName: "globe.asia.australia")
+                                    .font(.caption2)
+                                Text("跨世界观组合（\(selectedWorlds.joined(separator: " / "))）：群聊将按发言角色各自隔离世界书")
+                                    .font(.caption2)
+                            }
+                            .foregroundColor(TavoPalette.lamplight)
                         }
                     }
 

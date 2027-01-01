@@ -1,5 +1,14 @@
 # 私人邻域（PrivateDomain）项目索引
 
+## 2.24.0（Build 75）分片增量存储、世界观分组共用、原生互动选项与版本卡修复
+
+- **分片增量持久化与 O(1) 索引**：新增 `Sources/Services/ShardedWorkspace.swift`，拆分 `Data/manifest.json` 与 `Data/shards/`（`characters.json`、`lorebooks.json`、`regexScripts.json` 及按会话分片），`TavernStore.scheduleSave` 借助 CoW 数组缓冲标识仅写入改动分片；`WorkspaceLookupIndex` 提供 O(1) 角色/世界书/正则反查与世界观缓存，兼容回退旧版 `Data/workspace.json`；`WorkspaceRecovery` 恢复备份直接落盘分片。
+- **备份与版本归并修复**：`StorageService.backupWorkspace` 在关闭独立图库备份时仍保留 `versions[].galleryPhotoId` 引用的图库记录，杜绝恢复后悬空引用；`TavernStore+Versions.swift` 新增 `mergeCharacter(_:into:label:)` 与 `MergeCharacterAsVersionSheet`，可将独立角色卡归入目标角色版本槽位并保留世界书、正则（重绑到槽位 UUID）、头像关联和旧会话版本锁，不改变目标全局生效版。
+- **仅展示世界观标签与反向共用绑定**：`CharacterCard` 与 `Lorebook` 新增 `worldLabel: String?`（`decodeIfPresent` 向后兼容），永不发给剧情/导演模型，也不写入 SillyTavern/Tavo 导出卡；角色库与世界书支持按世界观筛选分组、四态角标（`全局`/`共用 · N人`/`专属 · XX`/`未关联`）及 `WorldLabelSheet` 一键引用同世界书；`LorebookDetailView` 新增 `LorebookCharacterBinderSheet` 反向多选角色（支持按世界观全选、默认仅绑当前版或切换「同步到该角色所有版本卡」，零正文复制）；新建群聊按选角显示跨世界观提示。
+- **原生互动选项**：新增 `Sources/Services/ChoiceExtractor.swift` 与 `Sources/Views/Chats/ChoiceStripView.swift`，自动识别 `<choices>`/`<options>`、HUD `选项1：...` 行及简洁末尾编号/字母列表，气泡内剔除标签并在末条回复下方渲染轻量胶囊（点击发送 / 笔形填入草稿 / 换一批 / 折叠）；`ChatSession` 新增 `interactiveChoiceMode`（默认关闭），可在右侧抽屉按会话开启 `[互动选项协议]` 尾缀引导。
+- **版本卡自动识别增强**：`GalleryImportView` 在识别到含卡 PNG 时默认开启挂载并自动预选同名/前缀匹配角色（不自动覆盖全局生效版）；`BeautyGalleryView` 右上角菜单新增「重扫所有 PNG 含卡信息」与「补录角色卡原图 PNG」。
+- 新增 `Tests/Build75Tests.swift`（7 条回归测试），覆盖分片增量跳过与旧版回退、关图库备份保留版本图库记录、合并角色为版本槽、`worldLabel` 兼容与导出/提示词隔离、反向多选与标签缓存清理、选项解析与剥离、会话互动选项开关。
+
 ## 2.23.1（Build 74）流畅度优化
 
 - 去掉聊天滚动区、群聊角色条、角色库标签条和左抽屉的全屏 `.liquidScrollFade` 离屏遮罩，并移除抽屉开关时的整屏动态 `.blur()`，保留缩放景深动画。
