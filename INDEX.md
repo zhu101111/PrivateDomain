@@ -1,5 +1,12 @@
 # 私人邻域（PrivateDomain）项目索引
 
+## 2.22.0（Build 70）角色美图
+
+- 角色库点张数直接全屏，角色详情首屏可横滑、添加和看全部。左抽屉、角色库和更多页可进入美图库，切换「浏览分类」和「角色绑定」进行多选整理。删除角色保留美照和原角色名。
+- 聊天右抽屉可看会话角色美照，选择已勾选壁纸的范围、遮罩和间隔（默认 120 秒）。聊天「＋ → 角色剧情图」只取本会话角色的剧情图与旧视频。插入剧情只供阅读，添加到输入框后才成为待发附件。
+- 数据原件为 Data/workspace.json 和媒体资源目录内扁平原图。工作区仍为 schema 2。手动导入默认两项用途都关闭。省空间会转为最高 4096 像素 JPEG。备份默认不带独立美图库，勾选后分块打包原图。独立原图可在系统文件 App 拷出。
+- 源码入口见 Sources/Models/BeautyGallery.swift、Sources/ViewModels/TavernStore+Gallery.swift、Sources/Services/GalleryMediaService.swift、Sources/Services/GalleryBackup.swift、Sources/Views/Gallery/。Tests/BeautyGalleryTests.swift 覆盖迁移、引用、用途、去重与大图恢复。Tests/InterfacePreviewTests.swift 生成 gallery 系列模拟器截图，可重新生成。
+
 2.21.2（Build 69）在完整请求地址模式下提示补全域名、`/v1` 和模型列表地址。只在用户选择补全时修改编辑中的地址。测试、聊天、联网制卡和模型列表能识别返回网页的接口。入口见 `Sources/Views/Settings/APIConnectionListView.swift`，地址规则见 `Sources/Models/APIConnection.swift`，网页检查复用 `Sources/Services/HTTPDocument.swift`。回归用例见 `Tests/LLMClientTests.swift`，模拟器预览由 `Tests/InterfacePreviewTests.swift` 生成。
 
 2.21.1（Build 68）修复 OpenAI 兼容中转的响应识别。聊天解析兼容内容片段数组、`data`/`result` 包装、OpenAI Responses 的 `output_text` 与 SSE 事件，并在自动协议模式下对明确的 404/405/501 协议不匹配回退到 `/responses`。设置页可选择自动、Chat Completions 或 Responses。实现见 `Sources/Models/APIConnection.swift`、`Sources/Services/LLMClient.swift`、`Sources/StudioResearch.swift` 和 `Sources/Views/Settings/APIConnectionListView.swift`，回归用例见 `Tests/LLMClientTests.swift`。
@@ -58,8 +65,8 @@
 
 - **项目名称**：私人邻域（`PrivateDomain`）
 - **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
-- **最后更新**：2026-12-26
-- **当前版本**：`2.21.1` (Build `68`)
+- **最后更新**：2027-01-01
+- **当前版本**：`2.22.0` (Build `70`)
 - **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
 
 ## 目录与关键文件
@@ -76,7 +83,7 @@
 | `Sources/StudioResearch.swift`、`Sources/StudioStream.swift`、`Sources/Services/StudioCardDraft.swift` | 构建请求、接收流式搜索结果、在本机生成可编辑的角色草稿 | 原件 |
 | `Sources/Resources/Assets.xcassets/` | 应用图标、主题色和三张雾港插画（Wanqing、Chenzhou、MistHarbor） | 原件 |
 | `Tests/` | 格式解析、酒馆引擎、多角色群聊物理隔离/场景精确人数与晚入场防泄漏/导演特征档案与硬拦截、第一人称强制锁定、前置导演 HTML 净化、实时状态栏正则与 MVU（`[InitVar]`/`<UpdateVariable>`/`<StatusPlaceHolderImpl/>`）桥接、WebView 高度防跳顶及完整回溯单元测试和界面截图测试 | 原件 |
-| `.github/workflows/build-ipa.yml` | `macos-15-intel` 全自动单测、Release 构建、`Info.plist` 门禁校验与无签名 `.ipa` 打包 | 原件 |
+| `.github/workflows/build-ipa.yml` | `macos-26` 全自动单测、Release 构建、`Info.plist` 门禁校验与无签名 `.ipa` 打包 | 原件 |
 | `build/PrivateDomain-unsigned.ipa` | 云编译产出的无签名侧载安装包 | 可重跑生成 |
 
 模拟器界面预览由 `Tests/InterfacePreviewTests.swift` 使用隔离的演示工作区生成。构建产物 `InterfacePreviews` 中的截图可重新生成。本机 `build/ui-preview/` 保存界面对比和本次插画提示词。

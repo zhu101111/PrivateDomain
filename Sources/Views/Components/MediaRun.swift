@@ -6,6 +6,8 @@ final class MediaRun: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var busy = false
     @Published private(set) var playing = false
     @Published private(set) var audioReady = false
+    @Published private(set) var preview: UIImage?
+    private(set) var imagePrompt = ""
     @Published private(set) var image: Data?
     @Published var error: String?
     private var player: AVAudioPlayer?
@@ -19,10 +21,15 @@ final class MediaRun: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 let data = try await MediaClient.generate(service, input: text)
                 try Task.checkCancellation()
                 guard let self else { return }
-                self.busy = false
                 if service.kind == .image {
+                    let preview = await Task.detached { GalleryImageLoader.thumbnail(data, pixels: 1120) }.value
+                    try Task.checkCancellation()
+                    self.busy = false
+                    self.imagePrompt = text
+                    self.preview = preview
                     self.image = data
                 } else {
+                    self.busy = false
                     do {
                         let audio = try AVAudioPlayer(data: data)
                         audio.delegate = self
@@ -48,6 +55,7 @@ final class MediaRun: NSObject, ObservableObject, AVAudioPlayerDelegate {
         stop()
         player = nil
         audioReady = false
+        preview = nil
         image = nil
         error = nil
     }
@@ -125,7 +133,7 @@ struct MediaRunSection: View {
                     Label(job.playing ? "停止播放" : "重新播放", systemImage: job.playing ? "stop.fill" : "play.fill")
                 }
             }
-            if let data = job.image, let preview = UIImage(data: data) {
+            if let preview = job.preview {
                 Image(uiImage: preview).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12))
             }
             if let error = job.error {

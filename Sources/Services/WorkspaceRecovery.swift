@@ -31,7 +31,11 @@ extension StorageService {
     static func readBackup(at url: URL) throws -> TavernBackupBundle {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        return try decodeWorkspaceFile(TavernBackupBundle.self, data: Data(contentsOf: url))
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        if data.count > 8 * 1024 * 1024, data.starts(with: BackupMediaIndex.prefix) {
+            return try BackupMediaIndex.open(data)
+        }
+        return try decodeWorkspaceFile(TavernBackupBundle.self, data: data)
     }
 
     static func isMediaName(_ name: String) -> Bool {
@@ -49,8 +53,9 @@ extension StorageService {
         var remap = [String: String]()
         var created = [URL]()
         do {
-            for (name, encoded) in bundle.embeddedMediaBase64 where names.contains(name) {
-                guard let bytes = Data(base64Encoded: encoded), !bytes.isEmpty else { throw WorkspaceError.media }
+            for name in names {
+                guard let bytes = try bundle.mediaBytes(named: name) else { continue }
+                guard !bytes.isEmpty else { throw WorkspaceError.media }
                 var target = mediaDirectory.appendingPathComponent(name)
                 if FileManager.default.fileExists(atPath: target.path) {
                     if try Data(contentsOf: target) == bytes { continue }
@@ -66,6 +71,7 @@ extension StorageService {
                 let copy = dataDirectory.appendingPathComponent("workspace-unreadable-\(UUID().uuidString).json")
                 try FileManager.default.copyItem(at: workspaceFileURL, to: copy)
             }
+            restored.migrateGallery()
             try saveWorkspace(restored)
             return restored
         } catch {
@@ -96,6 +102,7 @@ private extension TavernWorkspaceData {
                 }
             }
         }
+        for i in gallery.items.indices { gallery.items[i].fileName = name(gallery.items[i].fileName) }
         update(&characters)
         update(&deletedCharacters)
         updateRooms(&sessions)

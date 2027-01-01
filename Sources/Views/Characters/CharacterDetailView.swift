@@ -27,6 +27,10 @@ struct CharacterDetailView: View {
     @State private var exportURL: IdentifiableExportURL?
     @State private var confirmDelete: Bool = false
 
+    @State private var importingPhotos = false
+    @State private var showingGallery = false
+    @State private var preview: GallerySelection?
+
     private var card: CharacterCard? {
         store.character(for: characterId)
     }
@@ -36,7 +40,16 @@ struct CharacterDetailView: View {
             if let card = card {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
+                        let photos = store.workspace.gallery.photos(for: [card.id])
+                        if !photos.isEmpty {
+                            CharacterPhotoHero(photos: photos, add: { importingPhotos = true }) { i in
+                                preview = GallerySelection(photos: photos, index: i)
+                            }
+                        }
                         headerSection(card: card)
+                        CharacterPhotoStrip(photos: photos, add: { importingPhotos = true }, all: { showingGallery = true }) { i in
+                            preview = GallerySelection(photos: photos, index: i)
+                        }
                         greetingSection(card: card)
                         infoBlock(title: "角色设定", content: card.description)
                         infoBlock(title: "角色性格", content: card.personality)
@@ -112,6 +125,9 @@ struct CharacterDetailView: View {
                         }
                     }
                 }
+                .sheet(isPresented: $importingPhotos) { GalleryImportView(characterID: characterId) }
+                .fullScreenCover(isPresented: $showingGallery) { BeautyGalleryView(characterID: characterId) }
+                .fullScreenCover(item: $preview) { FullscreenImageGalleryView(selection: $0) }
                 .sheet(isPresented: $showingEditor) {
                     CharacterEditorView(existingCard: card)
                 }
@@ -138,7 +154,7 @@ struct CharacterDetailView: View {
                         dismiss()
                     }
                 } message: {
-                    Text("删除后已有的历史聊天记录不会被清空，但角色设定将从角色库移除。")
+                    Text("历史聊天和美照会保留。美照将解除绑定并记录原角色名。")
                 }
             } else {
                 EmptyStateCard(icon: "person.slash", title: "角色不存在", subtitle: "该角色卡已被移除。")

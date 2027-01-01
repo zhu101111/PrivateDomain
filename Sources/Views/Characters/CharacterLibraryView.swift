@@ -7,6 +7,8 @@ struct CharacterLibraryView: View {
     var onDismiss: (() -> Void)? = nil
     let onStartSession: (ChatSession) -> Void
 
+    @State private var showingGallery = false
+    @State private var galleryPreview: GallerySelection?
     @State private var searchText: String = ""
     @State private var selectedTag: String = "全部"
     @State private var showingCreateHub: Bool = false
@@ -55,6 +57,9 @@ struct CharacterLibraryView: View {
         let results = filteredCharacters
         let filtering = selectedTag != "全部" || !searchText.isEmpty
         let recent = latestSoloChats()
+        let counts = store.workspace.gallery.items.reduce(into: [UUID: Int]()) { result, photo in
+            for id in photo.boundCharacterIds { result[id, default: 0] += 1 }
+        }
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -146,6 +151,14 @@ struct CharacterLibraryView: View {
                                     )
                                 }
                                 .buttonStyle(ScalePressButtonStyle())
+                                .overlay(alignment: .topLeading) {
+                                    if let count = counts[card.id] {
+                                        GalleryCountButton(count: count) {
+                                            galleryPreview = GallerySelection(photos: store.workspace.gallery.photos(for: [card.id]))
+                                        }
+                                        .padding(.leading, 7).padding(.top, card.isFavorite ? 36 : 0)
+                                    }
+                                }
                             }
                         }
                         .padding(.horizontal, 14)
@@ -172,6 +185,12 @@ struct CharacterLibraryView: View {
                     }
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button { showingGallery = true } label: {
+                        VStack(spacing: 0) {
+                            Text("美图库").font(.subheadline.bold())
+                            Text(store.workspace.gallery.summary).font(.system(size: 9)).lineLimit(1).minimumScaleFactor(0.6)
+                        }
+                    }.foregroundColor(TavoPalette.champagne)
                     NavigationLink {
                         WebSearchView(mode: .card)
                     } label: {
@@ -193,6 +212,8 @@ struct CharacterLibraryView: View {
                     .buttonStyle(ScalePressButtonStyle())
                 }
             }
+            .fullScreenCover(isPresented: $showingGallery) { BeautyGalleryView() }
+            .fullScreenCover(item: $galleryPreview) { FullscreenImageGalleryView(selection: $0) }
             .sheet(isPresented: $showingCreateHub) {
                 CreateCharacterHubView()
             }

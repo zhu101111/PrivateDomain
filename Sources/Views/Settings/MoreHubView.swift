@@ -5,6 +5,7 @@ struct MoreHubView: View {
     let onDismiss: () -> Void
     let onStartSession: (ChatSession) -> Void
 
+    @State private var showingGallery = false
     @State private var showingUniversalImporter: Bool = false
 
     var body: some View {
@@ -31,6 +32,16 @@ struct MoreHubView: View {
                     }
 
                     section("角色与创作", tint: Color(hex: "#AEBFFA")) {
+                        Button { showingGallery = true } label: {
+                            HStack {
+                                Label("美图库", systemImage: "photo.stack").foregroundColor(TavoPalette.champagne)
+                                Spacer()
+                                Text(store.workspace.gallery.summary).font(.caption).foregroundColor(TavoPalette.textSecondary)
+                                Image(systemName: "chevron.right").font(.caption)
+                            }.padding(16).contentShape(Rectangle())
+                        }
+                        .fullScreenCover(isPresented: $showingGallery) { BeautyGalleryView() }
+                        hairline
                         navRow(icon: "person.crop.rectangle.stack", title: "联网制卡", detail: "预设与历史对话") {
                             WebSearchView(mode: .card)
                         }

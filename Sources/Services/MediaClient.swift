@@ -287,7 +287,10 @@ enum MediaClient {
             if endpoint.kind == .image { try checkImageResponse(media, downloaded: true) }
         }
         try Task.checkCancellation()
-        return endpoint.kind == .image ? try imageData(media) : media
+        if endpoint.kind == .image, GalleryImageLoader.thumbnail(media, pixels: 64) == nil {
+            throw MediaFailure("收到 \(media.count) 字节，但无法解码为图片。请检查返回字段、文件完整性和图片格式。")
+        }
+        return media
     }
 
     static func download(_ request: URLRequest) async throws -> Data {
@@ -324,7 +327,7 @@ enum MediaClient {
         }
     }
 
-    // Keep the chat attachment and the character asset in the JPEG format used by the composer.
+    // Only explicit composer attachments need a bounded JPEG.
     static func imageData(_ bytes: Data) throws -> Data {
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                          kCGImageSourceCreateThumbnailWithTransform: true,

@@ -562,7 +562,7 @@ enum TavernFormatParser {
             }
         }
 
-        let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp"]
+        let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif"]
         var extraAssets: [(name: String, ext: String, type: String, data: Data)] = []
 
         for entry in entries {

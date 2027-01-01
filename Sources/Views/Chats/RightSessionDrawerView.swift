@@ -103,6 +103,7 @@ struct RightSessionDrawerView: View {
                     // Grouped translucent glass cards with clean section headers
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 14) {
+                            GalleryDrawerControls(session: session)
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("对话核心")
                                     .font(.caption.weight(.medium))
@@ -926,6 +927,7 @@ private struct SessionThemeOverrideSheet: View {
                             Toggle("列表样式（沉浸全宽排版）", isOn: $store.workspace.sessions[idx].useListStyle)
                         }
                         Toggle("显示背景", isOn: $store.workspace.sessions[idx].enableBackground)
+                        WallpaperControls(session: store.workspace.sessions[idx])
                     } header: {
                         Text("当前聊天样式")
                     } footer: {

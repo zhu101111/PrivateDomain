@@ -481,27 +481,63 @@ struct StudioGallery: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: TavernStore
     let cards: [CharacterCard]
+    let sessionID: UUID
+    let target: SceneTarget?
     let attach: (Data) -> Void
+    @State private var error: String?
+    @State private var preparing = false
+
     var body: some View {
+        let photos = store.workspace.gallery.sceneArt(for: cards.map(\.id))
         NavigationStack {
             List {
-                ForEach(cards) { card in
-                    Section(card.displayName) {
-                        ForEach(card.assets) { asset in
-                            if let url = store.storage.mediaURL(for: asset.localFileName), asset.localFileName == url.lastPathComponent {
-                                if ["mov","m4v","mp4"].contains(asset.ext.lowercased()) {
-                                    VideoPlayer(player: AVPlayer(url: url)).frame(height: 240)
-                                } else if let img = StudioItem.image(url, size: 960) {
-                                    Image(uiImage: img).resizable().scaledToFit()
-                                    Button("添加到输入框") {
-                                        if let data = img.jpegData(compressionQuality: 0.85) { attach(data); dismiss() }
-                                    }
-                                }
+                if photos.isEmpty {
+                    Text("暂无剧情图。在美图库中绑定当前角色并勾选「可作剧情图」即可。")
+                }
+                ForEach(photos) { photo in
+                    Section {
+                        GalleryImage(fileName: photo.fileName, pixels: 1080, fill: false)
+                            .frame(height: 250)
+                        Button("插入剧情下方（不发给模型）") {
+                            guard let target else { return }
+                            do {
+                                try store.insertScenePhoto(photo.id, in: sessionID, target: target)
+                                dismiss()
+                            } catch { self.error = error.localizedDescription }
+                        }.disabled(target == nil)
+                        Button("添加到输入框发送") {
+                            guard let url = store.storage.mediaURL(for: photo.fileName) else {
+                                error = "找不到原图。"
+                                return
                             }
+                            preparing = true
+                            Task {
+                                defer { preparing = false }
+                                do {
+                                    let data = try await GalleryMediaService.shared.attachment(at: url)
+                                    attach(data)
+                                    dismiss()
+                                } catch { self.error = error.localizedDescription }
+                            }
+                        }
+                    } header: {
+                        Text(cards.filter { photo.boundCharacterIds.contains($0.id) }.map(\.displayName).joined(separator: " · "))
+                    }
+                }
+                ForEach(cards) { card in
+                    ForEach(card.assets.filter(\.isVideo)) { asset in
+                        if let url = store.storage.mediaURL(for: asset.localFileName) {
+                            VideoPlayer(player: AVPlayer(url: url)).frame(height: 240)
                         }
                     }
                 }
-            }.navigationTitle("角色素材").toolbar { Button("关闭") { dismiss() } }
+            }
+            .disabled(preparing)
+            .navigationTitle("角色剧情图")
+            .toolbar { Button("关闭") { dismiss() } }
+            .alert("无法使用图片", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("知道了", role: .cancel) {}
+            } message: { Text(error ?? "") }
         }
     }
 }

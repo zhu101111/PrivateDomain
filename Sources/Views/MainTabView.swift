@@ -3,12 +3,14 @@ import SwiftUI
 enum MainFullScreenRoute: Identifiable {
     case apiConnections
     case characters
+    case beautyGallery
     case moreHub
 
     var id: String {
         switch self {
         case .apiConnections: return "api"
         case .characters: return "characters"
+        case .beautyGallery: return "gallery"
         case .moreHub: return "more"
         }
     }
@@ -246,6 +248,8 @@ struct MainTabView: View {
                 )
                 .preferredColorScheme(.dark)
 
+            case .beautyGallery:
+                BeautyGalleryView()
             case .moreHub:
                 MoreHubView(
                     onDismiss: { activeModalRoute = nil },
@@ -585,7 +589,19 @@ struct LeftDrawerView: View {
 
             Rectangle().fill(TavoPalette.dividerDark).frame(height: 0.6)
 
-            // Bottom 3 clean shortcuts
+            Button { onOpenRoute(.beautyGallery) } label: {
+                HStack {
+                    Label("美图库", systemImage: "photo.stack")
+                    Spacer()
+                    Text(store.workspace.gallery.summary).font(.caption).foregroundColor(TavoPalette.textSecondary)
+                    Image(systemName: "chevron.right").font(.caption)
+                }
+                .font(.subheadline.bold()).foregroundColor(TavoPalette.champagne)
+                .padding(.horizontal, 15).frame(minHeight: 44)
+                .liquidGlass(in: Capsule(), shadowRadius: 5)
+            }.padding(.horizontal, 12).padding(.top, 8)
+
+            // Bottom shortcuts
             HStack(spacing: 8) {
                 DrawerShortcut(icon: "cpu", title: "模型") {
                     onOpenRoute(.apiConnections)

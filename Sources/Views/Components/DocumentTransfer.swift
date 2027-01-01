@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct TavernFilePicker: UIViewControllerRepresentable {
     var allowsMultipleSelection: Bool = true
+    var contentTypes: [UTType] = [.item]
     var onPick: ([URL]) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -12,7 +13,7 @@ struct TavernFilePicker: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         // Use .item so custom extensions like .charx, .jsonl, .thm, .png, .json, .zip are always selectable on iOS 16
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
         picker.allowsMultipleSelection = allowsMultipleSelection
         picker.delegate = context.coordinator
         return picker

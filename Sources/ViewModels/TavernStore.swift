@@ -59,6 +59,7 @@ final class TavernStore: ObservableObject {
     @Published var lastEstimatedTokensBySession: [UUID: Int] = [:]
     @Published var lastHistoryCoverageBySession: [UUID: (included: Int, total: Int)] = [:]
     @Published var lastLoreCountBySession: [UUID: Int] = [:]
+    @Published var wallpaperAdvance = 0
     @Published var toast: ToastBanner?
     @Published var storageStats: StorageStats = StorageStats(workspaceBytes: 0, mediaBytes: 0, mediaFileCount: 0, dropFolderFileCount: 0)
     @Published var pendingFolderImportCount: Int = 0
@@ -94,8 +95,11 @@ final class TavernStore: ObservableObject {
                 }.value
                 guard let self else { return }
                 if let loaded { self.installWorkspace(loaded) }
+                let migrate = !self.workspace.gallery.migratedLegacyAssets
+                self.workspace.migrateGallery()
                 self.isLoaded = true
-                if loaded == nil { self.scheduleSave() }
+                if loaded == nil || migrate { self.scheduleSave() }
+                self.indexGallery()
                 self.refreshStorageStats()
                 self.refreshPendingFolderCount()
             } catch {
@@ -163,6 +167,7 @@ final class TavernStore: ObservableObject {
             try storage.installBackup(bundle, preserveOriginal: preserve)
         }.value
         installWorkspace(restored)
+        indexGallery()
         loadFailure = nil
         saveFailed = false
         needsSave = false
@@ -843,15 +848,11 @@ final class TavernStore: ObservableObject {
                     let ext = PNGChunkCodec.isPNG(avatarData) ? "png" : "jpg"
                     workspace.characters[existingIdx].avatarFileName = storage.saveMedia(avatarData, preferredExtension: ext)
                 }
-                if workspace.characters[existingIdx].assets.isEmpty && !parsed.extraAssets.isEmpty {
-                    var savedAssets: [CharacterAssetReference] = []
-                    for asset in parsed.extraAssets {
-                        if let savedName = storage.saveMedia(asset.data, preferredExtension: asset.ext) {
-                            savedAssets.append(CharacterAssetReference(type: asset.type, name: asset.name, ext: asset.ext, localFileName: savedName))
-                        }
-                    }
-                    workspace.characters[existingIdx].assets = savedAssets
-                }
+                let existing = workspace.characters[existingIdx]
+                let additions = saveCardAssets(parsed, existing: existing.assets)
+                workspace.characters[existingIdx].assets.append(contentsOf: additions)
+                workspace.gallery.register(additions, for: existing, deleted: false)
+                indexGallery()
                 if var embedded = parsed.embeddedLorebook {
                     embedded.isGlobalActive = false
                     if let oldLoreId = workspace.characters[existingIdx].embeddedLorebookId,
@@ -898,18 +899,9 @@ final class TavernStore: ObservableObject {
                 let ext = PNGChunkCodec.isPNG(avatarData) ? "png" : "jpg"
                 parsed.character.avatarFileName = storage.saveMedia(avatarData, preferredExtension: ext)
             }
-            var savedAssets: [CharacterAssetReference] = []
-            for asset in parsed.extraAssets {
-                if let savedName = storage.saveMedia(asset.data, preferredExtension: asset.ext) {
-                    savedAssets.append(CharacterAssetReference(
-                        type: asset.type,
-                        name: asset.name,
-                        ext: asset.ext,
-                        localFileName: savedName
-                    ))
-                }
-            }
-            parsed.character.assets = savedAssets
+            parsed.character.assets = saveCardAssets(parsed, existing: [])
+            workspace.gallery.register(parsed.character.assets, for: parsed.character, deleted: false)
+            indexGallery()
 
             var importExtras: [String] = []
             if var embedded = parsed.embeddedLorebook {
@@ -3035,6 +3027,7 @@ final class TavernStore: ObservableObject {
     func deleteCharacter(id: UUID) {
         if let idx = workspace.characters.firstIndex(where: { $0.id == id }) {
             let removed = workspace.characters.remove(at: idx)
+            workspace.gallery.detach(removed)
             workspace.deletedCharacters.insert(removed, at: 0)
             if workspace.deletedCharacters.count > 30 {
                 workspace.deletedCharacters = Array(workspace.deletedCharacters.prefix(30))

@@ -74,7 +74,7 @@ struct RestoreBackupButton: View {
                 }
             }
         } message: { backup in
-            let summary = "\(backup.workspace.characters.count) 个角色、\(backup.workspace.sessions.count) 个会话、\(backup.embeddedMediaBase64.count) 个媒体文件。"
+            let summary = "\(backup.workspace.characters.count) 个角色、\(backup.workspace.sessions.count) 个会话、\(backup.mediaCount) 个媒体文件。"
             let keys = backup.includesAPIKeys ? "含接口密钥。" : "未包含接口密钥，恢复后需要重新配置。"
             let impact = store.isLoaded ? "将替换当前数据并清空聊天草稿，建议先导出当前备份。" : "恢复前会在 Data 目录保留无法读取的原文件。"
             Text(summary + keys + "\n\n" + impact)

@@ -3,6 +3,7 @@ import SwiftUI
 struct BackupStorageView: View {
     @EnvironmentObject private var store: TavernStore
     @State private var includeAPIKeysInBackup: Bool = false
+    @State private var includeGalleryInBackup = false
     @State private var exporting = false
     @State private var exportFailure: String?
     @State private var exportURL: IdentifiableExportURL?
@@ -40,12 +41,22 @@ struct BackupStorageView: View {
                      ? "备份含明文密钥，请勿发送给他人。"
                      : "不包含密钥、自定义请求头及地址参数。恢复后请检查自定义接口路径。")
                     .font(.caption).foregroundColor(.secondary)
-                Text("备份不包含未发送的聊天草稿。缺失或超过 8 MB 的单个媒体文件不会打包。")
+                Toggle("备份中包含美图库", isOn: $includeGalleryInBackup)
+                let photos = store.workspace.gallery.items
+                let bytes = photos.reduce(Int64(0)) { $0 + ($1.fileSizeBytes ?? 0) }
+                let large = photos.filter { ($0.fileSizeBytes ?? 0) > 8 * 1024 * 1024 }.count
+                Text("美图库共 \(photos.count) 张 · \(String(format: "%.1f", Double(bytes) / 1048576)) MB，超过 8 MB 的原图 \(large) 张。")
+                    .font(.caption.monospacedDigit()).foregroundColor(TavoPalette.champagne)
+                Text(includeGalleryInBackup
+                     ? "将写入美图库和原图，超过 8 MB 也会打包。请预留约 1.4 倍空间。"
+                     : "不含美图库记录和独立原图。头像、旧卡包、背景或消息使用的图片仍随相应内容备份。")
+                    .font(.caption).foregroundColor(.secondary)
+                Text("可从「文件 App › 我的 iPhone › 私人邻域 › 媒体资源」拷出原图。备份不含聊天草稿，非美图库媒体仍限每个 8 MB。")
                     .font(.caption).foregroundColor(.secondary)
                 if !store.workspace.mediaServices.endpoints.isEmpty {
                     Text(includeAPIKeysInBackup
                          ? "备份会包含语音和生图接口的地址、密钥、请求模板与角色音色，请妥善保管。"
-                         : "已排除语音和生图配置及角色音色，避免自定义参数中含有密钥。已保存的剧情素材仍会备份。")
+                         : "已排除语音和生图配置及角色音色，避免自定义参数中含有密钥。已插入消息的剧情图仍会备份。")
                         .font(.caption).foregroundColor(.secondary)
                 }
 
@@ -55,12 +66,9 @@ struct BackupStorageView: View {
                         defer { exporting = false }
                         do {
                             let url = try await Task.detached(priority: .userInitiated) {
-                                [service = store.storage, snapshot = store.workspace, keys = includeAPIKeysInBackup] in
-                                let data = try service.exportBackupData(workspace: snapshot, includeAPIKeys: keys)
-                                let formatter = DateFormatter()
-                                formatter.dateFormat = "yyyyMMdd_HHmmss_SSS"
-                                let name = "PrivateDomain_Backup_\(formatter.string(from: Date())).json"
-                                return try service.saveBackupToDedicatedFolder(data: data, fileName: name)
+                                [service = store.storage, snapshot = store.workspace, keys = includeAPIKeysInBackup,
+                                 gallery = includeGalleryInBackup] in
+                                try service.exportBackupFile(workspace: snapshot, includeAPIKeys: keys, includeGalleryInBackup: gallery)
                             }.value
                             exportURL = IdentifiableExportURL(url: url)
                         } catch { exportFailure = error.localizedDescription }

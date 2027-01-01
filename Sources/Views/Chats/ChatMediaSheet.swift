@@ -7,8 +7,8 @@ extension TavernStore {
               streamingMessageIDs[sessionID] != target.messageID else {
             throw MediaFailure("原消息已更改，请先保存到角色素材。")
         }
-        guard !data.isEmpty, data.count <= 8 * 1024 * 1024,
-              let name = storage.saveMedia(data, preferredExtension: "jpg") else {
+        guard !data.isEmpty,
+              let name = storage.saveMedia(data, preferredExtension: GalleryMediaService.fileExtension(data)) else {
             throw MediaFailure("插图保存失败，请检查可用空间。")
         }
         workspace.sessions[s].messages[m].sceneArt[String(target.candidate), default: []].insert(name, at: 0)
@@ -22,19 +22,23 @@ extension TavernStore {
         scheduleSave(immediately: true)
     }
 
-    func saveIllustration(_ jpeg: Data, for characterID: UUID) throws {
-        guard let index = workspace.characters.firstIndex(where: { $0.id == characterID }) else {
-            throw MediaFailure("找不到该角色，请重新选择。")
+    func saveIllustration(_ data: Data, for characterID: UUID, prompt: String = "") async throws {
+        guard character(for: characterID) != nil else { throw MediaFailure("找不到该角色，请重新选择。") }
+        await fillGalleryMetadata()
+        let hashes = Set(workspace.gallery.items.compactMap(\.contentHash))
+        guard var photo = try await GalleryMediaService.shared.save(data, compact: false, excluding: hashes, storage: storage) else {
+            throw MediaFailure("美图库已有此图。请在角色绑定页调整用途或绑定。")
         }
-        guard !jpeg.isEmpty, jpeg.count <= 8 * 1024 * 1024,
-              let file = storage.saveMedia(jpeg, preferredExtension: "jpg") else {
-            throw MediaFailure("图片保存失败，请检查可用空间。")
-        }
-        let asset = CharacterAssetReference(type: "image", name: "剧情插图", ext: "jpg", localFileName: file)
-        workspace.characters[index].assets.insert(asset, at: 0)
-        workspace.characters[index].updatedAt = Date()
+        guard character(for: characterID) != nil else { throw MediaFailure("找不到该角色，请重新选择。") }
+        photo.title = "剧情插图"
+        photo.note = prompt
+        photo.boundCharacterIds = [characterID]
+        photo.source = .generated
+        photo.useAsSceneArt = true
+        guard insertGalleryPhoto(photo) else { throw MediaFailure("美图库已有此图。") }
         scheduleSave(immediately: true)
     }
+
 }
 
 struct ChatMediaSheet: View {
@@ -51,6 +55,7 @@ struct ChatMediaSheet: View {
     @State private var editing: MediaEndpoint?
     @State private var savedTo: Set<UUID> = []
     @State private var inserted = false
+    @State private var saving = false
 
     init(sessionID: UUID, draft: MediaDraft, attach: ((Data) -> Void)?) {
         self.sessionID = sessionID
@@ -246,19 +251,31 @@ struct ChatMediaSheet: View {
                 characterPicker(card)
                 let saved = savedTo.contains(card.id)
                 Button {
-                    do {
-                        try store.saveIllustration(data, for: card.id)
-                        savedTo.insert(card.id)
-                        Haptics.selection()
-                    } catch { job.error = error.localizedDescription }
+                    saving = true
+                    Task {
+                        defer { saving = false }
+                        do {
+                            try await store.saveIllustration(data, for: card.id, prompt: job.imagePrompt)
+                            savedTo.insert(card.id)
+                            Haptics.selection()
+                        } catch { job.error = error.localizedDescription }
+                    }
                 } label: {
                     Label(saved ? "已存到「\(card.displayName)」的剧情素材" : "保存到角色剧情素材",
                           systemImage: saved ? "checkmark.circle.fill" : "photo.stack")
                 }
-                .disabled(saved)
+                .disabled(saved || saving)
             }
             if let attach {
-                Button { attach(data); dismiss() } label: {
+                Button {
+                    Task {
+                        do {
+                            let jpeg = try await Task.detached { try MediaClient.imageData(data) }.value
+                            attach(jpeg)
+                            dismiss()
+                        } catch { job.error = error.localizedDescription }
+                    }
+                } label: {
                     Label("作为待发图片添加到输入框", systemImage: "plus.bubble")
                 }
             }

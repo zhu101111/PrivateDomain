@@ -231,6 +231,7 @@ struct TavernWorkspaceData: Codable, Sendable {
     var localDrafts: [UUID: ChatDraft]?
     var studio = StudioNotebook()
     var mediaServices = MediaServices()
+    var gallery = BeautyGallery()
     var schemaVersion: Int
     var characters: [CharacterCard]
     var sessions: [ChatSession]
@@ -319,6 +320,7 @@ struct TavernWorkspaceData: Codable, Sendable {
             }
         }
         self.localDrafts = try c.decodeIfPresent([UUID: ChatDraft].self, forKey: .localDrafts)
+        self.gallery = try c.decodeIfPresent(BeautyGallery.self, forKey: .gallery) ?? BeautyGallery()
         self.studio = try c.decodeIfPresent(StudioNotebook.self, forKey: .studio) ?? StudioNotebook()
         self.mediaServices = try c.decodeIfPresent(MediaServices.self, forKey: .mediaServices) ?? MediaServices()
         self.characters = try c.decodeIfPresent([CharacterCard].self, forKey: .characters) ?? []
@@ -360,6 +362,12 @@ struct TavernBackupBundle: Codable, Sendable {
     var includesAPIKeys: Bool
     var workspace: TavernWorkspaceData
     var embeddedMediaBase64: [String: String]
+    var streamedMedia: BackupMediaIndex?
+    var mediaCount: Int { embeddedMediaBase64.count + (streamedMedia?.ranges.count ?? 0) }
+
+    private enum CodingKeys: String, CodingKey {
+        case format, appVersion, exportedAt, includesAPIKeys, workspace, embeddedMediaBase64
+    }
 
     init(
         format: String = "privatedomain_backup_v1",

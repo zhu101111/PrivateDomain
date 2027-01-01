@@ -1,0 +1,127 @@
+import CryptoKit
+import Foundation
+import ImageIO
+import UIKit
+import UniformTypeIdentifiers
+
+struct GalleryMetadata: Sendable {
+    let hash: String
+    let width: Int
+    let height: Int
+    let bytes: Int64
+    let ext: String
+
+    func apply(to photo: inout GalleryPhoto) {
+        photo.contentHash = hash
+        photo.pixelWidth = width
+        photo.pixelHeight = height
+        photo.fileSizeBytes = bytes
+    }
+}
+
+// Serialize expensive imports. A batch holds only file URLs, never an array of original images.
+actor GalleryMediaService {
+    static let shared = GalleryMediaService()
+
+    static func fileExtension(_ data: Data) -> String {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source) else { return "jpg" }
+        return UTType(type as String)?.preferredFilenameExtension ?? "jpg"
+    }
+
+    static func inspect(_ data: Data) throws -> GalleryMetadata {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options),
+              let type = CGImageSourceGetType(source), let uti = UTType(type as String), uti.conforms(to: .image),
+              let ext = uti.preferredFilenameExtension, StorageService.isMediaName(ext),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+              let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
+              min(w, h) > 0 else { throw MediaFailure("无法识别这张图片。") }
+        let rotated = (info[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
+        return GalleryMetadata(hash: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
+                               width: rotated ? h : w, height: rotated ? w : h, bytes: Int64(data.count), ext: ext)
+    }
+
+    func metadata(at url: URL) -> GalleryMetadata? {
+        autoreleasepool { try? Self.inspect(Data(contentsOf: url, options: .mappedIfSafe)) }
+    }
+
+    func stage(_ data: Data) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    func stage(_ image: UIImage) throws -> URL {
+        guard let data = image.pngData() else { throw MediaFailure("剪贴板图片无法读取。") }
+        return try stage(data)
+    }
+
+    func save(_ url: URL, compact: Bool, excluding: Set<String>, storage: StorageService) throws -> GalleryPhoto? {
+        try autoreleasepool {
+            let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+            return try save(bytes, compact: compact, excluding: excluding, storage: storage)
+        }
+    }
+
+    func save(_ data: Data, compact: Bool, excluding: Set<String>, storage: StorageService) throws -> GalleryPhoto? {
+        try autoreleasepool {
+            var metadata = try Self.inspect(data)
+            guard !excluding.contains(metadata.hash) else { return nil }
+            guard let image = GalleryImageLoader.thumbnail(data, pixels: compact ? 4096 : 64) else {
+                throw MediaFailure("无法读取图片内容。")
+            }
+            var bytes = data
+            if compact {
+                guard let jpeg = image.jpegData(compressionQuality: 0.91) else { throw MediaFailure("无法转换为 JPEG。") }
+                bytes = jpeg
+                metadata = try Self.inspect(bytes)
+                guard !excluding.contains(metadata.hash) else { return nil }
+            }
+            guard let name = storage.saveMedia(bytes, preferredExtension: metadata.ext) else {
+                throw MediaFailure("写入失败，请检查存储空间。")
+            }
+            var photo = GalleryPhoto(fileName: name)
+            metadata.apply(to: &photo)
+            return photo
+        }
+    }
+
+    func attachment(at url: URL) throws -> Data {
+        try autoreleasepool { try MediaClient.imageData(Data(contentsOf: url, options: .mappedIfSafe)) }
+    }
+}
+
+actor GalleryImageLoader {
+    static let shared = GalleryImageLoader()
+
+    static func thumbnail(_ data: Data, pixels: Int) -> UIImage? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options) else { return nil }
+        return thumbnail(source, pixels: pixels)
+    }
+
+    private static func thumbnail(_ source: CGImageSource, pixels: Int) -> UIImage? {
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, pixels)
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    func image(at url: URL, pixels: Int, cached: Bool = false) -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        let key = "\(url.path)#\(pixels)"
+        if cached, let existing = AvatarImageCache.shared.image(forKey: key) { return existing }
+        return autoreleasepool {
+            let options = [kCGImageSourceShouldCache: false] as CFDictionary
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+                  let image = Self.thumbnail(source, pixels: pixels) else { return nil }
+            if cached { AvatarImageCache.shared.setImage(image, forKey: key) }
+            return image
+        }
+    }
+}

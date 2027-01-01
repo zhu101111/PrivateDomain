@@ -275,13 +275,20 @@ final class MediaServiceTests: XCTestCase {
         XCTAssertNotNil(UIImage(data: data))
         let target = SceneTarget(msg)
         try store.addScene(data, sessionID: session.id, target: target)
-        try store.saveIllustration(data, for: card.id)
-        XCTAssertThrowsError(try store.saveIllustration(data, for: UUID()))
+        try await store.saveIllustration(data, for: card.id, prompt: "薄雾")
+        do {
+            try await store.saveIllustration(data, for: UUID())
+            XCTFail("A missing character must be rejected")
+        } catch { XCTAssertTrue(error is MediaFailure) }
+        XCTAssertTrue(store.workspace.characters[0].assets.isEmpty)
+        XCTAssertEqual(store.workspace.gallery.items.first?.note, "薄雾")
+        XCTAssertEqual(store.workspace.gallery.items.first?.useAsSceneArt, true)
+        XCTAssertEqual(store.workspace.gallery.items.first?.useAsWallpaper, false)
         let workspace = store.workspace
         let files = storage.collectReferencedMedia(in: workspace)
         XCTAssertEqual(files.count, 2)
         XCTAssertTrue(workspace.sessions[0].messages[0].imageFileNames.isEmpty)
-        let redacted = try storage.exportBackupData(workspace: workspace, includeAPIKeys: false)
+        let redacted = try storage.exportBackupData(workspace: workspace, includeAPIKeys: false, includeGalleryInBackup: true)
         let text = String(decoding: redacted, as: UTF8.self)
         XCTAssertFalse(text.contains(service.key))
         XCTAssertFalse(text.contains("fixture-header"))

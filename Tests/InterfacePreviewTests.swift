@@ -203,5 +203,32 @@ final class InterfacePreviewTests: XCTestCase {
         store.workspace.sessions[groupIndex].deviceTimeEnabled = true
         try await capture("group-clock", RightSessionDrawerView(sessionId: group.id, onCloseDrawer: {},
             onJumpToMessage: { _ in }).frame(width: width).background(TavoPalette.drawerDark.ignoresSafeArea()))
+
+        let cards = store.workspace.characters
+        let tag = GalleryCategory(name: "雾港夜景")
+        store.workspace.gallery.categories = [tag]
+        for (i, asset) in ["Wanqing", "Chenzhou", "MistHarbor"].enumerated() {
+            let data = try XCTUnwrap(UIImage(named: asset)?.pngData())
+            let name = try XCTUnwrap(store.storage.saveMedia(data))
+            var photo = GalleryPhoto(fileName: name)
+            try GalleryMediaService.inspect(data).apply(to: &photo)
+            photo.boundCharacterIds = i == 0 ? [cards[0].id] : i == 1 ? [] : Array(cards.prefix(2).map(\.id))
+            photo.formerCharacterNames = i == 1 ? [cards[1].displayName] : []
+            photo.isFavorite = i == 0
+            photo.useAsSceneArt = i == 2
+            photo.useAsWallpaper = i != 1
+            photo.categoryIds = [tag.id]
+            store.workspace.gallery.items.append(photo)
+        }
+        store.workspace.gallery.wallpaper.enabled = true
+        try await capture("gallery-detail", NavigationStack {
+            CharacterDetailView(characterId: cards[0].id, onStartSession: { _ in })
+        })
+        try await capture("gallery-library", CharacterLibraryView(onDismiss: {}, onStartSession: { _ in }))
+        try await capture("gallery", BeautyGalleryView())
+        try await capture("gallery-bindings", BeautyGalleryView(bindings: true))
+        try await capture("gallery-viewer", FullscreenImageGalleryView(selection: GallerySelection(photos: store.workspace.gallery.items)))
+        try await capture("gallery-drawer", RightSessionDrawerView(sessionId: group.id, onCloseDrawer: {},
+            onJumpToMessage: { _ in }).frame(width: width).background(TavoPalette.drawerDark.ignoresSafeArea()))
     }
 }

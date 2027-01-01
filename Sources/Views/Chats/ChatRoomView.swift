@@ -50,7 +50,7 @@ struct ChatRoomView: View {
                 let fontScale = CGFloat(max(70, min(160, session.fontScalePercent))) / 100.0
 
                 ZStack {
-                    backgroundLayer(theme: theme, enableBackground: session.enableBackground)
+                    backgroundLayer(theme: theme, enableBackground: session.enableBackground, characters: groupChars.map(\.id))
 
                     VStack(spacing: 0) {
                         minimalTopBar(session: session, theme: theme, isGroup: isGroup)
@@ -318,11 +318,10 @@ struct ChatRoomView: View {
                 }
                 .environment(\.colorScheme, theme.canvasIsLight ? .light : .dark)
                 .task(id: theme.backgroundImageFileName) {
-                    if let name = theme.backgroundImageFileName,
-                       let data = store.storage.loadMediaData(fileName: name) {
-                        bgImage = UIImage(data: data)
-                    } else {
-                        bgImage = nil
+                    bgImage = nil
+                    if let url = store.storage.mediaURL(for: theme.backgroundImageFileName) {
+                        let image = await GalleryImageLoader.shared.image(at: url, pixels: 2560)
+                        if !Task.isCancelled { bgImage = image }
                     }
                 }
                 .sheet(item: $editingMessage) { target in
@@ -455,7 +454,7 @@ struct ChatRoomView: View {
         .accessibilityLabel(label)
     }
 
-    private func backgroundLayer(theme: ChatTheme, enableBackground: Bool) -> some View {
+    private func backgroundLayer(theme: ChatTheme, enableBackground: Bool, characters: [UUID]) -> some View {
         // Bound aspect-fill to the viewport so wide wallpapers cannot push controls offscreen.
         LinearGradient(colors: [Color(hex: theme.backgroundHex), Color(hex: theme.backgroundSecondaryHex)],
                        startPoint: .top, endPoint: .bottom)
@@ -466,6 +465,12 @@ struct ChatRoomView: View {
                 } else if enableBackground && theme.showsHarbor {
                     Image("MistHarbor").resizable().scaledToFill()
                         .overlay(Color(hex: "#051221").opacity(theme.backgroundDimOpacity))
+                }
+            }
+            .overlay {
+                if enableBackground && store.workspace.gallery.wallpaper.enabled {
+                    GalleryWallpaperView(characterIDs: characters, themeDim: theme.backgroundDimOpacity)
+                        .id(sessionId)
                 }
             }
             .clipped()
@@ -720,7 +725,8 @@ private struct ChatFloatingComposerView: View {
     @State private var showStudioGallery = false
     private var studioCards: [CharacterCard] {
         guard let session = store.workspace.sessions.first(where: { $0.id == sessionId }) else { return [] }
-        return store.characters(for: session).filter { !$0.assets.isEmpty }
+        let ids = Set(store.workspace.gallery.items.filter(\.useAsSceneArt).flatMap(\.boundCharacterIds))
+        return store.characters(for: session).filter { ids.contains($0.id) || $0.assets.contains(where: \.isVideo) }
     }
     @State private var showingPhotoPicker: Bool = false
     @State private var showingQuickPhrases: Bool = false
@@ -797,10 +803,8 @@ private struct ChatFloatingComposerView: View {
                         } label: {
                             Label("生成剧情插图", systemImage: "photo.artframe")
                         }
-                        if !studioCards.isEmpty {
-                            Button { showStudioGallery = true } label: {
-                                Label("角色剧情素材", systemImage: "photo.stack")
-                            }
+                        Button { showStudioGallery = true } label: {
+                            Label("角色剧情图", systemImage: "photo.stack")
                         }
                         Button {
                             showingPhotoPicker = true
@@ -932,7 +936,7 @@ private struct ChatFloatingComposerView: View {
             })
         }
         .sheet(isPresented: $showStudioGallery) {
-            StudioGallery(cards: studioCards) { data in attach([data]) }
+            StudioGallery(cards: studioCards, sessionID: sessionId, target: sceneDraft().target) { data in attach([data]) }
         }
         .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItems, maxSelectionCount: 3, matching: .images)
         .onChange(of: selectedPhotoItems) { items in

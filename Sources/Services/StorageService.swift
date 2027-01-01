@@ -188,6 +188,7 @@ final class StorageService: @unchecked Sendable {
         ensureDedicatedFolderStructure()
         let cleanExt = preferredExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let ext = cleanExt.isEmpty ? "png" : cleanExt
+        guard Self.isMediaName(ext) else { return nil }
         let fileName = "\(UUID().uuidString).\(ext)"
         let targetURL = mediaDirectory.appendingPathComponent(fileName)
         do {
@@ -260,7 +261,7 @@ final class StorageService: @unchecked Sendable {
         return removed
     }
 
-    func exportBackupData(workspace: TavernWorkspaceData, includeAPIKeys: Bool) throws -> Data {
+    func backupWorkspace(_ workspace: TavernWorkspaceData, includeAPIKeys: Bool, includeGalleryInBackup: Bool) -> TavernWorkspaceData {
         var sanitized = workspace
         sanitized.localDrafts = nil
         if !includeAPIKeys {
@@ -288,25 +289,11 @@ final class StorageService: @unchecked Sendable {
             }
         }
 
-        let referenced = collectReferencedMedia(in: sanitized)
-        var mediaMap: [String: String] = [:]
-        for name in referenced {
-            if let data = loadMediaData(fileName: name), data.count <= 8 * 1024 * 1024 {
-                mediaMap[name] = data.base64EncodedString()
-            }
+        if !includeGalleryInBackup {
+            // Shared avatars, old card assets, theme and message files still have their own references.
+            sanitized.gallery = BeautyGallery(migratedLegacyAssets: workspace.gallery.migratedLegacyAssets)
         }
-
-        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
-        let bundle = TavernBackupBundle(
-            appVersion: appVer,
-            includesAPIKeys: includeAPIKeys,
-            workspace: sanitized,
-            embeddedMediaBase64: mediaMap
-        )
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted]
-        return try encoder.encode(bundle)
+        return sanitized
     }
 
     /// Saves a backup copy directly into the visible "私人邻域/备份/" folder and returns its URL.
@@ -339,7 +326,7 @@ final class StorageService: @unchecked Sendable {
     }
 
     func collectReferencedMedia(in workspace: TavernWorkspaceData) -> Set<String> {
-        var set = Set<String>()
+        var set = Set(workspace.gallery.items.map(\.fileName))
         for card in workspace.characters + workspace.deletedCharacters {
             if let a = card.avatarFileName { set.insert(a) }
             for asset in card.assets where !asset.localFileName.isEmpty {

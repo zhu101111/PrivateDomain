@@ -1,0 +1,217 @@
+import SwiftUI
+
+struct GallerySelection: Identifiable {
+    let id = UUID()
+    let photos: [GalleryPhoto]
+    var index = 0
+}
+
+struct GalleryImage: View {
+    @EnvironmentObject private var store: TavernStore
+    var fileName = ""
+    var url: URL?
+    var pixels = 560
+    var fill = true
+    @State private var image: UIImage?
+    @State private var missing = false
+
+    var body: some View {
+        Color.clear.overlay {
+            if let image {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+            } else if missing {
+                Image(systemName: "photo").foregroundColor(TavoPalette.textTertiary)
+            } else {
+                ProgressView().tint(TavoPalette.champagne)
+            }
+        }
+        .background(TavoPalette.cardDark)
+        .clipped()
+        .task(id: url?.path ?? fileName) {
+            image = nil
+            missing = false
+            guard let path = url ?? store.storage.mediaURL(for: fileName) else { missing = true; return }
+            let result = await GalleryImageLoader.shared.image(at: path, pixels: pixels, cached: pixels <= 640)
+            guard !Task.isCancelled else { return }
+            image = result
+            missing = result == nil
+        }
+        .onDisappear { image = nil }
+    }
+}
+
+struct PhotoTile: View {
+    let photo: GalleryPhoto
+    var fixedAspect: CGFloat?
+
+    var body: some View {
+        GalleryImage(fileName: photo.fileName)
+            .aspectRatio(fixedAspect ?? photo.aspect, contentMode: .fit)
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 4) {
+                    if photo.isFavorite { Image(systemName: "heart.fill").foregroundColor(.pink) }
+                    if photo.useAsSceneArt { Text("剧") }
+                    if photo.useAsWallpaper { Text("壁") }
+                    if !photo.resolutionLabel.isEmpty { Text(photo.resolutionLabel) }
+                }
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(.white).lineLimit(1).minimumScaleFactor(0.72)
+                .padding(.horizontal, 7).padding(.vertical, 4)
+                .background(Color.black.opacity(0.58), in: Capsule())
+                .opacity(photo.isFavorite || photo.useAsSceneArt || photo.useAsWallpaper || !photo.resolutionLabel.isEmpty ? 1 : 0)
+                .padding(7)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(TavoPalette.hairline))
+    }
+}
+
+struct GalleryChip: View {
+    let title: String
+    var active = false
+    var icon: String?
+    var card: CharacterCard?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let card { AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 23) }
+                if let icon { Image(systemName: icon) }
+                Text(title).lineLimit(1)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.textPrimary)
+            .padding(.horizontal, 11).frame(height: 34)
+            .background { if active { Capsule().fill(TavoPalette.primaryGradient) } }
+            .liquidGlass(in: Capsule(), shadowRadius: 3)
+            .frame(minHeight: 42)
+        }.buttonStyle(ScalePressButtonStyle())
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+struct GalleryStrip<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 7) { content() }.padding(.horizontal, 16)
+        }.frame(height: 44)
+    }
+}
+
+struct GalleryEditor: View {
+    @EnvironmentObject private var store: TavernStore
+    @Environment(\.dismiss) private var dismiss
+    let photos: [GalleryPhoto]
+    @State private var characters: [UUID: Bool] = [:]
+    @State private var categories: [UUID: Bool] = [:]
+    @State private var scene: Bool?
+    @State private var wallpaper: Bool?
+    @State private var title = ""
+    @State private var note = ""
+    @State private var categoryName = ""
+
+    private func choice(_ name: String, value: Bool?, card: CharacterCard? = nil, change: @escaping (Bool) -> Void) -> some View {
+        Button { change(value != true) } label: {
+            HStack {
+                if let card { AvatarView(fileName: card.displayPortrait, fallbackTitle: name, size: 32) }
+                Text(name).foregroundColor(TavoPalette.textPrimary)
+                Spacer()
+                if value == nil { Text("部分").font(.caption) }
+                Image(systemName: value == nil ? "minus.square.fill" : value == true ? "checkmark.square.fill" : "square")
+            }.contentShape(Rectangle())
+        }
+    }
+
+    private func common(_ matches: (GalleryPhoto) -> Bool) -> Bool? {
+        let count = photos.filter(matches).count
+        if count == 0 { return false }
+        return count == photos.count ? true : nil
+    }
+
+    private func save() {
+        store.editPhotos(Set(photos.map(\.id))) { item in
+            if photos.count == 1 { item.title = title; item.note = note }
+            if let scene { item.useAsSceneArt = scene }
+            if let wallpaper { item.useAsWallpaper = wallpaper }
+            for (id, selected) in characters {
+                item.boundCharacterIds.removeAll { $0 == id }
+                if selected { item.boundCharacterIds.append(id) }
+            }
+            for (id, selected) in categories {
+                item.categoryIds.removeAll { $0 == id }
+                if selected { item.categoryIds.append(id) }
+            }
+        }
+        dismiss()
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("绑定角色 · 可多选") {
+                    if store.workspace.characters.isEmpty { Text("角色库为空，可先保留未绑定状态。") }
+                    ForEach(store.workspace.characters) { card in
+                        choice(card.displayName, value: characters[card.id] ?? common { $0.boundCharacterIds.contains(card.id) },
+                               card: card) { characters[card.id] = $0 }
+                    }
+                    Button("全部解绑", role: .destructive) {
+                        for card in store.workspace.characters { characters[card.id] = false }
+                    }
+                }
+                Section("图片用途") {
+                    choice("可作剧情图", value: scene ?? common { $0.useAsSceneArt }) { scene = $0 }
+                    choice("加入壁纸轮播", value: wallpaper ?? common { $0.useAsWallpaper }) { wallpaper = $0 }
+                }
+                Section("分类") {
+                    ForEach(store.workspace.gallery.categories) { category in
+                        choice(category.name, value: categories[category.id] ?? common { $0.categoryIds.contains(category.id) }) {
+                            categories[category.id] = $0
+                        }
+                    }
+                    HStack {
+                        TextField("新分类", text: $categoryName)
+                        Button("新建") {
+                            if let id = store.saveCategory(categoryName) { categories[id] = true; categoryName = "" }
+                        }
+                    }
+                }
+                if photos.count == 1 {
+                    Section("图片信息") {
+                        TextField("标题", text: $title)
+                        TextField("备注", text: $note, axis: .vertical).lineLimit(2...8)
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden).background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
+            .navigationTitle(photos.count == 1 ? "绑定与编辑" : "批量整理 \(photos.count) 张")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存", action: save) }
+            }
+            .onAppear { title = photos.first?.title ?? ""; note = photos.first?.note ?? "" }
+        }
+        .preferredColorScheme(.dark).tint(TavoPalette.champagne)
+        .presentationDetents([.medium, .large])
+    }
+}
+
+extension TavernStore {
+    @discardableResult
+    func saveCategory(_ value: String, replacing id: UUID? = nil) -> UUID? {
+        let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        if let existing = workspace.gallery.categories.first(where: { $0.name == name }) { return existing.id }
+        let result = id ?? UUID()
+        if let i = workspace.gallery.categories.firstIndex(where: { $0.id == result }) {
+            workspace.gallery.categories[i].name = name
+        } else {
+            let order = (workspace.gallery.categories.map(\.sortOrder).max() ?? -1) + 1
+            workspace.gallery.categories.append(GalleryCategory(id: result, name: name, sortOrder: order))
+        }
+        scheduleSave()
+        return result
+    }
+}
