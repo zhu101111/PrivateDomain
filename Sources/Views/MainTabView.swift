@@ -262,17 +262,17 @@ struct MainTabView: View {
             }
         }
         .sheet(isPresented: $showingNewChatPicker) {
-            DrawerPickCharacterSheet { card, start in
-                _ = store.createSession(for: card, start: start)
+            DrawerPickCharacterSheet { card, start, slot in
+                _ = store.createSession(for: card, start: start, versionId: slot)
             }
             .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showingGroupCreator) {
-            DrawerCreateGroupSheet { title, cards, initialPresentIds, start in
+            DrawerCreateGroupSheet { title, cards, initialPresentIds, start, locks in
                 _ = store.createGroupSession(
                     title: title,
                     characters: cards,
-                    initiallyPresentCharacterIds: initialPresentIds, start: start
+                    initiallyPresentCharacterIds: initialPresentIds, start: start, lockedVersionIds: locks
                 )
             }
             .preferredColorScheme(.dark)
@@ -502,7 +502,7 @@ struct LeftDrawerView: View {
                     } else {
                         ForEach(rooms) { session in
                             let isCurrent = store.currentActiveSessionId == session.id
-                            let primaryChar = store.character(for: session.primaryCharacterId)
+                            let primaryChar = store.resolvedCharacter(id: session.primaryCharacterId, in: session)
                             HStack(spacing: 0) {
                                 Button {
                                     onSelectSession(session.id)
@@ -625,15 +625,18 @@ private struct DrawerPickCharacterSheet: View {
     @EnvironmentObject private var store: TavernStore
     @Environment(\.dismiss) private var dismiss
     @State private var pendingLaunch: ChatLaunch?
-    let onSelect: (CharacterCard, ChatStart) -> Void
+    @State private var selectedVersionIds: [UUID: UUID] = [:]
+    let onSelect: (CharacterCard, ChatStart, UUID) -> Void
 
     var body: some View {
         NavigationStack {
-            List(store.workspace.characters) { card in
+            List(store.workspace.characters) { root in
+                let slot = selectedVersionIds[root.id] ?? root.activeSlotID
+                let card = root.previewCard(slot)
                 Button {
                     pendingLaunch = ChatLaunch { start in
                         dismiss()
-                        onSelect(card, start)
+                        onSelect(root, start, slot)
                     }
                 } label: {
                     HStack(spacing: 12) {
@@ -647,7 +650,7 @@ private struct DrawerPickCharacterSheet: View {
                                 .foregroundColor(TavoPalette.textSecondary)
                                 .lineLimit(2)
                             let loreCount = card.allBoundLorebookIds.count
-                            let regexCount = store.regexScripts(ownedBy: card.id).count
+                            let regexCount = store.regexScripts(ownedBy: card.id, versionId: slot).count
                             if loreCount > 0 || regexCount > 0 {
                                 Text("自动绑定：\(loreCount > 0 ? "\(loreCount) 本世界书" : "")\(loreCount > 0 && regexCount > 0 ? " · " : "")\(regexCount > 0 ? "\(regexCount) 条专属正则" : "")")
                                     .font(.caption2.weight(.medium))
@@ -655,7 +658,8 @@ private struct DrawerPickCharacterSheet: View {
                             }
                         }
                     }
-                }
+                }.buttonStyle(.plain)
+                if root.slotCount > 1 { VersionChoiceMenu(root: root, selections: $selectedVersionIds, group: false) }
             }
             .chatLaunchSheet($pendingLaunch)
             .navigationTitle("选择角色开聊")
@@ -669,7 +673,7 @@ private struct DrawerPickCharacterSheet: View {
     }
 }
 
-private struct DrawerCreateGroupSheet: View {
+struct DrawerCreateGroupSheet: View {
     @EnvironmentObject private var store: TavernStore
     @Environment(\.dismiss) private var dismiss
 
@@ -677,7 +681,65 @@ private struct DrawerCreateGroupSheet: View {
     @State private var selectedIds: Set<UUID> = []
     @State private var offStageIds: Set<UUID> = []
     @State private var pendingLaunch: ChatLaunch?
-    let onCreate: (String, [CharacterCard], Set<UUID>, ChatStart) -> Void
+    @State private var selectedVersionIds: [UUID: UUID] = [:]
+    let onCreate: (String, [CharacterCard], Set<UUID>, ChatStart, [String: UUID]) -> Void
+
+    init(initialSelections: [UUID: UUID] = [:],
+         onCreate: @escaping (String, [CharacterCard], Set<UUID>, ChatStart, [String: UUID]) -> Void) {
+        _selectedIds = State(initialValue: Set(initialSelections.keys))
+        _selectedVersionIds = State(initialValue: initialSelections)
+        self.onCreate = onCreate
+    }
+
+    private func groupRow(_ root: CharacterCard) -> some View {
+        let selected = selectedIds.contains(root.id)
+        let offstage = offStageIds.contains(root.id)
+        let slot = selectedVersionIds[root.id] ?? root.activeSlotID
+        let card = root.previewCard(slot)
+        let regexCount = store.regexScripts(ownedBy: root.id, versionId: slot).count
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    if selected {
+                        selectedIds.remove(root.id)
+                        offStageIds.remove(root.id)
+                        selectedVersionIds[root.id] = nil
+                    } else {
+                        selectedIds.insert(root.id)
+                        selectedVersionIds[root.id] = root.activeSlotID
+                    }
+                    Haptics.selection()
+                } label: {
+                    HStack(spacing: 10) {
+                        AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 40, shape: .circle)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(card.displayName).foregroundColor(TavoPalette.textPrimary)
+                            Text("\(card.allBoundLorebookIds.count) 本世界书 · \(regexCount) 条专属正则")
+                                .font(.caption2).foregroundColor(TavoPalette.plumMuted)
+                        }
+                        Spacer()
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .foregroundColor(selected ? TavoPalette.champagne : TavoPalette.textTertiary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+            if selected {
+                HStack {
+                    if root.slotCount > 1 { VersionChoiceMenu(root: root, selections: $selectedVersionIds) }
+                    Spacer()
+                    Button {
+                        if offstage { offStageIds.remove(root.id) } else { offStageIds.insert(root.id) }
+                        Haptics.selection()
+                    } label: {
+                        Text(offstage ? "初始场外" : "初始在场").font(.caption2.bold())
+                            .foregroundColor(offstage ? TavoPalette.textSecondary : TavoPalette.champagneInk)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(offstage ? Color.white.opacity(0.08) : TavoPalette.champagne, in: Capsule())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -698,74 +760,13 @@ private struct DrawerCreateGroupSheet: View {
                         }
                     }
 
-                    ForEach(store.workspace.characters) { card in
-                        let isSelected = selectedIds.contains(card.id)
-                        let isOffStage = offStageIds.contains(card.id)
-                        let loreCount = card.allBoundLorebookIds.count
-                        let regexCount = store.regexScripts(ownedBy: card.id).count
-                        HStack(spacing: 12) {
-                            Button {
-                                if isSelected {
-                                    selectedIds.remove(card.id)
-                                    offStageIds.remove(card.id)
-                                } else {
-                                    selectedIds.insert(card.id)
-                                }
-                                Haptics.selection()
-                            } label: {
-                                HStack(spacing: 12) {
-                                    AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 38, shape: .circle)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(card.displayName)
-                                            .foregroundColor(TavoPalette.textPrimary)
-                                        if loreCount > 0 || regexCount > 0 {
-                                            Text("自动绑定并隔离：\(loreCount) 本世界书 · \(regexCount) 条正则")
-                                                .font(.caption2)
-                                                .foregroundColor(TavoPalette.champagne)
-                                        }
-                                    }
-                                    Spacer()
-                                }
-                            }
-                            .buttonStyle(.plain)
-
-                            if isSelected {
-                                Button {
-                                    if isOffStage {
-                                        offStageIds.remove(card.id)
-                                    } else {
-                                        offStageIds.insert(card.id)
-                                    }
-                                    Haptics.selection()
-                                } label: {
-                                    Text(isOffStage ? "初始场外" : "初始在场")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundColor(isOffStage ? TavoPalette.textSecondary : TavoPalette.champagneInk)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 4)
-                                        .background(isOffStage ? Color.white.opacity(0.08) : TavoPalette.champagne)
-                                        .clipShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .foregroundColor(isSelected ? TavoPalette.champagne : TavoPalette.textTertiary)
-                                .onTapGesture {
-                                    if isSelected {
-                                        selectedIds.remove(card.id)
-                                        offStageIds.remove(card.id)
-                                    } else {
-                                        selectedIds.insert(card.id)
-                                    }
-                                    Haptics.selection()
-                                }
-                        }
+                    ForEach(store.workspace.characters) { root in
+                        groupRow(root)
                     }
                 } header: {
                     Text("选择参与角色与开场在场状态（至少 2 位）")
                 } footer: {
-                    Text("标记为「初始场外」的角色不会听见开场白及入场前的全部对话；各角色绑定的专属世界书与正则将按发言角色严格隔离。")
+                    Text("初始场外的角色不会听见入场前的对话，专属世界书和正则按发言角色隔离。\n此处切换版本仅对本群生效，不会修改角色库的全局生效版本。")
                 }
             }
             .navigationTitle("新建多角色群聊")
@@ -780,7 +781,8 @@ private struct DrawerCreateGroupSheet: View {
                         let initialPresent = selectedIds.subtracting(offStageIds)
                         pendingLaunch = ChatLaunch { start in
                             dismiss()
-                            onCreate(groupTitle, chosen, initialPresent, start)
+                            let locks = Dictionary(uniqueKeysWithValues: chosen.map { ($0.id.uuidString, selectedVersionIds[$0.id] ?? $0.activeSlotID) })
+                            onCreate(groupTitle, chosen, initialPresent, start, locks)
                         }
                     }
                     .disabled(selectedIds.count < 2)

@@ -328,6 +328,7 @@ final class StorageService: @unchecked Sendable {
     func collectReferencedMedia(in workspace: TavernWorkspaceData) -> Set<String> {
         var set = Set(workspace.gallery.items.map(\.fileName))
         for card in workspace.characters + workspace.deletedCharacters {
+            set.formUnion(card.versionMedia)
             if let a = card.avatarFileName { set.insert(a) }
             for asset in card.assets where !asset.localFileName.isEmpty {
                 set.insert(asset.localFileName)

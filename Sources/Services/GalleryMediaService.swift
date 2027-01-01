@@ -10,8 +10,13 @@ struct GalleryMetadata: Sendable {
     let height: Int
     let bytes: Int64
     let ext: String
+    let hasEmbeddedCard: Bool
+    let embeddedCardName: String?
 
     func apply(to photo: inout GalleryPhoto) {
+        photo.hasEmbeddedCard = hasEmbeddedCard
+        photo.embeddedCardName = embeddedCardName
+        photo.needsEmbeddedScan = nil
         photo.contentHash = hash
         photo.pixelWidth = width
         photo.pixelHeight = height
@@ -38,8 +43,23 @@ actor GalleryMediaService {
               let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
               min(w, h) > 0 else { throw MediaFailure("无法识别这张图片。") }
         let rotated = (info[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
+        var name: String?
+        let embedded = PNGChunkCodec.hasCharacterKeyword(data)
+        if embedded, let payload = try? PNGChunkCodec.extractCharacterJSON(from: data),
+           let json = try? JSONSerialization.jsonObject(with: payload.jsonData) as? [String: Any] {
+            name = (json["data"] as? [String: Any])?["name"] as? String ?? json["name"] as? String
+        }
         return GalleryMetadata(hash: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-                               width: rotated ? h : w, height: rotated ? w : h, bytes: Int64(data.count), ext: ext)
+                               width: rotated ? h : w, height: rotated ? w : h, bytes: Int64(data.count), ext: ext,
+                               hasEmbeddedCard: embedded, embeddedCardName: name)
+    }
+
+    func readCard(at url: URL) throws -> ParsedCharacterImport {
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        guard PNGChunkCodec.isPNG(data),
+              case .character(let card) = try TavernFormatParser.parseFile(data: data, fileName: url.lastPathComponent)
+        else { throw MediaFailure("这张图没有可用的角色卡。") }
+        return card
     }
 
     func animation(at url: URL) -> GalleryAnimation? { GalleryAnimation(url) }
@@ -70,11 +90,12 @@ actor GalleryMediaService {
         try autoreleasepool {
             var metadata = try Self.inspect(data)
             guard !excluding.contains(metadata.hash) else { return nil }
-            guard let image = GalleryImageLoader.thumbnail(data, pixels: compact ? 4096 : 64) else {
+            let transcode = compact && !metadata.hasEmbeddedCard
+            guard let image = GalleryImageLoader.thumbnail(data, pixels: transcode ? 4096 : 64) else {
                 throw MediaFailure("无法读取图片内容。")
             }
             var bytes = data
-            if compact {
+            if transcode {
                 guard let jpeg = image.jpegData(compressionQuality: 0.91) else { throw MediaFailure("无法转换为 JPEG。") }
                 bytes = jpeg
                 metadata = try Self.inspect(bytes)

@@ -7,6 +7,10 @@ private struct PendingPhoto: Identifiable {
     let url: URL
     var scene: Bool
     var wallpaper: Bool
+    let info: GalleryMetadata
+    var mount: Bool
+    var activate = false
+    var label = ""
 }
 
 struct GalleryImportView: View {
@@ -27,7 +31,10 @@ struct GalleryImportView: View {
     @State private var summary: String?
     @State private var newName = ""
 
-    init(characterID: UUID? = nil, categoryID: UUID? = nil) {
+    private let mounting: Bool
+
+    init(characterID: UUID? = nil, categoryID: UUID? = nil, mounting: Bool = false) {
+        self.mounting = mounting
         _characters = State(initialValue: Set([characterID].compactMap { $0 }))
         _categories = State(initialValue: Set([categoryID].compactMap { $0 }))
     }
@@ -49,6 +56,10 @@ struct GalleryImportView: View {
                                 Text("保留原图").tag(false)
                                 Text("4K 省空间").tag(true)
                             }.pickerStyle(.segmented)
+                            if items.contains(where: { $0.info.hasEmbeddedCard }) {
+                                Label("含角色卡的 PNG 始终保留原图。请先选择要挂载的角色。", systemImage: "lock.fill")
+                                    .font(.caption).foregroundColor(TavoPalette.lamplight)
+                            }
                             Text(compact ? "转为最长边 4096 像素的高质量 JPEG，动图只留首帧，透明效果会丢失。" : "保留原文件、透明通道和动图。预览使用缩略图。")
                                 .font(.caption).foregroundColor(TavoPalette.textSecondary)
                             Toggle("可作剧情图", isOn: $scene)
@@ -92,13 +103,18 @@ struct GalleryImportView: View {
                         total = items.count
                         writing = true
                         Task { await save() }
-                    }.disabled(total > 0 || items.isEmpty)
+                    }.disabled(total > 0 || items.isEmpty || (characters.isEmpty && items.contains { $0.mount }))
                 }
             }
             .sheet(isPresented: $files) {
                 TavernFilePicker(contentTypes: [.image]) { urls in
                     files = false
-                    for url in urls { append(url) }
+                    total = urls.count
+                    Task {
+                        for url in urls { await append(url); progress += 1 }
+                        total = 0
+                        progress = 0
+                    }
                 }
             }
             .alert("导入完成", isPresented: Binding(get: { summary != nil }, set: { _ in }), presenting: summary) { _ in
@@ -135,9 +151,9 @@ struct GalleryImportView: View {
                     do {
                         if let type = board.types.first(where: { UTType($0)?.conforms(to: .image) == true }),
                            let bytes = board.data(forPasteboardType: type) {
-                            append(try await GalleryMediaService.shared.stage(bytes))
+                            await append(try await GalleryMediaService.shared.stage(bytes))
                         } else if let image = board.image {
-                            append(try await GalleryMediaService.shared.stage(image))
+                            await append(try await GalleryMediaService.shared.stage(image))
                         } else { failed += 1 }
                     } catch { failed += 1 }
                 }
@@ -152,7 +168,7 @@ struct GalleryImportView: View {
                 for item in picked {
                     do {
                         if let data = try await item.loadTransferable(type: Data.self) {
-                            append(try await GalleryMediaService.shared.stage(data))
+                            await append(try await GalleryMediaService.shared.stage(data))
                         } else { failed += 1 }
                     } catch { failed += 1 }
                     progress += 1
@@ -182,54 +198,84 @@ struct GalleryImportView: View {
                                         .background(Color.black.opacity(0.6), in: Circle()).padding(6)
                                 }
                             }
+                        let edge = max(item.info.width, item.info.height)
+                        Text((edge >= 3200 ? "4K  " : edge >= 1920 ? "2K  " : "") + "\(item.info.width)×\(item.info.height)")
+                            .font(.caption2).foregroundColor(TavoPalette.plumMuted)
+                        if item.info.hasEmbeddedCard {
+                            Text("含角色卡 · \(item.info.embeddedCardName ?? "PNG")").font(.caption2.bold()).lineLimit(1)
+                            Toggle("同时挂载为版本卡", isOn: $item.mount).font(.caption2)
+                            if item.mount {
+                                TextField("版本名称", text: $item.label).font(.caption)
+                                Toggle("立即生效", isOn: $item.activate).font(.caption2)
+                            }
+                        }
                         HStack {
                             Button { item.scene.toggle() } label: { Label("剧", systemImage: item.scene ? "checkmark.square.fill" : "square") }
                             Button { item.wallpaper.toggle() } label: { Label("壁", systemImage: item.wallpaper ? "checkmark.square.fill" : "square") }
                         }.font(.caption.bold())
-                    }
+                    }.frame(width: item.info.hasEmbeddedCard ? 156 : 116)
                 }
             }.padding(.horizontal)
         }
     }
 
-    private func append(_ url: URL) {
-        items.append(PendingPhoto(url: url, scene: scene, wallpaper: wallpaper))
+    @MainActor private func append(_ url: URL) async {
+        guard let info = await GalleryMediaService.shared.metadata(at: url) else {
+            failed += 1
+            discardURL(url)
+            return
+        }
+        items.append(PendingPhoto(url: url, scene: scene, wallpaper: wallpaper, info: info, mount: mounting && info.hasEmbeddedCard))
     }
 
     private func discard(_ photo: PendingPhoto) {
+        discardURL(photo.url)
+    }
+
+    private func discardURL(_ url: URL) {
         // The document picker uses asCopy. Only remove our own staging files.
-        if photo.url.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL,
-           UUID(uuidString: photo.url.lastPathComponent) != nil {
-            try? FileManager.default.removeItem(at: photo.url)
+        if url.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL,
+           UUID(uuidString: url.lastPathComponent) != nil {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 
     @MainActor private func save() async {
         await store.fillGalleryMetadata()
         var hashes = Set(store.workspace.gallery.items.compactMap(\.contentHash))
+        var mounted = 0
         var added = 0
         var duplicates = 0
         for item in items {
             defer { progress += 1 }
             do {
-                guard var photo = try await GalleryMediaService.shared.save(item.url, compact: compact, excluding: hashes, storage: store.storage) else {
-                    duplicates += 1
-                    continue
-                }
-                photo.boundCharacterIds = store.workspace.characters.map(\.id).filter { characters.contains($0) }
-                photo.categoryIds = store.workspace.gallery.categories.map(\.id).filter { categories.contains($0) }
-                photo.useAsSceneArt = item.scene
-                photo.useAsWallpaper = item.wallpaper
-                if store.insertGalleryPhoto(photo) {
+                let photoID: UUID
+                if var photo = try await GalleryMediaService.shared.save(item.url, compact: compact, excluding: hashes, storage: store.storage) {
+                    photo.boundCharacterIds = store.workspace.characters.map(\.id).filter { characters.contains($0) }
+                    photo.categoryIds = store.workspace.gallery.categories.map(\.id).filter { categories.contains($0) }
+                    photo.useAsSceneArt = item.scene
+                    photo.useAsWallpaper = item.wallpaper
+                    guard store.insertGalleryPhoto(photo) else { duplicates += 1; continue }
                     added += 1
+                    photoID = photo.id
                     if let hash = photo.contentHash { hashes.insert(hash) }
-                } else { duplicates += 1 }
+                } else {
+                    duplicates += 1
+                    guard item.mount, let existing = store.workspace.gallery.items.first(where: { $0.contentHash == item.info.hash }) else { continue }
+                    photoID = existing.id
+                }
+                if item.mount {
+                    for id in characters {
+                        try await store.mountVersion(photoId: photoID, characterId: id, label: item.label, activate: item.activate)
+                        mounted += 1
+                    }
+                }
             } catch { failed += 1 }
         }
         await store.flushPendingChanges()
         store.refreshStorageStats()
         total = 0
         writing = false
-        summary = "已添加 \(added) 张，跳过重复 \(duplicates) 张，失败 \(failed) 张。" + (store.saveFailed ? "工作区保存失败，请检查剩余空间。" : "")
+        summary = "已添加 \(added) 张，挂载 \(mounted) 个版本，跳过重复 \(duplicates) 张，失败 \(failed) 张。" + (store.saveFailed ? "工作区保存失败，请检查剩余空间。" : "")
     }
 }

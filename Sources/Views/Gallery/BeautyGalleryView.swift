@@ -1,11 +1,12 @@
 import SwiftUI
 
 private enum GalleryFilter: String, CaseIterable {
-    case all = "全部", unbound = "未绑定", bound = "已绑定", favorites = "收藏", scenes = "剧情图", wallpapers = "壁纸", hd = "2K·4K"
+    case all = "全部", versions = "版本卡", unbound = "未绑定", bound = "已绑定", favorites = "收藏", scenes = "剧情图", wallpapers = "壁纸", hd = "2K·4K"
 
     func matches(_ photo: GalleryPhoto) -> Bool {
         switch self {
         case .all: return true
+        case .versions: return photo.hasEmbeddedCard
         case .unbound: return photo.boundCharacterIds.isEmpty
         case .bound: return !photo.boundCharacterIds.isEmpty
         case .favorites: return photo.isFavorite
@@ -48,7 +49,7 @@ struct BeautyGalleryView: View {
             if let category, !photo.categoryIds.contains(category) { return false }
             guard filter.matches(photo) else { return false }
             return term.isEmpty || !names.isDisjoint(with: photo.boundCharacterIds) || !tags.isDisjoint(with: photo.categoryIds)
-                || ([photo.title, photo.note, photo.fileName] + photo.formerCharacterNames).contains { $0.localizedCaseInsensitiveContains(term) }
+                || ([photo.title, photo.note, photo.fileName, photo.embeddedCardName ?? ""] + photo.formerCharacterNames).contains { $0.localizedCaseInsensitiveContains(term) }
         }
     }
 
@@ -137,7 +138,7 @@ struct BeautyGalleryView: View {
                 if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill") } }
             }.font(.subheadline).padding(10).liquidGlass(in: Capsule()).padding(.horizontal, 16)
         }
-        let options: [GalleryFilter] = bindingMode ? [.all, .unbound, .bound] : [.all, .unbound, .favorites, .scenes, .wallpapers, .hd]
+        let options: [GalleryFilter] = bindingMode ? [.all, .unbound, .versions, .bound] : [.all, .versions, .unbound, .favorites, .scenes, .wallpapers, .hd]
         GalleryStrip {
             ForEach(options, id: \.self) { option in
                 let title = bindingMode ? "\(option.rawValue) (\(gallery.items.filter(option.matches).count))" : option.rawValue
@@ -162,36 +163,51 @@ struct BeautyGalleryView: View {
     }
 
     private func photoGrid(_ photos: [GalleryPhoto]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12, alignment: .top)], alignment: .center, spacing: 15) {
-            ForEach(photos) { photo in
-                Button {
-                    if selecting {
-                        if !selected.insert(photo.id).inserted { selected.remove(photo.id) }
-                    } else if bindingMode {
-                        editing = GallerySelection(photos: [photo])
-                    } else {
-                        viewing = GallerySelection(photos: photos, index: photos.firstIndex(where: { $0.id == photo.id }) ?? 0)
+        var columns: [[GalleryPhoto]] = [[], []]
+        var heights: [CGFloat] = [0, 0]
+        for photo in photos {
+            let i = heights[0] <= heights[1] ? 0 : 1
+            columns[i].append(photo)
+            heights[i] += 1 / photo.aspect + (bindingMode ? 0.18 : 0)
+        }
+        return HStack(alignment: .top, spacing: 12) {
+            ForEach(0..<2, id: \.self) { column in
+                LazyVStack(spacing: 14) {
+                    ForEach(columns[column]) { photo in
+                        tile(photo, in: photos)
                     }
-                } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        PhotoTile(photo: photo)
-                            .overlay(alignment: .topTrailing) {
-                                if selecting {
-                                    Image(systemName: selected.contains(photo.id) ? "checkmark.circle.fill" : "circle")
-                                        .font(.title2).foregroundColor(selected.contains(photo.id) ? TavoPalette.champagne : .white)
-                                        .background(.black.opacity(0.5), in: Circle()).padding(8)
-                                }
-                            }
-                        if bindingMode { GalleryBindings(photo: photo) }
-                        else if !photo.title.isEmpty { Text(photo.title).font(.caption).lineLimit(1).padding(.leading, 4) }
-                    }
-                }.buttonStyle(ScalePressButtonStyle())
-                .contextMenu {
-                    Button("绑定与编辑") { editing = GallerySelection(photos: [photo]) }
-                    Button("全屏查看") { viewing = GallerySelection(photos: [photo]) }
-                }
+                }.frame(maxWidth: .infinity)
             }
         }.padding(.horizontal, 15)
+    }
+
+    private func tile(_ photo: GalleryPhoto, in photos: [GalleryPhoto]) -> some View {
+        Button {
+            if selecting {
+                if !selected.insert(photo.id).inserted { selected.remove(photo.id) }
+            } else if bindingMode {
+                editing = GallerySelection(photos: [photo])
+            } else {
+                viewing = GallerySelection(photos: photos, index: photos.firstIndex(where: { $0.id == photo.id }) ?? 0, characterID: character)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                PhotoTile(photo: photo)
+                    .overlay(alignment: .topTrailing) {
+                        if selecting {
+                            Image(systemName: selected.contains(photo.id) ? "checkmark.circle.fill" : "circle")
+                                .font(.title2).foregroundColor(selected.contains(photo.id) ? TavoPalette.champagne : .white)
+                                .background(.black.opacity(0.5), in: Circle()).padding(8)
+                        }
+                    }
+                if bindingMode { GalleryBindings(photo: photo) }
+                else if !photo.title.isEmpty { Text(photo.title).font(.caption).lineLimit(1).padding(.leading, 4) }
+            }
+        }.buttonStyle(ScalePressButtonStyle())
+        .contextMenu {
+            Button("绑定与编辑") { editing = GallerySelection(photos: [photo]) }
+            Button("全屏查看") { viewing = GallerySelection(photos: [photo]) }
+        }
     }
 
     private var selectionBar: some View {
@@ -219,8 +235,13 @@ private struct GalleryBindings: View {
             ForEach(photo.boundCharacterIds, id: \.self) { id in
                 if let card = store.character(for: id) {
                     HStack(spacing: 6) {
-                        AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 22)
-                        Text(card.displayName)
+                        AvatarView(fileName: card.resolvedCard().displayPortrait, fallbackTitle: card.displayName, size: 22)
+                        if let slot = card.versionID(for: photo) {
+                            Text("\(card.displayName) · \(card.label(for: slot))").lineLimit(2)
+                            if slot == card.activeSlotID {
+                                Circle().fill(TavoPalette.champagne).frame(width: 6, height: 6).accessibilityLabel("生效中")
+                            }
+                        } else { Text(card.displayName) }
                     }
                 }
             }

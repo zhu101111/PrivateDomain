@@ -14,6 +14,8 @@ struct FullscreenImageGalleryView: View {
     @State private var removing = false
     @State private var notice: String?
     private let galleryMode: Bool
+    private var characterID: UUID?
+    @State private var comparing: CharacterCard?
 
     init(fileNames: [String], initialIndex: Int = 0, galleryMode: Bool = false) {
         _files = State(initialValue: fileNames)
@@ -23,6 +25,7 @@ struct FullscreenImageGalleryView: View {
 
     init(selection: GallerySelection) {
         self.init(fileNames: selection.photos.map(\.fileName), initialIndex: selection.index, galleryMode: true)
+        characterID = selection.characterID
     }
 
     private var photo: GalleryPhoto? {
@@ -61,6 +64,9 @@ struct FullscreenImageGalleryView: View {
         }
         .foregroundColor(.white).preferredColorScheme(.dark).statusBarHidden(!bars)
         .sheet(item: $editing) { GalleryEditor(photos: $0.photos) }
+        .sheet(item: $comparing) { root in
+            if let photo, let slot = root.versionID(for: photo) { VersionComparison(root: root, slot: slot) }
+        }
         .sheet(item: $share) { ShareFileSheet(url: $0.url) }
         .alert("删除这张美照？", isPresented: $removing) {
             Button("取消", role: .cancel) {}
@@ -73,7 +79,7 @@ struct FullscreenImageGalleryView: View {
                     index = min(index, files.count - 1)
                 }
             }
-        } message: { Text("头像、主题和消息引用的图片会保留。") }
+        } message: { Text("版本卡、头像、主题和消息引用的原文件会保留。") }
         .alert("美图库", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
             Button("知道了", role: .cancel) {}
         } message: { Text(notice ?? "") }
@@ -85,9 +91,7 @@ struct FullscreenImageGalleryView: View {
                 ForEach(store.workspace.characters) { card in
                     Button(card.displayName) {
                         guard store.storage.mediaURL(for: photo.fileName) != nil else { notice = "找不到原图。"; return }
-                        var updated = card
-                        updated.avatarFileName = photo.fileName
-                        store.upsertCharacter(updated)
+                        store.setGalleryAvatar(photo, for: card.id)
                         notice = "已设为「\(card.displayName)」的头像"
                     }
                 }
@@ -107,6 +111,20 @@ struct FullscreenImageGalleryView: View {
                 if let url = store.storage.mediaURL(for: photo.fileName) { share = IdentifiableExportURL(url: url) }
                 else { notice = "找不到原图。" }
             }
+            if photo.hasEmbeddedCard {
+                Menu("以此图新建版本卡") {
+                    ForEach(store.workspace.characters) { root in
+                        Button(root.displayName) {
+                            Task {
+                                do {
+                                    try await store.mountVersion(photoId: photo.id, characterId: root.id)
+                                    notice = "已挂载到「\(root.displayName)」，全局版本保持不变。"
+                                } catch { notice = error.localizedDescription }
+                            }
+                        }
+                    }
+                }
+            }
             Button("编辑标题、备注和分类") { editing = GallerySelection(photos: [photo]) }
             Button("删除", role: .destructive) { removing = true }
         } label: { Image(systemName: "ellipsis").frame(width: 32, height: 42) }
@@ -124,7 +142,16 @@ struct FullscreenImageGalleryView: View {
             item("收藏", photo.isFavorite ? "heart.fill" : "heart", photo.isFavorite) {
                 store.editPhotos([photo.id]) { $0.isFavorite.toggle() }
             }
-            item("绑定角色", "person.2", !photo.boundCharacterIds.isEmpty) { editing = GallerySelection(photos: [photo]) }
+            let owners = photo.boundCharacterIds.compactMap { store.character(for: $0) }.filter { $0.versionID(for: photo) != nil }
+            if let root = owners.first(where: { $0.id == characterID }) ?? owners.first {
+                if root.versionID(for: photo) == root.activeSlotID {
+                    VersionBadge(active: true).frame(maxWidth: .infinity)
+                } else {
+                    item("设此版生效", "checkmark.seal", true) { comparing = root }
+                }
+            } else {
+                item("绑定角色", "person.2", !photo.boundCharacterIds.isEmpty) { editing = GallerySelection(photos: [photo]) }
+            }
         }.padding(8).liquidGlass(in: Capsule(), tint: .black, tintOpacity: 0.5)
     }
 

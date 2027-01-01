@@ -514,6 +514,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var title: String
     var characterIds: [UUID]
+    var lockedVersionIds: [String: UUID]?
     var isGroupChat: Bool
     var chatMode: ChatMode
     var speakingMode: GroupSpeakingMode
@@ -676,6 +677,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? "新对话"
+        self.lockedVersionIds = try c.decodeIfPresent([String: UUID].self, forKey: .lockedVersionIds)
         self.characterIds = try c.decodeIfPresent([UUID].self, forKey: .characterIds) ?? []
         let decodedGroup = try c.decodeIfPresent(Bool.self, forKey: .isGroupChat) ?? (self.characterIds.count > 1)
         self.isGroupChat = decodedGroup

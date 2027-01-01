@@ -29,6 +29,8 @@ struct CharacterDetailView: View {
 
     @State private var importingPhotos = false
     @State private var showingGallery = false
+    @State private var addingVersion = false
+    @State private var changeSlot: SlotSelection?
     @State private var preview: GallerySelection?
 
     private var card: CharacterCard? {
@@ -37,18 +39,36 @@ struct CharacterDetailView: View {
 
     var body: some View {
         Group {
-            if let card = card {
+            if let root = card {
+                let card = root.resolvedCard()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        let photos = store.workspace.gallery.photos(for: [card.id])
+                        let photos = root.orderedPhotos(store.workspace.gallery)
                         if !photos.isEmpty {
-                            CharacterPhotoHero(photos: photos, add: { importingPhotos = true }) { i in
-                                preview = GallerySelection(photos: photos, index: i)
+                            CharacterPhotoHero(root: root, choose: { changeSlot = SlotSelection(id: $0) },
+                                               photos: photos, add: { importingPhotos = true }) { i in
+                                preview = GallerySelection(photos: photos, index: i, characterID: root.id)
+                            }
+                        } else {
+                            headerSection(card: card)
+                        }
+                        HStack {
+                            ChampagnePillButton(title: "开始新对话 · 使用\(root.activeLabel)", icon: "bubble.left.and.bubble.right.fill") {
+                                pendingLaunch = ChatLaunch { start in
+                                    onStartSession(store.createSession(for: root, greetingIndex: selectedGreetingIndex, start: start))
+                                }
+                            }
+                            Menu {
+                                Button("添加美照") { importingPhotos = true }
+                                Button("添加版本卡") { addingVersion = true }
+                            } label: {
+                                Image(systemName: "plus").font(.headline).foregroundColor(TavoPalette.champagne)
+                                    .frame(width: 48, height: 48).liquidGlass(in: Circle())
                             }
                         }
-                        headerSection(card: card)
+                        VersionShelf(root: root, add: { addingVersion = true }, choose: { changeSlot = SlotSelection(id: $0) })
                         CharacterPhotoStrip(photos: photos, add: { importingPhotos = true }, all: { showingGallery = true }) { i in
-                            preview = GallerySelection(photos: photos, index: i)
+                            preview = GallerySelection(photos: photos, index: i, characterID: root.id)
                         }
                         greetingSection(card: card)
                         infoBlock(title: "角色设定", content: card.description)
@@ -76,7 +96,11 @@ struct CharacterDetailView: View {
                         }
                     }
                     .padding(16)
+                    .animation(.easeOut(duration: 0.22), value: root.activeSlotID)
                 }
+                .onChange(of: root.activeSlotID) { _ in selectedGreetingIndex = 0 }
+                .sheet(isPresented: $addingVersion) { VersionSourcePicker(root: root) }
+                .sheet(item: $changeSlot) { VersionComparison(root: root, slot: $0.id) }
                 .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
                 .chatLaunchSheet($pendingLaunch)
                 .navigationTitle("角色详情")
@@ -88,10 +112,10 @@ struct CharacterDetailView: View {
                             Button {
                                 showingEditor = true
                             } label: {
-                                Label("编辑角色卡", systemImage: "pencil")
+                                Label("编辑主卡", systemImage: "pencil")
                             }
                             Button {
-                                var updated = card
+                                var updated = root
                                 updated.isFavorite.toggle()
                                 store.upsertCharacter(updated)
                                 Haptics.selection()
@@ -129,7 +153,7 @@ struct CharacterDetailView: View {
                 .fullScreenCover(isPresented: $showingGallery) { BeautyGalleryView(characterID: characterId) }
                 .fullScreenCover(item: $preview) { FullscreenImageGalleryView(selection: $0) }
                 .sheet(isPresented: $showingEditor) {
-                    CharacterEditorView(existingCard: card)
+                    CharacterEditorView(existingCard: root)
                 }
                 .sheet(isPresented: $showingLorebookBinder) {
                     CharacterLorebookBinderSheet(characterId: card.id)
@@ -201,11 +225,6 @@ struct CharacterDetailView: View {
                     Spacer()
                 }
 
-                ChampagnePillButton(title: "开始新对话", icon: "bubble.left.and.bubble.right.fill") {
-                    pendingLaunch = ChatLaunch { start in
-                        onStartSession(store.createSession(for: card, greetingIndex: selectedGreetingIndex, start: start))
-                    }
-                }
             }
         }
     }
@@ -217,7 +236,7 @@ struct CharacterDetailView: View {
             let safeIdx = min(selectedGreetingIndex, greetings.count - 1)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("开场白")
+                    Text("开场白 · \(store.character(for: characterId)?.activeLabel ?? "主卡")")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(TavoPalette.textSecondary)
                         .padding(.leading, 4)
@@ -495,7 +514,7 @@ private struct CharacterLorebookBinderSheet: View {
                 }
             }
             .onAppear {
-                if let card = store.character(for: characterId) {
+                if let card = store.resolvedCharacter(id: characterId, in: nil) {
                     selectedIds = Set(card.allBoundLorebookIds)
                 }
             }

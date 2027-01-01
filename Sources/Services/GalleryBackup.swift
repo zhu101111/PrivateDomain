@@ -86,7 +86,10 @@ extension StorageService {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let header = try encoder.encode(BackupHeader(includesAPIKeys: keys, workspace: saved))
-        let originals = Set(saved.gallery.items.map(\.fileName))
+        var originals = Set(saved.gallery.items.map(\.fileName))
+        for root in saved.characters + saved.deletedCharacters {
+            originals.formUnion(root.versionMedia)
+        }
         try Data().write(to: url, options: .withoutOverwriting)
         let output = try FileHandle(forWritingTo: url)
         defer { try? output.close() }

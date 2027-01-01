@@ -49,9 +49,9 @@ struct BackupStorageView: View {
                     .font(.caption.monospacedDigit()).foregroundColor(TavoPalette.champagne)
                 Text(includeGalleryInBackup
                      ? "将写入美图库和原图，超过 8 MB 也会打包。请预留约 1.4 倍空间。"
-                     : "不含美图库记录和独立原图。头像、旧卡包、背景或消息使用的图片仍随相应内容备份。")
+                     : "不含美图库记录和独立原图。版本卡原图始终随卡备份。头像、旧卡包、背景或消息使用的图片仍随相应内容备份。")
                     .font(.caption).foregroundColor(.secondary)
-                Text("可从「文件 App › 我的 iPhone › 私人邻域 › 媒体资源」拷出原图。备份不含聊天草稿，非美图库媒体仍限每个 8 MB。")
+                Text("可从「文件 App › 我的 iPhone › 私人邻域 › 媒体资源」拷出原图。备份不含聊天草稿，除图库和版本卡外，其他媒体仍限每个 8 MB。")
                     .font(.caption).foregroundColor(.secondary)
                 if !store.workspace.mediaServices.endpoints.isEmpty {
                     Text(includeAPIKeysInBackup

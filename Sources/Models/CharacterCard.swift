@@ -65,6 +65,10 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
     var tags: [String]
     var avatarFileName: String?
     var assets: [CharacterAssetReference]
+    var versions: [CharacterCardVersion] = []
+    var activeVersionId: UUID?
+    var syncAvatarOnVersionSwitch = true
+    var pinnedAvatarFileName: String?
     var embeddedLorebookId: UUID?
     var boundLorebookIds: [UUID]
     var embeddedRegexIds: [UUID]
@@ -162,6 +166,10 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         self.characterVersion = try c.decodeIfPresent(String.self, forKey: .characterVersion) ?? "1.0"
         self.tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
         self.avatarFileName = try c.decodeIfPresent(String.self, forKey: .avatarFileName)
+        self.versions = try c.decodeIfPresent([CharacterCardVersion].self, forKey: .versions) ?? []
+        self.activeVersionId = try c.decodeIfPresent(UUID.self, forKey: .activeVersionId)
+        self.syncAvatarOnVersionSwitch = try c.decodeIfPresent(Bool.self, forKey: .syncAvatarOnVersionSwitch) ?? true
+        self.pinnedAvatarFileName = try c.decodeIfPresent(String.self, forKey: .pinnedAvatarFileName)
         self.assets = try c.decodeIfPresent([CharacterAssetReference].self, forKey: .assets) ?? []
         self.embeddedLorebookId = try c.decodeIfPresent(UUID.self, forKey: .embeddedLorebookId)
         self.boundLorebookIds = try c.decodeIfPresent([UUID].self, forKey: .boundLorebookIds) ?? []

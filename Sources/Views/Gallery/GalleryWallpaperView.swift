@@ -181,12 +181,12 @@ struct GalleryWallpaperView: View {
             }
             guard !Task.isCancelled else { return }
             advance = false
-            withAnimation(reduceMotion || !request.active ? nil : .easeInOut(duration: 0.65)) { current = next }
+            withAnimation(reduceMotion || !request.active ? nil : .easeInOut(duration: 1.2)) { current = next }
             next = nil
             changed = Date()
             // Let SwiftUI release the outgoing layer before decoding another frame.
             if !reduceMotion {
-                do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return }
+                do { try await Task.sleep(nanoseconds: 1_250_000_000) } catch { return }
             }
         }
     }

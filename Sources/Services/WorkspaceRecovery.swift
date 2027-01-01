@@ -87,6 +87,16 @@ private extension TavernWorkspaceData {
         func name(_ original: String) -> String { replacements[original] ?? original }
         func update(_ cards: inout [CharacterCard]) {
             for i in cards.indices {
+                cards[i].pinnedAvatarFileName = cards[i].pinnedAvatarFileName.map(name)
+                for j in cards[i].versions.indices {
+                    var slot = cards[i].versions[j]
+                    slot.avatarFileName = slot.avatarFileName.map(name)
+                    slot.snapshot.avatarFileName = slot.snapshot.avatarFileName.map(name)
+                    for k in slot.snapshot.assets.indices {
+                        slot.snapshot.assets[k].localFileName = name(slot.snapshot.assets[k].localFileName)
+                    }
+                    cards[i].versions[j] = slot
+                }
                 cards[i].avatarFileName = cards[i].avatarFileName.map(name)
                 for j in cards[i].assets.indices {
                     cards[i].assets[j].localFileName = name(cards[i].assets[j].localFileName)

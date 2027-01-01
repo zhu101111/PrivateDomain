@@ -99,6 +99,7 @@ final class TavernStore: ObservableObject {
                 self.workspace.migrateGallery()
                 self.isLoaded = true
                 if loaded == nil || migrate { self.scheduleSave() }
+                self.repairSessionVersions()
                 self.indexGallery()
                 self.refreshStorageStats()
                 self.refreshPendingFolderCount()
@@ -175,7 +176,9 @@ final class TavernStore: ObservableObject {
         isLoaded = true
         refreshStorageStats()
         refreshPendingFolderCount()
+        isRestoring = false
         showToast("已恢复 \(restored.characters.count) 个角色和 \(restored.sessions.count) 个会话")
+        repairSessionVersions()
     }
 
     func toggleBookmark(in id: UUID, messageID: UUID) {
@@ -263,7 +266,7 @@ final class TavernStore: ObservableObject {
         var statData = MVUEngine.extractInitialStatData(from: allBooks) ?? [:]
         // Also merge any character card `extensions.tavern_helper.variables` / `extensions.mvu` initial variables
         for cid in session.characterIds {
-            if let card = character(for: cid),
+            if let card = resolvedCharacter(id: cid, in: session),
                !card.initialVariablesJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let cardStat = MVUEngine.deserializeStatData(card.initialVariablesJSON)
                 for (k, v) in cardStat where statData[k] == nil {
@@ -343,7 +346,7 @@ final class TavernStore: ObservableObject {
                 allBooks.append(book)
             }
         }
-        let primaryInitJSON = character(for: session.primaryCharacterId)?.initialVariablesJSON ?? ""
+        let primaryInitJSON = resolvedCharacter(id: session.primaryCharacterId, in: session)?.initialVariablesJSON ?? ""
         return MVUEngine.diagnose(
             lorebooks: allBooks,
             characterInitialJSON: primaryInitJSON,
@@ -358,7 +361,7 @@ final class TavernStore: ObservableObject {
     }
 
     func characters(for session: ChatSession) -> [CharacterCard] {
-        session.characterIds.compactMap { cid in workspace.characters.first(where: { $0.id == cid }) }
+        session.characterIds.compactMap { resolvedCharacter(id: $0, in: session) }
     }
 
     func resolvedPersona(for session: ChatSession? = nil) -> UserPersona {
@@ -375,7 +378,7 @@ final class TavernStore: ObservableObject {
         if let pid = session?.presetId, let found = workspace.presets.first(where: { $0.id == pid }) {
             return found
         }
-        if let primaryChar = character(for: session?.primaryCharacterId),
+        if let primaryChar = resolvedCharacter(id: session?.primaryCharacterId, in: session),
            let charPresetId = primaryChar.defaultPresetId,
            let found = workspace.presets.first(where: { $0.id == charPresetId }) {
             return found
@@ -456,7 +459,7 @@ final class TavernStore: ObservableObject {
     func resolvedTheme(for session: ChatSession? = nil) -> ChatTheme {
         if session?.instantChat == true { return ChatTheme.instantPreset }
         let themes = regularThemes
-        for id in [session?.themeId, character(for: session?.primaryCharacterId)?.defaultThemeId, workspace.activeThemeId] {
+        for id in [session?.themeId, resolvedCharacter(id: session?.primaryCharacterId, in: session)?.defaultThemeId, workspace.activeThemeId] {
             if let id, let theme = themes.first(where: { $0.id == id }) { return theme }
         }
         return themes.first ?? ChatTheme(name: "午夜酒馆")
@@ -469,70 +472,21 @@ final class TavernStore: ObservableObject {
         var ids = Set<UUID>()
         var result: [Lorebook] = []
 
-        // Collect all character-bound lorebook IDs across the workspace
-        var allCharacterBoundLoreIds = Set<UUID>()
-        for card in workspace.characters {
-            for lid in card.allBoundLorebookIds {
-                allCharacterBoundLoreIds.insert(lid)
+        let allBound = Set(workspace.characters.flatMap(\.allVersions).flatMap(\.allBoundLorebookIds))
+        let participants = speakerCharacterId.map { [$0] } ?? session.characterIds
+        let selected = participants.compactMap { resolvedCharacter(id: $0, in: session) }
+        func append(_ book: Lorebook) {
+            if ids.insert(book.id).inserted { result.append(book) }
+        }
+        for book in workspace.lorebooks where book.isGlobalActive { append(book) }
+        for card in selected {
+            for id in card.allBoundLorebookIds {
+                if let book = workspace.lorebooks.first(where: { $0.id == id }) { append(book) }
             }
         }
-
-        let isGroup = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
-        let allowedSpeakerLoreIds: Set<UUID> = {
-            if let sid = speakerCharacterId, let card = character(for: sid) {
-                return Set(card.allBoundLorebookIds)
-            }
-            if !isGroup, let primaryId = session.primaryCharacterId, let card = character(for: primaryId) {
-                return Set(card.allBoundLorebookIds)
-            }
-            return []
-        }()
-
-        func appendIfAllowed(_ id: UUID?, bypassOwnerFilter: Bool = false) {
-            guard let id = id, !ids.contains(id),
-                  let book = workspace.lorebooks.first(where: { $0.id == id }) else { return }
-            if !bypassOwnerFilter && isGroup && speakerCharacterId != nil {
-                // In group chat for a specific speaker, block any other character's non-global exclusive lorebook
-                if !book.isGlobalActive && allCharacterBoundLoreIds.contains(id) && !allowedSpeakerLoreIds.contains(id) {
-                    return
-                }
-            }
-            ids.insert(id)
-            result.append(book)
-        }
-
-        // 1. Global active lorebooks
-        for book in workspace.lorebooks where book.isGlobalActive {
-            appendIfAllowed(book.id)
-        }
-
-        // 2. Speaking character's persistently bound lorebooks (embedded + user-bound) — automatic zero-click activation!
-        if let speakerId = speakerCharacterId, let card = character(for: speakerId) {
-            for lid in card.allBoundLorebookIds {
-                appendIfAllowed(lid, bypassOwnerFilter: true)
-            }
-        } else if !isGroup {
-            for cid in session.characterIds {
-                if let card = character(for: cid) {
-                    for lid in card.allBoundLorebookIds {
-                        appendIfAllowed(lid, bypassOwnerFilter: true)
-                    }
-                }
-            }
-        } else {
-            // Drawer summary display (no single speaker specified): show union count cleanly
-            for cid in session.characterIds {
-                if let card = character(for: cid) {
-                    for lid in card.allBoundLorebookIds {
-                        appendIfAllowed(lid, bypassOwnerFilter: true)
-                    }
-                }
-            }
-        }
-
-        // 3. Session-level shared lorebooks (automatically filtering out other characters' exclusive books when projecting for a speaker)
-        for lid in session.attachedLorebookIds {
-            appendIfAllowed(lid)
+        // Legacy single rooms used to copy the original card's books into this list.
+        for id in session.attachedLorebookIds where !allBound.contains(id) {
+            if let book = workspace.lorebooks.first(where: { $0.id == id }) { append(book) }
         }
         return result
     }
@@ -545,11 +499,12 @@ final class TavernStore: ObservableObject {
         let globalSelectedSet: Set<UUID>? = session.attachedRegexIds.map(Set.init)
         let isGroup = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
         let effectiveSpeakerId = speakerCharacterId ?? (!isGroup ? session.primaryCharacterId : nil)
-        let speakerCard = effectiveSpeakerId.flatMap { character(for: $0) }
+        let speakerCard = effectiveSpeakerId.flatMap { resolvedCharacter(id: $0, in: session) }
         let speakerBoundSet = Set(speakerCard?.embeddedRegexIds ?? [])
+        let owner = character(for: effectiveSpeakerId).map { session.lockedSlot(for: $0) }
 
         var anyCharacterBoundRegexIds = Set<UUID>()
-        for card in workspace.characters {
+        for card in workspace.characters.flatMap(\.allVersions) {
             for rid in card.embeddedRegexIds {
                 anyCharacterBoundRegexIds.insert(rid)
             }
@@ -560,8 +515,8 @@ final class TavernStore: ObservableObject {
 
             let isCharacterScoped = (script.ownerCharacterId != nil) || anyCharacterBoundRegexIds.contains(script.id)
             if isCharacterScoped {
-                guard let targetId = effectiveSpeakerId else { return false }
-                return script.ownerCharacterId == targetId || speakerBoundSet.contains(script.id)
+                guard let owner else { return false }
+                return script.ownerCharacterId == owner || speakerBoundSet.contains(script.id)
             }
 
             if let allowedGlobals = globalSelectedSet {
@@ -574,7 +529,7 @@ final class TavernStore: ObservableObject {
     func activeGlobalRegexScripts(for session: ChatSession) -> [RegexScript] {
         let globalSelectedSet: Set<UUID>? = session.attachedRegexIds.map(Set.init)
         var anyCharacterBoundRegexIds = Set<UUID>()
-        for card in workspace.characters {
+        for card in workspace.characters.flatMap(\.allVersions) {
             for rid in card.embeddedRegexIds {
                 anyCharacterBoundRegexIds.insert(rid)
             }
@@ -591,9 +546,11 @@ final class TavernStore: ObservableObject {
         }
     }
 
-    func regexScripts(ownedBy characterId: UUID) -> [RegexScript] {
-        let embeddedSet = Set(character(for: characterId)?.embeddedRegexIds ?? [])
-        return workspace.regexScripts.filter { $0.ownerCharacterId == characterId || embeddedSet.contains($0.id) }
+    func regexScripts(ownedBy characterId: UUID, versionId: UUID? = nil) -> [RegexScript] {
+        guard let card = character(for: characterId) else { return [] }
+        let slot = versionId ?? card.activeSlotID
+        let ids = Set(card.resolvedCard(for: slot).embeddedRegexIds)
+        return workspace.regexScripts.filter { $0.ownerCharacterId == slot || ids.contains($0.id) }
     }
 
     // Suppress duplicate dedicated cards on old replies without rewriting the saved swipe.
@@ -629,7 +586,7 @@ final class TavernStore: ObservableObject {
         if scripts.isEmpty {
             rendered = message.content
         } else {
-            let speakerName = character(for: speakerId)?.displayName ?? message.senderName
+            let speakerName = resolvedCharacter(id: speakerId, in: session)?.displayName ?? message.senderName
             let persona = resolvedPersona(for: session)
             var ctx = MacroContext(
                 charName: speakerName,
@@ -696,6 +653,9 @@ final class TavernStore: ObservableObject {
         workspace.regexScripts.removeAll { removedIds.contains($0.id) }
         for cIdx in workspace.characters.indices {
             workspace.characters[cIdx].embeddedRegexIds.removeAll { removedIds.contains($0) }
+            for j in workspace.characters[cIdx].versions.indices {
+                workspace.characters[cIdx].versions[j].snapshot.embeddedRegexIds.removeAll { removedIds.contains($0) }
+            }
         }
         invalidateDisplayRenderCache()
         scheduleSave()
@@ -712,11 +672,10 @@ final class TavernStore: ObservableObject {
 
     func updateCharacterBoundLorebooks(characterId: UUID, lorebookIds: [UUID]) {
         guard let idx = workspace.characters.firstIndex(where: { $0.id == characterId }) else { return }
-        workspace.characters[idx].boundLorebookIds = lorebookIds
-        if let embedded = workspace.characters[idx].embeddedLorebookId, !lorebookIds.contains(embedded) {
-            workspace.characters[idx].embeddedLorebookId = nil
+        workspace.characters[idx].updateActiveData { card in
+            card.boundLorebookIds = lorebookIds
+            if let embedded = card.embeddedLorebookId, !lorebookIds.contains(embedded) { card.embeddedLorebookId = nil }
         }
-        workspace.characters[idx].updatedAt = Date()
         scheduleSave()
         showToast("已更新「\(workspace.characters[idx].displayName)」的专属世界书绑定（新对话将自动生效）")
     }
@@ -724,11 +683,12 @@ final class TavernStore: ObservableObject {
     func updateCharacterBoundRegexScripts(characterId: UUID, regexIds: [UUID]) {
         guard let idx = workspace.characters.firstIndex(where: { $0.id == characterId }) else { return }
         let newSet = Set(regexIds)
-        workspace.characters[idx].embeddedRegexIds = regexIds
+        let slot = workspace.characters[idx].activeSlotID
+        workspace.characters[idx].updateActiveData { $0.embeddedRegexIds = regexIds }
         // Keep ownerCharacterId in sync for scripts exclusively owned by this character
         for rIdx in workspace.regexScripts.indices {
             let sid = workspace.regexScripts[rIdx].id
-            if workspace.regexScripts[rIdx].ownerCharacterId == characterId && !newSet.contains(sid) {
+            if workspace.regexScripts[rIdx].ownerCharacterId == slot && !newSet.contains(sid) {
                 workspace.regexScripts[rIdx].ownerCharacterId = nil
             }
         }
@@ -840,6 +800,28 @@ final class TavernStore: ObservableObject {
     ) -> Bool {
         switch payload {
         case .character(var parsed):
+            if parsed.character.sourceFormat.hasPrefix("png("), let bytes = parsed.avatarData,
+               let info = try? GalleryMediaService.inspect(bytes), info.hasEmbeddedCard {
+                var photo = workspace.gallery.items.first { $0.contentHash == info.hash }
+                if photo == nil, let name = storage.saveMedia(bytes, preferredExtension: "png") {
+                    var new = GalleryPhoto(fileName: name)
+                    info.apply(to: &new)
+                    workspace.gallery.items.insert(new, at: 0)
+                    photo = new
+                }
+                guard let photo else {
+                    showToast("原图写入失败，请检查存储空间。", isError: true)
+                    return false
+                }
+                if let root = workspace.characters.first(where: { $0.name.caseInsensitiveCompare(parsed.character.name) == .orderedSame }) {
+                    if root.avatarFileName != photo.fileName { attachVersion(parsed, photo: photo, to: root) }
+                    if !silent { showToast("已归入「\(root.displayName)」，全局版本保持不变。") }
+                    return true
+                }
+                parsed.character.avatarFileName = photo.fileName
+                parsed.avatarData = nil
+                workspace.gallery.edit([photo.id]) { $0.boundCharacterIds.append(parsed.character.id) }
+            }
             // On force-rescan, smart-merge embedded lorebooks, regexes & depth prompt into an existing matching character instead of duplicating
             if mergeExisting,
                let existingIdx = workspace.characters.firstIndex(where: {
@@ -871,7 +853,7 @@ final class TavernStore: ObservableObject {
                     }
                 }
                 if !parsed.embeddedRegexScripts.isEmpty {
-                    let existingOwned = regexScripts(ownedBy: existingId)
+                    let existingOwned = regexScripts(ownedBy: existingId, versionId: existingId)
                     let existingKeys = Set(existingOwned.map { "\($0.findRegex)|\($0.replaceString)" })
                     let groupLabel = "\(workspace.characters[existingIdx].displayName) · 专属正则"
                     var addedIds: [UUID] = []
@@ -994,7 +976,7 @@ final class TavernStore: ObservableObject {
                     workspace.characters.first(where: { $0.name.localizedCaseInsensitiveContains(name) })
                 } ?? workspace.characters.first
                 let title = history.characterName.map { "\($0) · 导入存档" } ?? "导入聊天记录"
-                let session = ChatSession(
+                var session = ChatSession(
                     title: title,
                     characterIds: matchedChar.map { [$0.id] } ?? [],
                     isGroupChat: false,
@@ -1005,6 +987,7 @@ final class TavernStore: ObservableObject {
                     personaId: workspace.activePersonaId,
                     themeId: workspace.activeThemeId
                 )
+                if let matchedChar { session.lock(matchedChar) }
                 workspace.sessions.insert(session, at: 0)
                 workspace.activeSessionId = session.id
                 scheduleSave()
@@ -1035,7 +1018,11 @@ final class TavernStore: ObservableObject {
     // MARK: - Session Management (Single / Group / Restart / Branch / Trash)
 
     @discardableResult
-    func createSession(for character: CharacterCard, greetingIndex: Int = 0, start: ChatStart = .standard) -> ChatSession {
+    func createSession(for input: CharacterCard, greetingIndex: Int = 0, start: ChatStart = .standard,
+                       versionId: UUID? = nil) -> ChatSession {
+        let root = character(for: input.id) ?? input
+        let selected = versionId.flatMap { root.hasSlot($0) ? $0 : nil } ?? root.activeSlotID
+        let character = root.resolvedCard(for: selected)
         let persona = resolvedPersona()
         let greetings = character.allGreetings
         var initialMessages: [ChatMessage] = []
@@ -1082,7 +1069,7 @@ final class TavernStore: ObservableObject {
             personaId: workspace.activePersonaId,
             themeId: start.selectedID(defaultID: character.defaultThemeId ?? workspace.activeThemeId, themes: regularThemes),
             instantChat: start == .instant,
-            attachedLorebookIds: character.allBoundLorebookIds,
+            attachedLorebookIds: [],
             longMemoryEnabled: d.longMemoryEnabled,
             firstSummaryTurn: d.firstSummaryTurn,
             autoSummaryInterval: d.autoSummaryInterval,
@@ -1099,6 +1086,7 @@ final class TavernStore: ObservableObject {
             maxAutoContinueRoundsOverride: d.maxAutoContinueRoundsOverride,
             maxContextTokensOverride: d.maxContextTokensOverride
         )
+        session.lock(root, to: selected)
         if !session.messages.isEmpty, let initSnap = session.initialStateSnapshot {
             session.messages[0].stateSnapshot = initSnap
         }
@@ -1113,10 +1101,19 @@ final class TavernStore: ObservableObject {
     @discardableResult
     func createGroupSession(
         title: String,
-        characters: [CharacterCard],
+        characters inputs: [CharacterCard],
         initiallyPresentCharacterIds: Set<UUID>? = nil,
-        start: ChatStart = .standard
+        start: ChatStart = .standard,
+        lockedVersionIds: [String: UUID] = [:]
     ) -> ChatSession {
+        var locks: [String: UUID] = [:]
+        let characters = inputs.map { input -> CharacterCard in
+            let root = character(for: input.id) ?? input
+            let choice = lockedVersionIds[root.id.uuidString]
+            let slot = choice.flatMap { root.hasSlot($0) ? $0 : nil } ?? root.activeSlotID
+            locks[root.id.uuidString] = slot
+            return root.resolvedCard(for: slot)
+        }
         let persona = resolvedPersona()
         let presentIds = initiallyPresentCharacterIds ?? Set(characters.map(\.id))
         let initialStates: [SessionCharacterState] = characters.map { card in
@@ -1132,7 +1129,10 @@ final class TavernStore: ObservableObject {
         let presentCharacters = characters.filter { presentIds.contains($0.id) }
         var initialMessages: [ChatMessage] = []
         if let first = presentCharacters.first, let firstGreeting = first.allGreetings.first {
-            let ctx = MacroContext(charName: first.displayName, userName: persona.name)
+            let ctx = MacroContext(charName: first.displayName, userName: persona.name,
+                                   personaDescription: persona.description, charDescription: first.description,
+                                   charPersonality: first.personality, scenario: first.scenario,
+                                   chatVariables: [:], globalVariables: workspace.globalVariables)
             let text = MacroEngine.renderReadOnly(firstGreeting, context: ctx)
             initialMessages.append(ChatMessage(
                 role: .assistant,
@@ -1185,6 +1185,7 @@ final class TavernStore: ObservableObject {
             maxAutoContinueRoundsOverride: d.maxAutoContinueRoundsOverride,
             maxContextTokensOverride: d.maxContextTokensOverride
         )
+        session.lockedVersionIds = locks
         if !session.messages.isEmpty, let initSnap = session.initialStateSnapshot {
             session.messages[0].stateSnapshot = initSnap
         }
@@ -1214,9 +1215,13 @@ final class TavernStore: ObservableObject {
 
     func addCharacterToSession(
         sessionId: UUID,
-        character: CharacterCard,
-        initialScene: String? = nil
+        character input: CharacterCard,
+        initialScene: String? = nil,
+        versionId: UUID? = nil
     ) {
+        let root = character(for: input.id) ?? input
+        let slot = versionId.flatMap { root.hasSlot($0) ? $0 : nil } ?? root.activeSlotID
+        let character = root.resolvedCard(for: slot)
         guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
         guard !workspace.sessions[idx].characterIds.contains(character.id) else { return }
 
@@ -1234,6 +1239,7 @@ final class TavernStore: ObservableObject {
         }
 
         let targetScene = initialScene ?? workspace.sessions[idx].userCurrentScene
+        workspace.sessions[idx].lock(root, to: slot)
         workspace.sessions[idx].characterIds.append(character.id)
         workspace.sessions[idx].isGroupChat = workspace.sessions[idx].characterIds.count > 1
         workspace.sessions[idx].chatMode = workspace.sessions[idx].isGroupChat ? .group : .single
@@ -1259,7 +1265,7 @@ final class TavernStore: ObservableObject {
         workspace.sessions[idx].ensureTreeAndStatesInitialized()
         guard let cIdx = workspace.sessions[idx].sessionCharacters.firstIndex(where: { $0.characterId == characterId }) else { return }
         let userScene = workspace.sessions[idx].userCurrentScene
-        let charName = character(for: characterId)?.displayName ?? "角色"
+        let charName = resolvedCharacter(id: characterId, in: workspace.sessions[idx])?.displayName ?? "角色"
         let currentlyHere = workspace.sessions[idx].sessionCharacters[cIdx].currentScene == userScene
             && workspace.sessions[idx].sessionCharacters[cIdx].isActive
         if currentlyHere {
@@ -1516,7 +1522,7 @@ final class TavernStore: ObservableObject {
     func submitCognition(_ edit: CognitionEdit, in sessionId: UUID) -> String? {
         guard !isGeneratingSessionIds.contains(sessionId) else { return "请等待当前回复完成" }
         guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }),
-              let card = character(for: edit.target) else { return "会话或角色已失效" }
+              let card = resolvedCharacter(id: edit.target, in: workspace.sessions[idx]) else { return "会话或角色已失效" }
         var session = workspace.sessions[idx]
         if edit.requestedReply {
             guard !buildCandidateConnections(for: session).isEmpty else { return "请先配置聊天 API，或选择仅应用" }
@@ -1786,7 +1792,7 @@ final class TavernStore: ObservableObject {
 
         // Group chat with explicit speaker override: run hard turn guard first
         if let explicitSpeaker = designatedSpeakerId {
-            let speakerName = character(for: explicitSpeaker)?.displayName ?? "该角色"
+            let speakerName = resolvedCharacter(id: explicitSpeaker, in: workspace.sessions[idx])?.displayName ?? "该角色"
             let verdict = GroupTurnGuard.canSpeak(
                 characterId: explicitSpeaker,
                 in: workspace.sessions[idx],
@@ -1923,7 +1929,7 @@ final class TavernStore: ObservableObject {
         guard let idx = workspace.sessions.firstIndex(where: { $0.id == sessionId }) else { return }
         workspace.sessions[idx].ensureTreeAndStatesInitialized()
         let session = workspace.sessions[idx]
-        let charName = character(for: speakerId)?.displayName ?? "该角色"
+        let charName = resolvedCharacter(id: speakerId, in: session)?.displayName ?? "该角色"
         let isGroup = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
 
         // Hard backend interception: dead / unconscious / muted / inactive / off-scene characters CANNOT speak
@@ -2254,7 +2260,7 @@ final class TavernStore: ObservableObject {
     }
 
     private func resolveSpeaker(in session: ChatSession, preferredId: UUID?, activeScene: String? = nil) -> CharacterCard? {
-        if let pid = preferredId, let c = character(for: pid) { return c }
+        if let pid = preferredId, let c = resolvedCharacter(id: pid, in: session) { return c }
         let chars = characters(for: session)
         guard !chars.isEmpty else { return nil }
         let isGroup = session.chatMode == .group || session.isGroupChat || chars.count > 1

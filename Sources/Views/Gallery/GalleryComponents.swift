@@ -4,6 +4,7 @@ struct GallerySelection: Identifiable {
     let id = UUID()
     let photos: [GalleryPhoto]
     var index = 0
+    var characterID: UUID?
 }
 
 struct ComposerPhotoThumbnail: View {
@@ -60,24 +61,34 @@ struct GalleryImage: View {
 }
 
 struct PhotoTile: View {
+    @EnvironmentObject private var store: TavernStore
     let photo: GalleryPhoto
     var fixedAspect: CGFloat?
 
     var body: some View {
         GalleryImage(fileName: photo.fileName)
             .aspectRatio(fixedAspect ?? photo.aspect, contentMode: .fit)
+            .overlay(alignment: .topLeading) {
+                if photo.hasEmbeddedCard {
+                    let active = photo.boundCharacterIds.contains { id in
+                        guard let card = store.character(for: id) else { return false }
+                        return card.versionID(for: photo) == card.activeSlotID
+                    }
+                    VersionBadge(active: active).padding(7)
+                }
+            }
             .overlay(alignment: .bottomLeading) {
                 HStack(spacing: 4) {
                     if photo.isFavorite { Image(systemName: "heart.fill").foregroundColor(.pink) }
                     if photo.useAsSceneArt { Text("剧") }
                     if photo.useAsWallpaper { Text("壁") }
-                    if !photo.resolutionLabel.isEmpty { Text(photo.resolutionLabel) }
+                    if let label = photo.resolutionLabel { Text(label).foregroundColor(TavoPalette.plumMuted) }
                 }
                 .font(.system(size: 10, weight: .bold))
                 .foregroundColor(.white).lineLimit(1).minimumScaleFactor(0.72)
                 .padding(.horizontal, 7).padding(.vertical, 4)
                 .background(Color.black.opacity(0.58), in: Capsule())
-                .opacity(photo.isFavorite || photo.useAsSceneArt || photo.useAsWallpaper || !photo.resolutionLabel.isEmpty ? 1 : 0)
+                .opacity(photo.isFavorite || photo.useAsSceneArt || photo.useAsWallpaper || photo.resolutionLabel != nil ? 1 : 0)
                 .padding(7)
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -95,7 +106,7 @@ struct GalleryChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                if let card { AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 23) }
+                if let card { AvatarView(fileName: card.resolvedCard().displayPortrait, fallbackTitle: card.displayName, size: 23) }
                 if let icon { Image(systemName: icon) }
                 Text(title).lineLimit(1)
             }
@@ -130,11 +141,21 @@ struct GalleryEditor: View {
     @State private var title = ""
     @State private var note = ""
     @State private var categoryName = ""
+    @State private var mounting = Set<UUID>()
+    @State private var activate = false
+    @State private var busy = false
+    @State private var mountError = ""
+
+    private func targets(for photo: GalleryPhoto) -> [UUID] {
+        store.workspace.characters.compactMap { root in
+            (characters[root.id] ?? photo.boundCharacterIds.contains(root.id)) ? root.id : nil
+        }
+    }
 
     private func choice(_ name: String, value: Bool?, card: CharacterCard? = nil, change: @escaping (Bool) -> Void) -> some View {
         Button { change(value != true) } label: {
             HStack {
-                if let card { AvatarView(fileName: card.displayPortrait, fallbackTitle: name, size: 32) }
+                if let card { AvatarView(fileName: card.resolvedCard().displayPortrait, fallbackTitle: name, size: 32) }
                 Text(name).foregroundColor(TavoPalette.textPrimary)
                 Spacer()
                 if value == nil { Text("部分").font(.caption) }
@@ -163,7 +184,21 @@ struct GalleryEditor: View {
                 if selected { item.categoryIds.append(id) }
             }
         }
-        dismiss()
+        guard !mounting.isEmpty else { dismiss(); return }
+        busy = true
+        Task {
+            defer { busy = false }
+            var failures = 0
+            for item in photos where mounting.contains(item.id) {
+                for id in targets(for: item) {
+                    do {
+                        try await store.mountVersion(photoId: item.id, characterId: id, activate: activate)
+                    } catch { failures += 1 }
+                }
+            }
+            if failures == 0 { dismiss() }
+            else { mountError = "\(failures) 个版本挂载失败，请检查原图内的角色卡数据。其他更改已保存。" }
+        }
     }
 
     var body: some View {
@@ -181,6 +216,21 @@ struct GalleryEditor: View {
                     }
                     Button("全部解绑", role: .destructive) {
                         for card in store.workspace.characters { characters[card.id] = false }
+                    }
+                }
+                if photos.contains(where: { $0.hasEmbeddedCard }) {
+                    Section("挂载为所绑角色的版本卡") {
+                        ForEach(photos.filter { $0.hasEmbeddedCard }) { photo in
+                            choice(photo.title.isEmpty ? photo.embeddedCardName ?? "含角色卡 PNG" : photo.title,
+                                   value: mounting.contains(photo.id)) { enabled in
+                                if enabled { mounting.insert(photo.id) } else { mounting.remove(photo.id) }
+                            }
+                        }
+                        if !mounting.isEmpty {
+                            choice("同时设为生效版", value: activate) { activate = $0 }
+                            Text("每张勾选的图都需绑定角色。多张同时生效时以最后一张为准。").font(.caption)
+                        }
+                        if !mountError.isEmpty { Text(mountError).foregroundColor(TavoPalette.lamplight) }
                     }
                 }
                 Section("图片用途") {
@@ -212,11 +262,12 @@ struct GalleryEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("保存", action: save) }
+                ToolbarItem(placement: .confirmationAction) { Button("保存", action: save).disabled(busy || photos.contains { mounting.contains($0.id) && targets(for: $0).isEmpty }) }
             }
             .onAppear { title = photos.first?.title ?? ""; note = photos.first?.note ?? "" }
         }
         .preferredColorScheme(.dark).tint(TavoPalette.champagne)
+        .disabled(busy).interactiveDismissDisabled(busy)
         .presentationDetents([.medium, .large])
     }
 }

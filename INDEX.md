@@ -1,5 +1,12 @@
 # 私人邻域（PrivateDomain）项目索引
 
+## 2.23.0（Build 72）多版本角色与对话锁定
+
+- 角色详情从「添加版本卡」选择美图库里的含卡 PNG，或从相册、文件、剪贴板导入。每个角色保留一份主卡和多个独立快照，单次只生效一版。点击版本卡可比较开场、世界书和正则，确认时决定是否同步头像。版本菜单可重命名或卸下，卸下保留原图。编辑主卡与导出当前版分开操作。
+- 新对话默认选用全局版。新建群聊勾选角色后、邀请入群前或快捷新建单聊时可直接指定版本。右抽屉「角色与版本」可单独切换本对话。主卡锁用角色 UUID 表示，老会话没有版本记录时沿用主卡。版本失效时回退并提示，历史消息不重写。
+- 美图库保留原字节，省空间模式跳过含卡 PNG。剧情图、壁纸和生效版相互独立。工作区沿用 schema 2。关闭图库备份时版本卡原图仍随角色备份，恢复时会同步重映射冲突文件名。
+- 主要入口为 Sources/Models/CharacterCardVersion.swift、Sources/ViewModels/TavernStore+Versions.swift、Sources/Views/Gallery/VersionShelf.swift 和 SessionVersions.swift。Tests/CharacterVersionTests.swift 验证版本隔离和媒体恢复。build/ 下 IPA、测试预览与验收记录可重新生成。
+
 ## 2.22.1（Build 71）大图翻页
 
 全屏查看改用原生横向分页，保留当前页及左右相邻页，优先使用图库缩略图，后台补齐清晰预览。放大才读高分辨率细节，翻页复位时保留原预览。实现见 Sources/Views/Gallery/PhotoPager.swift，连续往返、缩放、删图及迟到的异步结果测试见 Tests/PhotoPagerTests.swift。

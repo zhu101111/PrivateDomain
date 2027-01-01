@@ -22,22 +22,25 @@ struct GalleryPhoto: Identifiable, Codable, Hashable, Sendable {
     var useAsWallpaper = false
     var isFavorite = false
     var source: GallerySource = .manual
+    var hasEmbeddedCard = false
+    var embeddedCardName: String?
+    var needsEmbeddedScan: Bool?
     var contentHash: String?
     var pixelWidth: Int?
     var pixelHeight: Int?
     var fileSizeBytes: Int64?
     var addedAt = Date()
 
-    var resolutionLabel: String {
-        guard let w = pixelWidth, let h = pixelHeight else { return "" }
+    var resolutionLabel: String? {
+        guard let w = pixelWidth, let h = pixelHeight else { return nil }
         if max(w, h) >= 3200 { return "4K" }
         if max(w, h) >= 1920 { return "2K" }
-        return "\(w)×\(h)"
+        return nil
     }
 
     var details: String {
-        var parts = [resolutionLabel]
-        if let w = pixelWidth, let h = pixelHeight, max(w, h) >= 1920 { parts.append("\(w)×\(h)") }
+        var parts = [resolutionLabel].compactMap { $0 }
+        if let w = pixelWidth, let h = pixelHeight { parts.append("\(w)×\(h)") }
         if let size = fileSizeBytes { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -50,6 +53,35 @@ struct GalleryPhoto: Identifiable, Codable, Hashable, Sendable {
     mutating func detach(_ card: CharacterCard) {
         boundCharacterIds.removeAll { $0 == card.id }
         if !formerCharacterNames.contains(card.displayName) { formerCharacterNames.append(card.displayName) }
+        for slot in card.versions where slot.galleryPhotoId == id || slot.avatarFileName == fileName {
+            let name = "\(card.displayName) · \(slot.label)"
+            if !formerCharacterNames.contains(name) { formerCharacterNames.append(name) }
+        }
+    }
+}
+
+extension GalleryPhoto {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(UUID.self, forKey: .id), fileName: try c.decode(String.self, forKey: .fileName))
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        boundCharacterIds = try c.decodeIfPresent([UUID].self, forKey: .boundCharacterIds) ?? []
+        formerCharacterNames = try c.decodeIfPresent([String].self, forKey: .formerCharacterNames) ?? []
+        categoryIds = try c.decodeIfPresent([UUID].self, forKey: .categoryIds) ?? []
+        useAsSceneArt = try c.decodeIfPresent(Bool.self, forKey: .useAsSceneArt) ?? false
+        useAsWallpaper = try c.decodeIfPresent(Bool.self, forKey: .useAsWallpaper) ?? false
+        isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+        source = try c.decodeIfPresent(GallerySource.self, forKey: .source) ?? .manual
+        hasEmbeddedCard = try c.decodeIfPresent(Bool.self, forKey: .hasEmbeddedCard) ?? false
+        embeddedCardName = try c.decodeIfPresent(String.self, forKey: .embeddedCardName)
+        contentHash = try c.decodeIfPresent(String.self, forKey: .contentHash)
+        needsEmbeddedScan = try c.decodeIfPresent(Bool.self, forKey: .needsEmbeddedScan)
+        if !c.contains(.hasEmbeddedCard) && fileName.lowercased().hasSuffix(".png") { needsEmbeddedScan = true }
+        pixelWidth = try c.decodeIfPresent(Int.self, forKey: .pixelWidth)
+        pixelHeight = try c.decodeIfPresent(Int.self, forKey: .pixelHeight)
+        fileSizeBytes = try c.decodeIfPresent(Int64.self, forKey: .fileSizeBytes)
+        addedAt = try c.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
     }
 }
 

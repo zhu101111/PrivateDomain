@@ -157,7 +157,7 @@ struct ChatSessionConfigSheet: View {
     }
 
     private func exportCurrentJSONL(session: ChatSession) {
-        let charName = store.character(for: session.primaryCharacterId)?.displayName ?? session.title
+        let charName = store.resolvedCharacter(id: session.primaryCharacterId, in: session)?.displayName ?? session.title
         let userName = store.resolvedPersona(for: session).name
         do {
             let data = try TavernFormatParser.exportChatJSONL(session: session, characterName: charName, userName: userName)

@@ -89,7 +89,7 @@ struct ChatRoomView: View {
                                     ForEach(Array(visibleSlice.enumerated()), id: \.element.id) { localIdx, msg in
                                         if let edit = msg.cognition {
                                             CognitionReceipt(edit: edit,
-                                                name: store.character(for: edit.target)?.displayName ?? "角色",
+                                                name: store.resolvedCharacter(id: edit.target, in: session)?.displayName ?? "角色",
                                                 siblings: siblingMap[msg.parentId] ?? [msg.id],
                                                 switchTo: { store.switchTreeBranch(in: sessionId, toNodeId: $0) },
                                                 rewind: { pendingRewind = PendingRewindRequest(messageId: msg.id, senderName: "认知修改", deleteTarget: true) })
@@ -99,7 +99,7 @@ struct ChatRoomView: View {
                                         let globalIdx = hiddenEarlierCount + localIdx
                                         let isLastAssistant = (msg.id == branchMessages.last?.id && msg.role == .assistant)
                                         let depthFromBottom = max(0, totalBranchCount - 1 - globalIdx)
-                                        let speakerCard = store.character(for: msg.speakerCharacterId ?? session.primaryCharacterId)
+                                        let speakerCard = store.resolvedCharacter(id: msg.speakerCharacterId ?? session.primaryCharacterId, in: session)
                                         let siblingIds = siblingMap[msg.parentId] ?? [msg.id]
                                         let streaming = store.streamingMessageIDs[sessionId] == msg.id
                                         let displayText = streaming

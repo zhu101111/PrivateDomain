@@ -2,12 +2,12 @@ import Foundation
 
 extension TavernStore {
     func indexGallery() {
-        guard workspace.gallery.items.contains(where: { $0.contentHash == nil }) else { return }
+        guard workspace.gallery.items.contains(where: { $0.contentHash == nil || $0.needsEmbeddedScan == true }) else { return }
         Task { await fillGalleryMetadata() }
     }
 
     func fillGalleryMetadata() async {
-        let missing = workspace.gallery.items.filter { $0.contentHash == nil }
+        let missing = workspace.gallery.items.filter { $0.contentHash == nil || $0.needsEmbeddedScan == true }
         guard !missing.isEmpty else { return }
         var found = [UUID: GalleryMetadata]()
         for item in missing {
@@ -19,7 +19,7 @@ extension TavernStore {
         var copy = workspace.gallery
         for i in copy.items.indices {
             let item = copy.items[i]
-            if item.contentHash == nil { found[item.id]?.apply(to: &copy.items[i]) }
+            if item.contentHash == nil || item.needsEmbeddedScan == true { found[item.id]?.apply(to: &copy.items[i]) }
         }
         workspace.gallery = copy
         scheduleSave()
@@ -56,6 +56,13 @@ extension TavernStore {
 
     func deletePhotos(_ ids: Set<UUID>) {
         // Defer physical deletion to the existing reference-aware cleanup after autosave.
+        for i in workspace.characters.indices {
+            for j in workspace.characters[i].versions.indices {
+                if let id = workspace.characters[i].versions[j].galleryPhotoId, ids.contains(id) {
+                    workspace.characters[i].versions[j].galleryPhotoId = nil
+                }
+            }
+        }
         workspace.gallery.items.removeAll { ids.contains($0.id) }
         scheduleSave(immediately: true)
     }

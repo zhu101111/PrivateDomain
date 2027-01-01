@@ -55,7 +55,7 @@ struct RightSessionDrawerView: View {
         Group {
             if let idx = sessionIndex {
                 let session = store.workspace.sessions[idx]
-                let primaryChar = store.character(for: session.primaryCharacterId)
+                let primaryChar = store.resolvedCharacter(id: session.primaryCharacterId, in: session)
                 let persona = store.resolvedPersona(for: session)
                 let preset = store.resolvedPreset(for: session)
                 let theme = store.resolvedTheme(for: session)
@@ -103,6 +103,7 @@ struct RightSessionDrawerView: View {
                     // Grouped translucent glass cards with clean section headers
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 14) {
+                            SessionVersionSection(session: session)
                             GalleryDrawerControls(session: session)
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("对话核心")
@@ -608,14 +609,13 @@ private struct SessionLorebookMultiPickerSheet: View {
     var body: some View {
         NavigationStack {
             let session = store.workspace.sessions.first(where: { $0.id == sessionId })
-            let sessionCharIds = Set(session?.characterIds ?? [])
             let boundLoreIds: Set<UUID> = {
                 guard let s = session else { return [] }
                 return Set(store.characters(for: s).flatMap(\.allBoundLorebookIds))
             }()
             let otherCharExclusiveLoreIds: Set<UUID> = {
                 var otherIds = Set<UUID>()
-                for card in store.workspace.characters where !sessionCharIds.contains(card.id) {
+                for card in store.workspace.characters.flatMap(\.allVersions) {
                     for lid in card.allBoundLorebookIds where !boundLoreIds.contains(lid) {
                         otherIds.insert(lid)
                     }
@@ -731,18 +731,12 @@ private struct SessionRegexMultiPickerSheet: View {
     var body: some View {
         NavigationStack {
             let session = store.workspace.sessions.first(where: { $0.id == sessionId })
-            let charIds = Set(session?.characterIds ?? [])
-            let allBoundToAnyChar: Set<UUID> = {
-                var set = Set<UUID>()
-                for c in store.workspace.characters {
-                    for rid in c.embeddedRegexIds { set.insert(rid) }
-                }
-                return set
-            }()
-            let sessionCharScripts = filteredScripts.filter { script in
-                if let oid = script.ownerCharacterId, charIds.contains(oid) { return true }
-                return store.workspace.characters.contains(where: { charIds.contains($0.id) && $0.embeddedRegexIds.contains(script.id) })
-            }
+            let allBoundToAnyChar = Set(store.workspace.characters.flatMap(\.allVersions).flatMap(\.embeddedRegexIds))
+            let scopedIds = Set((session?.characterIds ?? []).flatMap { id -> [UUID] in
+                guard let root = store.character(for: id) else { return [] }
+                return store.regexScripts(ownedBy: id, versionId: session?.lockedSlot(for: root)).map(\.id)
+            })
+            let sessionCharScripts = filteredScripts.filter { scopedIds.contains($0.id) }
             let globalOnlyScripts = filteredScripts.filter { script in
                 script.ownerCharacterId == nil && !allBoundToAnyChar.contains(script.id)
             }
@@ -842,7 +836,7 @@ private struct SessionRegexMultiPickerSheet: View {
                 if let s = store.workspace.sessions.first(where: { $0.id == sessionId }) {
                     let globalIds = Set(store.activeGlobalRegexScripts(for: s).map(\.id))
                     if let existing = s.attachedRegexIds {
-                        let anyCharOwned = Set(store.workspace.characters.flatMap(\.embeddedRegexIds))
+                        let anyCharOwned = Set(store.workspace.characters.flatMap(\.allVersions).flatMap(\.embeddedRegexIds))
                         let cleaned = existing.filter { id in
                             guard let sc = store.workspace.regexScripts.first(where: { $0.id == id }) else { return false }
                             return sc.ownerCharacterId == nil && !anyCharOwned.contains(id)
@@ -1112,6 +1106,7 @@ private struct AddCharacterToSessionSheet: View {
     @Environment(\.dismiss) private var dismiss
     let sessionId: UUID
 
+    @State private var selectedVersionIds: [UUID: UUID] = [:]
     @State private var enterCurrentSceneImmediately: Bool = true
 
     var body: some View {
@@ -1134,21 +1129,27 @@ private struct AddCharacterToSessionSheet: View {
                         .foregroundColor(.secondary)
                 } else {
                     Section("选择要邀请的角色") {
-                        ForEach(candidates) { card in
+                        ForEach(candidates) { root in
+                            let slot = selectedVersionIds[root.id] ?? root.activeSlotID
+                            let card = root.previewCard(slot)
                             Button {
                                 let targetScene: String? = enterCurrentSceneImmediately ? nil : ChatSession.offStageSceneId
-                                store.addCharacterToSession(sessionId: sessionId, character: card, initialScene: targetScene)
+                                store.addCharacterToSession(sessionId: sessionId, character: root, initialScene: targetScene, versionId: slot)
                                 dismiss()
                             } label: {
                                 HStack(spacing: 12) {
                                     AvatarView(fileName: card.displayPortrait, fallbackTitle: card.displayName, size: 40, shape: .circle)
-                                    Text(card.displayName)
-                                        .foregroundColor(TavoPalette.textPrimary)
+                                    VStack(alignment: .leading) {
+                                        Text(card.displayName).foregroundColor(TavoPalette.textPrimary)
+                                        Text("\(card.allBoundLorebookIds.count) 本世界书 · \(store.regexScripts(ownedBy: root.id, versionId: slot).count) 条专属正则")
+                                            .font(.caption2).foregroundColor(TavoPalette.plumMuted)
+                                    }
                                     Spacer()
                                     Image(systemName: "plus.circle.fill")
                                         .foregroundColor(TavoPalette.champagne)
                                 }
-                            }
+                            }.buttonStyle(.plain)
+                            if root.slotCount > 1 { VersionChoiceMenu(root: root, selections: $selectedVersionIds) }
                         }
                     }
                 }
@@ -1170,7 +1171,7 @@ private struct SessionStatsSheet: View {
         if let session = store.workspace.sessions.first(where: { $0.id == sessionId }) {
             let stats = session.computeStats()
             let persona = store.resolvedPersona(for: session)
-            let primaryChar = store.character(for: session.primaryCharacterId)
+            let primaryChar = store.resolvedCharacter(id: session.primaryCharacterId, in: session)
 
             VStack(spacing: 20) {
                 Text(session.title)

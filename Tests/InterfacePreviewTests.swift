@@ -267,6 +267,17 @@ final class InterfacePreviewTests: XCTestCase {
             store.workspace.gallery.items.append(photo)
         }
         store.workspace.gallery.wallpaper.enabled = true
+        let first = store.workspace.gallery.items[0]
+        var version = cards[0].baseSnapshot
+        version.firstMessage = "灯塔刚亮，陪我去码头走走吧。"
+        version.avatarFileName = first.fileName
+        let slot = CharacterCardVersion(label: "灯塔版", galleryPhotoId: first.id, avatarFileName: first.fileName, snapshot: version)
+        store.workspace.gallery.items[0].hasEmbeddedCard = true
+        store.workspace.gallery.items[0].embeddedCardName = cards[0].displayName
+        store.workspace.characters[0].versions = [slot]
+        store.workspace.characters[0].activeVersionId = slot.id
+        try await capture("versions-group", DrawerCreateGroupSheet(initialSelections: [cards[0].id: cards[0].id, cards[1].id: cards[1].id]) { _, _, _, _, _ in })
+        try await capture("versions-compare", VersionComparison(root: store.workspace.characters[0], slot: cards[0].id))
         try await capture("gallery-detail", NavigationStack {
             CharacterDetailView(characterId: cards[0].id, onStartSession: { _ in })
         })

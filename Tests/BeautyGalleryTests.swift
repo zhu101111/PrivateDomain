@@ -217,7 +217,7 @@ final class BeautyGalleryTests: XCTestCase {
 
     func testResolutionThresholdsAndCategoryRemoval() {
         var photo = GalleryPhoto(fileName: "test.png", pixelWidth: 800, pixelHeight: 600)
-        XCTAssertEqual(photo.resolutionLabel, "800×600")
+        XCTAssertNil(photo.resolutionLabel)
         photo.pixelHeight = 1920
         XCTAssertEqual(photo.resolutionLabel, "2K")
         photo.pixelWidth = 3200

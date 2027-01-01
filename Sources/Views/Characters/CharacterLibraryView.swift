@@ -151,12 +151,12 @@ struct CharacterLibraryView: View {
                                     )
                                 }
                                 .buttonStyle(ScalePressButtonStyle())
-                                .overlay(alignment: .topLeading) {
+                                .overlay(alignment: .topTrailing) {
                                     if let count = counts[card.id] {
                                         GalleryCountButton(count: count) {
-                                            galleryPreview = GallerySelection(photos: store.workspace.gallery.photos(for: [card.id]))
+                                            galleryPreview = GallerySelection(photos: card.orderedPhotos(store.workspace.gallery), characterID: card.id)
                                         }
-                                        .padding(.leading, 7).padding(.top, card.isFavorite ? 36 : 0)
+                                        .padding(.trailing, 52).padding(.top, 5)
                                     }
                                 }
                             }
@@ -292,7 +292,7 @@ private struct TavoPortraitCharacterCard: View {
         PortraitTile(compact: compact) {
             ZStack(alignment: .bottom) {
                 AvatarView(
-                    fileName: card.displayPortrait,
+                    fileName: card.resolvedCard().displayPortrait,
                     fallbackTitle: card.displayName,
                     size: compact ? 158 : 228,
                     shape: .rounded,
@@ -370,6 +370,13 @@ private struct TavoPortraitCharacterCard: View {
                     Spacer()
 
                     VStack(alignment: .leading, spacing: 3) {
+                        if card.slotCount > 1 {
+                            HStack(spacing: 5) {
+                                Circle().fill(TavoPalette.champagne).frame(width: 6, height: 6)
+                                Text("\(card.activeLabel) · \(card.slotCount)版").lineLimit(1)
+                            }.font(.caption2.bold()).padding(.horizontal, 7).padding(.vertical, 4)
+                                .background(.black.opacity(0.52), in: Capsule())
+                        }
                         Text(card.displayName)
                             .font(compact ? .subheadline.weight(.semibold) : .title3.weight(.semibold))
                             .foregroundColor(.white)

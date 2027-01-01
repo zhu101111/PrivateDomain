@@ -26,6 +26,24 @@ enum PNGChunkCodec {
         return Array(data.prefix(8)) == pngSignature
     }
 
+    // Detect even a damaged or unsupported payload before offering lossy conversion.
+    static func hasCharacterKeyword(_ bytes: Data) -> Bool {
+        guard isPNG(bytes) else { return false }
+        var offset = 8
+        while offset + 12 <= bytes.count {
+            let length = Int(readUInt32BE(bytes, at: offset))
+            let start = offset + 8
+            guard start + length + 4 <= bytes.count else { break }
+            let type = String(decoding: bytes[(start - 4)..<start], as: UTF8.self)
+            if ["tEXt", "iTXt", "zTXt"].contains(type) {
+                let key = bytes[start..<(start + min(6, length))].prefix(while: { $0 != 0 })
+                if ["chara", "ccv3"].contains(String(decoding: key, as: UTF8.self).lowercased()) { return true }
+            }
+            offset = start + length + 4
+        }
+        return false
+    }
+
     /// Extracts all text metadata chunks (tEXt / iTXt / zTXt) keyed by lowercase keyword.
     static func extractTextChunks(from pngData: Data) throws -> [String: String] {
         guard isPNG(pngData) else {
@@ -46,6 +64,11 @@ enum PNGChunkCodec {
             guard dataEnd <= pngData.count, nextOffset <= pngData.count else { break }
 
             let chunkType = String(data: pngData.subdata(in: typeStart..<typeEnd), encoding: .ascii) ?? ""
+            guard ["tEXt", "iTXt", "zTXt"].contains(chunkType) else {
+                if chunkType == "IEND" { break }
+                offset = nextOffset
+                continue
+            }
             let chunkData = pngData.subdata(in: dataStart..<dataEnd)
 
             if chunkType == "tEXt" {
