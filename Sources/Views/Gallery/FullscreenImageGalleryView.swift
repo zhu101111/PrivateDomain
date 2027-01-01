@@ -4,6 +4,8 @@ import SwiftUI
 struct FullscreenImageGalleryView: View {
     @EnvironmentObject private var store: TavernStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var files: [String]
     @State private var index: Int
     @State private var bars = true
@@ -31,14 +33,10 @@ struct FullscreenImageGalleryView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            TabView(selection: $index) {
-                ForEach(Array(files.enumerated()), id: \.offset) { i, name in
-                    ZoomableImagePage(fileName: name, active: index == i, nearby: abs(index - i) <= 1,
-                                      toggle: { bars.toggle() }, close: { dismiss() })
-                        .id(name).tag(i)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never)).ignoresSafeArea()
+            PhotoPager(files: files, index: $index, storage: store.storage,
+                       animating: phase == .active && !reduceMotion,
+                       toggle: { bars.toggle() }, close: { dismiss() })
+                .ignoresSafeArea()
             if bars {
                 VStack(spacing: 12) {
                     HStack(spacing: 12) {
@@ -136,165 +134,6 @@ struct FullscreenImageGalleryView: View {
                 Image(systemName: icon).font(.body)
                 Text(title).font(.caption.weight(.medium))
             }.frame(maxWidth: .infinity, minHeight: 44).foregroundColor(selected ? TavoPalette.champagne : .white)
-        }
-    }
-}
-
-private struct ZoomableImagePage: View {
-    @EnvironmentObject private var store: TavernStore
-    let fileName: String
-    let active: Bool
-    let nearby: Bool
-    let toggle: () -> Void
-    let close: () -> Void
-    @Environment(\.scenePhase) private var phase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var preview: UIImage?
-    @State private var full: UIImage?
-    @State private var zoomed = false
-    @State private var failed = false
-
-    var body: some View {
-        Group {
-            if let image = full ?? preview, nearby {
-                ZoomSurface(image: image, zoomed: $zoomed, toggle: toggle, close: close)
-                    .id(active)
-            } else if failed {
-                Text("无法读取原图")
-            } else { ProgressView().tint(.white) }
-        }
-        .task(id: nearby) {
-            guard nearby else { preview = nil; return }
-            if let portrait = DemoPortrait(rawValue: fileName) {
-                preview = UIImage(named: portrait.asset)
-            } else if let url = store.storage.mediaURL(for: fileName) {
-                let result = await GalleryImageLoader.shared.image(at: url, pixels: 2048)
-                if !Task.isCancelled { preview = result; failed = result == nil }
-            } else { failed = true }
-        }
-        .task(id: active && !zoomed && phase == .active && !reduceMotion) {
-            guard active, !zoomed, phase == .active, !reduceMotion,
-                  ["gif", "webp"].contains((fileName as NSString).pathExtension.lowercased()),
-                  let url = store.storage.mediaURL(for: fileName), let animation = await GalleryMediaService.shared.animation(at: url) else { return }
-            while !Task.isCancelled, let (image, delay) = await animation.next() {
-                guard !Task.isCancelled else { return }
-                preview = image
-                do { try await Task.sleep(nanoseconds: delay) } catch { return }
-            }
-        }
-        .task(id: zoomed && active) {
-            guard active, zoomed, let url = store.storage.mediaURL(for: fileName) else { full = nil; return }
-            let result = await GalleryImageLoader.shared.image(at: url, pixels: 5120)
-            if !Task.isCancelled { full = result }
-        }
-        .onChange(of: active) { if !$0 { zoomed = false; full = nil } }
-        .onDisappear { zoomed = false; full = nil; preview = nil }
-    }
-}
-
-// UIKit owns each page's pinch scale and content offset. At 1x, horizontal drags
-// belong to the pager, and a downward swipe dismisses the viewer.
-private struct ZoomSurface: UIViewRepresentable {
-    let image: UIImage
-    @Binding var zoomed: Bool
-    let toggle: () -> Void
-    let close: () -> Void
-
-    func makeUIView(context: Context) -> PhotoScrollView {
-        let scroll = PhotoScrollView()
-        scroll.changed = { zoomed = $0 }
-        scroll.toggle = toggle
-        scroll.close = close
-        return scroll
-    }
-
-    func updateUIView(_ view: PhotoScrollView, context: Context) {
-        view.display(image)
-    }
-}
-
-private final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
-    let picture = UIImageView()
-    var toggle: (() -> Void)?
-    var close: (() -> Void)?
-    var changed: ((Bool) -> Void)?
-    private var viewport = CGSize.zero
-    private lazy var pull = UIPanGestureRecognizer(target: self, action: #selector(pullDown(_:)))
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        delegate = self
-        maximumZoomScale = 6
-        showsHorizontalScrollIndicator = false
-        showsVerticalScrollIndicator = false
-        contentInsetAdjustmentBehavior = .never
-        picture.contentMode = .scaleAspectFit
-        addSubview(picture)
-        let single = UITapGestureRecognizer(target: self, action: #selector(singleTap))
-        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
-        double.numberOfTapsRequired = 2
-        single.require(toFail: double)
-        addGestureRecognizer(single)
-        addGestureRecognizer(double)
-        pull.maximumNumberOfTouches = 1
-        addGestureRecognizer(pull)
-    }
-
-    required init?(coder: NSCoder) { return nil }
-
-    func display(_ image: UIImage) {
-        guard picture.image !== image else { return }
-        picture.image = image
-        setNeedsLayout()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard let image = picture.image, bounds.width > 0, bounds.height > 0 else { return }
-        if viewport != bounds.size || picture.bounds.isEmpty {
-            viewport = bounds.size
-            zoomScale = 1
-            let factor = min(bounds.width / image.size.width, bounds.height / image.size.height)
-            picture.frame = CGRect(origin: .zero, size: CGSize(width: image.size.width * factor, height: image.size.height * factor))
-            contentSize = picture.bounds.size
-        }
-        centerPhoto()
-    }
-
-    private func centerPhoto() {
-        picture.center = CGPoint(x: max(contentSize.width, bounds.width) / 2, y: max(contentSize.height, bounds.height) / 2)
-    }
-
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        centerPhoto()
-        changed?(zoomScale > 1.05)
-    }
-
-    @objc private func singleTap() { toggle?() }
-    @objc private func doubleTap(_ tap: UITapGestureRecognizer) {
-        if zoomScale > 1.01 { setZoomScale(1, animated: true); return }
-        let point = tap.location(in: picture)
-        let size = CGSize(width: bounds.width / 2.5, height: bounds.height / 2.5)
-        zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
-                        width: size.width, height: size.height), animated: true)
-    }
-    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === pull {
-            let velocity = pull.velocity(in: self)
-            return zoomScale <= 1.01 && pull.numberOfTouches == 1 && velocity.y > abs(velocity.x) * 1.3
-        }
-        return super.gestureRecognizerShouldBegin(gestureRecognizer)
-    }
-
-    @objc private func pullDown(_ recognizer: UIPanGestureRecognizer) {
-        let dy = max(0, recognizer.translation(in: self).y)
-        if recognizer.state == .changed {
-            picture.transform = CGAffineTransform(translationX: 0, y: dy)
-        } else if recognizer.state == .ended && (dy > bounds.height * 0.14 || recognizer.velocity(in: self).y > 750) {
-            close?()
-        } else if recognizer.state != .began {
-            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2) { self.picture.transform = .identity }
         }
     }
 }
