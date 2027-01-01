@@ -91,7 +91,6 @@ struct MainTabView: View {
                     }
                 }
                 .scaleEffect(isAnyDrawerOpen && !reduceMotion ? 0.955 : 1.0)
-                .blur(radius: isAnyDrawerOpen && !reduceMotion ? 1.6 : 0)
                 .accessibilityHidden(isAnyDrawerOpen)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 36, coordinateSpace: .local)
@@ -584,7 +583,6 @@ struct LeftDrawerView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
             }
-            .liquidScrollFade(axis: .vertical, leading: 8, trailing: 14)
             .scrollDismissesKeyboard(.immediately)
 
             Rectangle().fill(TavoPalette.dividerDark).frame(height: 0.6)

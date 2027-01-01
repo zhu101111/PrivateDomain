@@ -27,6 +27,12 @@ final class PhotoPagingView: UIScrollView, UIScrollViewDelegate {
     private let storage: StorageService
     private let previews = GalleryImageLoader()
     private let thumbnails = GalleryImageLoader()
+    private let previewCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 6
+        cache.totalCostLimit = 36 * 1024 * 1024
+        return cache
+    }()
     private(set) var pages = [Int: PhotoScrollView]()
     private(set) var selection = 0
     private var files: [String] = []
@@ -109,7 +115,7 @@ final class PhotoPagingView: UIScrollView, UIScrollViewDelegate {
                     page.setPlayback(!zoomed && self.animating)
                 }
                 addSubview(page)
-                page.load(storage: storage, previews: previews, thumbnails: thumbnails, priority: i == center ? .userInitiated : .utility)
+                page.load(storage: storage, previews: previews, thumbnails: thumbnails, previewCache: previewCache, priority: i == center ? .userInitiated : .utility)
             }
             pages[i] = page
             let frame = CGRect(x: CGFloat(i) * size.width, y: 0, width: size.width, height: size.height)
@@ -121,6 +127,7 @@ final class PhotoPagingView: UIScrollView, UIScrollViewDelegate {
     func releasePages() {
         for page in pages.values { page.releaseImage() }
         pages.removeAll()
+        previewCache.removeAllObjects()
         anchor = -1
     }
 
@@ -184,6 +191,7 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
     private var detailTask: Task<Void, Never>?
     private var animationTask: Task<Void, Never>?
     private var zoomed = false
+    private var wantsDetail = false
     private var showingDetail = false
     private var playback = false
     private let loading = UIActivityIndicatorView(style: .medium)
@@ -221,7 +229,7 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
 
     required init?(coder: NSCoder) { return nil }
 
-    func load(storage: StorageService, previews: GalleryImageLoader, thumbnails: GalleryImageLoader, priority: TaskPriority) {
+    func load(storage: StorageService, previews: GalleryImageLoader, thumbnails: GalleryImageLoader, previewCache: NSCache<NSString, UIImage>, priority: TaskPriority) {
         if let portrait = DemoPortrait(rawValue: fileName), let image = UIImage(named: portrait.asset) {
             preview = image
             display(image)
@@ -230,6 +238,12 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
         guard StorageService.isMediaName(fileName) else { errorLabel.isHidden = false; return }
         let file = storage.mediaDirectory.appendingPathComponent(fileName)
         url = file
+        let previewKey = file.path as NSString
+        if let cachedPreview = previewCache.object(forKey: previewKey) {
+            preview = cachedPreview
+            display(cachedPreview)
+            return
+        }
         if let cached = AvatarImageCache.shared.image(forKey: "\(file.path)#560") {
             display(cached)
         } else {
@@ -240,7 +254,7 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
                 self.display(thumb)
             }
         }
-        previewTask = Task(priority: priority) { [weak self] in
+        previewTask = Task(priority: priority) { [weak self, weak previewCache] in
             let image = await previews.image(at: file, pixels: 2048)
             guard !Task.isCancelled, let self else { return }
             self.loading.stopAnimating()
@@ -248,6 +262,8 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
                 self.errorLabel.isHidden = self.picture.image != nil
                 return
             }
+            let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+            previewCache?.setObject(image, forKey: previewKey, cost: max(1, cost))
             self.preview = image
             if !self.showingDetail { self.display(image) }
         }
@@ -281,20 +297,23 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
 
     func resetZoom() {
         if zoomScale != 1 { setZoomScale(1, animated: false) }
-        updateDetail(false)
+        updateZoom(isZoomed: false, loadDetail: false)
         if contentOffset != .zero { contentOffset = .zero }
     }
 
-    private func updateDetail(_ enabled: Bool) {
-        guard enabled != zoomed else { return }
-        zoomed = enabled
-        changed?(enabled)
+    private func updateZoom(isZoomed: Bool, loadDetail: Bool) {
+        if isZoomed != zoomed {
+            zoomed = isZoomed
+            changed?(isZoomed)
+        }
+        guard loadDetail != wantsDetail else { return }
+        wantsDetail = loadDetail
         detailTask?.cancel()
         detailTask = nil
-        if enabled, let url {
+        if loadDetail, let url {
             detailTask = Task { [weak self] in
-                let image = await GalleryImageLoader.shared.image(at: url, pixels: 5120)
-                guard !Task.isCancelled, let self, self.zoomed, let image else { return }
+                let image = await GalleryImageLoader.shared.image(at: url, pixels: 3200)
+                guard !Task.isCancelled, let self, self.wantsDetail, let image else { return }
                 self.showingDetail = true
                 self.display(image)
             }
@@ -334,7 +353,7 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate {
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerPhoto()
-        updateDetail(zoomScale > 1.001)
+        updateZoom(isZoomed: zoomScale > 1.001, loadDetail: zoomScale > 1.25)
     }
 
     @objc private func singleTap() { toggle?() }

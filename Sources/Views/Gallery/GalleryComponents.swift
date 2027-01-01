@@ -48,15 +48,23 @@ struct GalleryImage: View {
         .background(TavoPalette.cardDark)
         .clipped()
         .task(id: url?.path ?? fileName) {
-            image = nil
             missing = false
-            guard let path = url ?? store.storage.mediaURL(for: fileName) else { missing = true; return }
+            guard let path = url ?? store.storage.mediaURL(for: fileName) else {
+                image = nil
+                missing = true
+                return
+            }
+            if pixels <= 640, let cached = AvatarImageCache.shared.image(forKey: "\(path.path)#\(pixels)") {
+                if image !== cached { image = cached }
+                return
+            }
+            image = nil
             let result = await GalleryImageLoader.shared.image(at: path, pixels: pixels, cached: pixels <= 640)
             guard !Task.isCancelled else { return }
             image = result
             missing = result == nil
         }
-        .onDisappear { image = nil }
+        .onDisappear { if pixels > 640 { image = nil } }
     }
 }
 
@@ -114,7 +122,7 @@ struct GalleryChip: View {
             .foregroundColor(active ? TavoPalette.champagneInk : TavoPalette.textPrimary)
             .padding(.horizontal, 11).frame(height: 34)
             .background { if active { Capsule().fill(TavoPalette.primaryGradient) } }
-            .liquidGlass(in: Capsule(), shadowRadius: 3)
+            .liquidGlass(in: Capsule(), shadowRadius: 0, useMaterial: false)
             .frame(minHeight: 42)
         }.buttonStyle(ScalePressButtonStyle())
         .accessibilityAddTraits(active ? .isSelected : [])

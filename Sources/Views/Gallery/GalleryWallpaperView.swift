@@ -119,7 +119,7 @@ struct GalleryWallpaperView: View {
         let settings = gallery.wallpaper
         let names = gallery.wallpapers(for: characterIDs).map(\.fileName)
         GeometryReader { proxy in
-            let pixels = Int(max(proxy.size.width, proxy.size.height) * max(1, scale))
+            let pixels = min(2048, Int(max(proxy.size.width, proxy.size.height) * max(1, scale)))
             let request = WallpaperRequest(names: names, pixels: pixels, interval: settings.intervalSeconds,
                                            shuffle: settings.shuffle, advance: store.wallpaperAdvance, active: phase == .active)
             ZStack {

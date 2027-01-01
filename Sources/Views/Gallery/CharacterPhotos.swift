@@ -102,7 +102,7 @@ struct GalleryCountButton: View {
                 Text("\(count)").monospacedDigit()
             }
             .font(.caption.bold()).foregroundColor(.white).padding(.horizontal, 9).padding(.vertical, 6)
-            .liquidGlass(in: Capsule(), tint: .black, tintOpacity: 0.7, shadowRadius: 5)
+            .liquidGlass(in: Capsule(), tint: .black, tintOpacity: 0.7, shadowRadius: 0, useMaterial: false)
             .frame(minHeight: 44)
         }.buttonStyle(.plain).accessibilityLabel("看 \(count) 张美照")
     }

@@ -1,5 +1,12 @@
 # 私人邻域（PrivateDomain）项目索引
 
+## 2.23.1（Build 74）流畅度优化
+
+- 去掉聊天滚动区、群聊角色条、角色库标签条和左抽屉的全屏 `.liquidScrollFade` 离屏遮罩，并移除抽屉开关时的整屏动态 `.blur()`，保留缩放景深动画。
+- `liquidGlass` 增加 `useMaterial` 开关且 `shadowRadius <= 0` 不挂阴影；聊天滚动气泡、气泡操作条、群聊角色条、美图筛选胶囊、角色卡美照角标和 `VelvetCard` 默认改为轻量渐变玻璃底，顶栏和输入框保留静态毛玻璃。
+- 修复 `MessageThumbnailView` 主线程读取原图解码问题（跟随工作区目录异步降采样至 `336px` 并复用缓存）；`GalleryImage` 缩略图（`<= 640px`）离开视野不再清空并先同步查缓存；`PhotoPager` 增加会话内 `previewCache`（6 张 / 36 MB），放大细节解码阈值提至 `1.25x`、上限 `3200px`（补 `Tests/PhotoPagerTests.swift` 回归测试）。
+- 启用轮播壁纸时不再解码绘制底层主题大图，轮播与背景图上限统一为 `2048px`；流式吐字节奏由 `25ms` 改为 `33.3ms`（30Hz 对齐刷新率）；蓝气泡分段移除嵌套 `LazyVStack`；`ChatRoomView` 与 `TavernStore` 缓存深度正则判断与状态栏角色集合；`AutoContinueMerger.requiresRichHTMLRendering` 加快速短路；`BeautyGalleryView` 筛选计数单次遍历；`RichMessageWebView` `iframe` `MutationObserver` 限制 `attributeFilter`。
+
 ## 2.23.0（Build 73）多版本角色与对话锁定
 
 - 角色详情从「添加版本卡」选择美图库里的含卡 PNG，或从相册、文件、剪贴板导入。每个角色保留一份主卡和多个独立快照，单次只生效一版。点击版本卡可比较开场、世界书和正则，确认时决定是否同步头像。版本菜单可重命名或卸下，卸下保留原图。编辑主卡与导出当前版分开操作。
@@ -78,7 +85,7 @@
 - **项目名称**：私人邻域（`PrivateDomain`）
 - **定位**：模仿 Tavo 打造的高兼容性 iOS 16+ 原生 SwiftUI AI 角色扮演酒馆客户端（纯本地数据存储、BYOK 私有 API、全生态文件格式导入导出）。
 - **最后更新**：2027-01-01
-- **当前版本**：`2.22.1` (Build `71`)
+- **当前版本**：`2.23.1` (Build `74`)
 - **仓库地址**：`https://github.com/zhu101111/PrivateDomain`
 
 ## 目录与关键文件

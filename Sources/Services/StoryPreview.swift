@@ -106,7 +106,7 @@ final class StoryPreview: ObservableObject {
         playback = Task { @MainActor [weak self] in
             var cursor = stride
             while cursor < characters.count {
-                do { try await Task.sleep(nanoseconds: 25_000_000) } catch { return }
+                do { try await Task.sleep(nanoseconds: 33_333_333) } catch { return }
                 guard !Task.isCancelled, let self else { return }
                 self.objectWillChange.send()
                 let end = min(cursor + stride, characters.count)

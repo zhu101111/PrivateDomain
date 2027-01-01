@@ -103,7 +103,6 @@ struct CharacterLibraryView: View {
                         }
                         .padding(.horizontal, 16)
                     }
-                    .liquidScrollFade(axis: .horizontal, leading: 10, trailing: 22)
 
                     libraryControls(count: results.count)
                     if results.isEmpty {
@@ -292,7 +291,7 @@ private struct TavoPortraitCharacterCard: View {
         PortraitTile(compact: compact) {
             ZStack(alignment: .bottom) {
                 AvatarView(
-                    fileName: card.resolvedCard().displayPortrait,
+                    fileName: card.versions.isEmpty ? card.displayPortrait : card.resolvedCard().displayPortrait,
                     fallbackTitle: card.displayName,
                     size: compact ? 158 : 228,
                     shape: .rounded,
@@ -319,12 +318,7 @@ private struct TavoPortraitCharacterCard: View {
                                 .font(.system(size: compact ? 11 : 12.5, weight: .semibold))
                                 .foregroundColor(TavoPalette.lamplight)
                                 .frame(width: 28, height: 28)
-                                .background {
-                                    ZStack {
-                                        Circle().fill(.ultraThinMaterial)
-                                        Circle().fill(Color.black.opacity(0.46))
-                                    }
-                                }
+                                .background(Color.black.opacity(0.56), in: Circle())
                                 .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6))
                                 .padding(.leading, 9)
                                 .accessibilityLabel("已收藏")
@@ -354,12 +348,7 @@ private struct TavoPortraitCharacterCard: View {
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(width: 28, height: 28)
-                                .background {
-                                    ZStack {
-                                        Circle().fill(.ultraThinMaterial)
-                                        Circle().fill(Color.black.opacity(0.46))
-                                    }
-                                }
+                                .background(Color.black.opacity(0.56), in: Circle())
                                 .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6))
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
@@ -401,7 +390,7 @@ private struct TavoPortraitCharacterCard: View {
                 .strokeBorder(TavoPalette.glassSpecularRim, lineWidth: 0.65)
                 .allowsHitTesting(false)
         )
-        .shadow(color: .black.opacity(0.36), radius: 14, x: 0, y: 6)
+        .shadow(color: .black.opacity(0.26), radius: 6, x: 0, y: 3)
     }
 }
 

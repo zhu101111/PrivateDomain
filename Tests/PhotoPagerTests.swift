@@ -111,4 +111,17 @@ final class PhotoPagerTests: XCTestCase {
         XCTAssertEqual(pager.pages[3]?.fileName, names[3])
         XCTAssertEqual(pager.contentOffset.x, 3 * 812, accuracy: 0.01)
     }
+
+    @MainActor func testRevisitedPageUsesPreviewCacheImmediatelyAndClearsOnRelease() async throws {
+        let (pager, _) = try makePager()
+        try await ready(pager)
+        scroll(pager, 5)
+        pager.scrollViewDidEndDecelerating(pager)
+        XCTAssertNil(pager.pages[2])
+        scroll(pager, 2)
+        pager.scrollViewDidEndDecelerating(pager)
+        XCTAssertTrue(try XCTUnwrap(pager.pages[2]).hasPreview)
+        pager.releasePages()
+        XCTAssertTrue(pager.pages.isEmpty)
+    }
 }

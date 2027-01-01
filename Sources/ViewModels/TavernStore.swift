@@ -563,9 +563,28 @@ final class TavernStore: ObservableObject {
         return copy
     }
 
+    func hasDepthBoundedDisplayRegex() -> Bool {
+        workspace.regexScripts.contains {
+            !$0.disabled && (!$0.promptOnly || $0.markdownOnly) && ($0.minDepth != nil || $0.maxDepth != nil)
+        }
+    }
+
+    func statusBarSpeakers(for session: ChatSession, messages: [ChatMessage]) -> Set<UUID?> {
+        var checked = Set<UUID?>()
+        var result = Set<UUID?>()
+        for msg in messages where msg.role == .assistant && !msg.renderedHTML.isEmpty {
+            let speakerId = msg.speakerCharacterId ?? session.primaryCharacterId
+            guard checked.insert(speakerId).inserted else { continue }
+            if MVUEngine.hasDisplayStatusBar(in: activeRegexScripts(for: session, speakerCharacterId: speakerId)) {
+                result.insert(speakerId)
+            }
+        }
+        return result
+    }
+
     /// Renders a message's display text by applying live display-scope regexes (`forPrompt: false`) without mutating raw stored content.
     /// Uses an O(1) in-memory cache so scrolling and streaming in group chats never stall the main thread.
-    func renderedDisplayContent(for message: ChatMessage, in session: ChatSession, depthFromBottom: Int = 0) -> String {
+    func renderedDisplayContent(for message: ChatMessage, in session: ChatSession, depthFromBottom: Int = 0, hasDepthBoundedRegex: Bool? = nil) -> String {
         let isGroup = session.chatMode == .group || session.isGroupChat || session.characterIds.count > 1
         let speakerId: UUID? = (message.role == .user)
             ? (isGroup ? nil : session.primaryCharacterId)
@@ -573,9 +592,7 @@ final class TavernStore: ObservableObject {
 
         let effectiveVars = message.stateSnapshot?.chatVariables ?? session.chatVariables
         // Unbounded display rules yield the same output when a new message shifts every depth.
-        let renderDepth = workspace.regexScripts.contains {
-            !$0.disabled && (!$0.promptOnly || $0.markdownOnly) && ($0.minDepth != nil || $0.maxDepth != nil)
-        } ? depthFromBottom : 0
+        let renderDepth = (hasDepthBoundedRegex ?? hasDepthBoundedDisplayRegex()) ? depthFromBottom : 0
         let cacheKey = "\(displayCacheEpoch)|\(session.id.uuidString)|\(message.id.uuidString)|\(message.currentSwipeIndex)|\(message.content.hashValue)|\(renderDepth)|\(speakerId?.uuidString ?? "g")|\(session.attachedRegexIds?.hashValue ?? 0)|\(effectiveVars.hashValue)"
         if let cached = displayRenderCache[cacheKey] {
             return cached

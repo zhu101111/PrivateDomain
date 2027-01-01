@@ -193,7 +193,8 @@ struct MessageBubbleView: View, Equatable {
                         tint: Color(hex: theme.backgroundSecondaryHex),
                         tintOpacity: theme.canvasIsLight ? 0.72 : 0.48,
                         isLight: theme.canvasIsLight,
-                        shadowRadius: 6
+                        shadowRadius: 0,
+                        useMaterial: false
                     )
             }
             Button { open(.image, displayedText) } label: {
@@ -204,7 +205,8 @@ struct MessageBubbleView: View, Equatable {
                         tint: Color(hex: theme.backgroundSecondaryHex),
                         tintOpacity: theme.canvasIsLight ? 0.72 : 0.48,
                         isLight: theme.canvasIsLight,
-                        shadowRadius: 6
+                        shadowRadius: 0,
+                        useMaterial: false
                     )
             }
         }
@@ -241,7 +243,7 @@ struct MessageBubbleView: View, Equatable {
                     if waitingForStory {
                         EmptyView()
                     } else if let parts {
-                        LazyVStack(alignment: .leading, spacing: 5) {
+                        VStack(alignment: .leading, spacing: 5) {
                             ForEach(parts.indices, id: \.self) { index in
                                 Group {
                                     if isStreaming {
@@ -374,17 +376,13 @@ struct MessageBubbleView: View, Equatable {
                     if parts == nil {
                         let radius = storyLayout ? max(theme.bubbleCornerRadius, 22) : theme.bubbleCornerRadius
                         ZStack {
-                            if !theme.canvasIsLight {
-                                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                    .fill(.ultraThinMaterial)
-                            }
                             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                .fill(bubbleColor.opacity(theme.canvasIsLight ? 0.96 : 0.80))
+                                .fill(bubbleColor.opacity(theme.canvasIsLight ? 0.96 : 0.90))
                             RoundedRectangle(cornerRadius: radius, style: .continuous)
                                 .fill(
                                     LinearGradient(
                                         colors: [
-                                            Color.white.opacity(theme.canvasIsLight ? 0.25 : (isUser ? 0.11 : 0.08)),
+                                            Color.white.opacity(theme.canvasIsLight ? 0.22 : (isUser ? 0.11 : 0.08)),
                                             .clear
                                         ],
                                         startPoint: .topLeading,
@@ -420,10 +418,10 @@ struct MessageBubbleView: View, Equatable {
                         .allowsHitTesting(false)
                 )
                 .shadow(
-                    color: parts == nil ? Color.black.opacity(theme.canvasIsLight ? 0.05 : 0.26) : .clear,
-                    radius: theme.canvasIsLight ? 6 : 14,
+                    color: parts == nil ? Color.black.opacity(theme.canvasIsLight ? 0.05 : 0.20) : .clear,
+                    radius: theme.canvasIsLight ? 4 : 7,
                     x: 0,
-                    y: theme.canvasIsLight ? 2 : 5
+                    y: theme.canvasIsLight ? 1.5 : 3
                 )
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: message.currentSwipeIndex)
                 .contextMenu {
@@ -664,7 +662,8 @@ struct MessageBubbleView: View, Equatable {
             tint: Color(hex: theme.backgroundSecondaryHex),
             tintOpacity: theme.canvasIsLight ? 0.78 : 0.50,
             isLight: theme.canvasIsLight,
-            shadowRadius: 8
+            shadowRadius: 0,
+            useMaterial: false
         )
     }
 
@@ -685,7 +684,8 @@ struct MessageBubbleView: View, Equatable {
             tint: Color(hex: theme.backgroundSecondaryHex),
             tintOpacity: theme.canvasIsLight ? 0.78 : 0.52,
             isLight: theme.canvasIsLight,
-            shadowRadius: 10
+            shadowRadius: 0,
+            useMaterial: false
         )
     }
 
@@ -729,6 +729,7 @@ struct MessageBubbleView: View, Equatable {
 }
 
 private struct MessageThumbnailView: View {
+    @Environment(\.avatarStorage) private var storage
     let fileName: String
     @State private var image: UIImage?
 
@@ -746,10 +747,19 @@ private struct MessageThumbnailView: View {
                     .frame(width: 112, height: 112)
             }
         }
-        .task(id: fileName) {
-            if let data = StorageService.shared.loadMediaData(fileName: fileName) {
-                image = UIImage(data: data)
+        .task(id: "\(storage.mediaDirectory.path)/\(fileName)") {
+            guard let url = storage.mediaURL(for: fileName) else {
+                image = nil
+                return
             }
+            let key = "\(url.path)#336"
+            if let cached = AvatarImageCache.shared.image(forKey: key) {
+                image = cached
+                return
+            }
+            let decoded = await GalleryImageLoader.shared.image(at: url, pixels: 336, cached: true)
+            guard !Task.isCancelled else { return }
+            image = decoded
         }
     }
 }

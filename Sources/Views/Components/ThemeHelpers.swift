@@ -86,13 +86,19 @@ struct LiquidGlassModifier<S: InsettableShape>: ViewModifier {
     var tintOpacity: Double = 0.54
     var isLight: Bool = false
     var shadowRadius: CGFloat = 14
+    var useMaterial: Bool = true
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
+        let base = content
             .background {
                 ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(tint.opacity(tintOpacity))
+                    if useMaterial {
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(tint.opacity(tintOpacity))
+                    } else {
+                        shape.fill(tint.opacity(min(0.94, tintOpacity + (isLight ? 0.14 : 0.24))))
+                    }
                     shape.fill(
                         LinearGradient(
                             colors: [Color.white.opacity(isLight ? 0.36 : 0.12), .clear],
@@ -118,7 +124,11 @@ struct LiquidGlassModifier<S: InsettableShape>: ViewModifier {
                     )
                     .allowsHitTesting(false)
             }
-            .shadow(color: .black.opacity(isLight ? 0.08 : 0.30), radius: shadowRadius, x: 0, y: 5)
+        if shadowRadius > 0 {
+            base.shadow(color: .black.opacity(isLight ? 0.08 : 0.26), radius: shadowRadius, x: 0, y: 4)
+        } else {
+            base
+        }
     }
 }
 
@@ -199,9 +209,10 @@ extension View {
         tint: Color = Color(hex: "#122434"),
         tintOpacity: Double = 0.54,
         isLight: Bool = false,
-        shadowRadius: CGFloat = 14
+        shadowRadius: CGFloat = 14,
+        useMaterial: Bool = true
     ) -> some View {
-        modifier(LiquidGlassModifier(shape: shape, tint: tint, tintOpacity: tintOpacity, isLight: isLight, shadowRadius: shadowRadius))
+        modifier(LiquidGlassModifier(shape: shape, tint: tint, tintOpacity: tintOpacity, isLight: isLight, shadowRadius: shadowRadius, useMaterial: useMaterial))
     }
 
     func liquidScrollFade(axis: Axis = .vertical, leading: CGFloat = 14, trailing: CGFloat = 14) -> some View {
@@ -285,6 +296,7 @@ struct GradientIconBadge: View {
 struct VelvetCard<Content: View>: View {
     var padding: CGFloat = 14
     var cornerRadius: CGFloat = 20
+    var useMaterial: Bool = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -292,10 +304,15 @@ struct VelvetCard<Content: View>: View {
             .padding(padding)
             .background {
                 ZStack {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(TavoPalette.cardDark.opacity(0.76))
+                    if useMaterial {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(.ultraThinMaterial)
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(TavoPalette.cardDark.opacity(0.76))
+                    } else {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(TavoPalette.cardDark.opacity(0.90))
+                    }
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .fill(TavoPalette.glassTopSheen)
                 }
@@ -306,7 +323,7 @@ struct VelvetCard<Content: View>: View {
                     .strokeBorder(TavoPalette.glassSpecularRim, lineWidth: 0.65)
                     .allowsHitTesting(false)
             )
-            .shadow(color: .black.opacity(0.24), radius: 12, x: 0, y: 4)
+            .shadow(color: .black.opacity(0.20), radius: 8, x: 0, y: 3)
     }
 }
 

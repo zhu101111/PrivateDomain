@@ -139,9 +139,15 @@ struct BeautyGalleryView: View {
             }.font(.subheadline).padding(10).liquidGlass(in: Capsule()).padding(.horizontal, 16)
         }
         let options: [GalleryFilter] = bindingMode ? [.all, .unbound, .versions, .bound] : [.all, .versions, .unbound, .favorites, .scenes, .wallpapers, .hd]
+        let filterCounts: [GalleryFilter: Int] = bindingMode ? options.reduce(into: [:]) { counts, option in
+            counts[option] = 0
+        } : [:]
+        let resolvedCounts: [GalleryFilter: Int] = bindingMode ? gallery.items.reduce(into: filterCounts) { counts, item in
+            for option in options where option.matches(item) { counts[option, default: 0] += 1 }
+        } : [:]
         GalleryStrip {
             ForEach(options, id: \.self) { option in
-                let title = bindingMode ? "\(option.rawValue) (\(gallery.items.filter(option.matches).count))" : option.rawValue
+                let title = bindingMode ? "\(option.rawValue) (\(resolvedCounts[option, default: 0]))" : option.rawValue
                 GalleryChip(title: title, active: filter == option) { filter = option }
             }
         }

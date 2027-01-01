@@ -199,6 +199,7 @@ enum AutoContinueMerger {
 
     /// Detects whether text contains HTML/CSS/SVG/table/code/rich markdown constructs that benefit from rich WebView rendering.
     static func requiresRichHTMLRendering(_ text: String) -> Bool {
+        guard text.contains("<") || text.contains("```") else { return false }
         let lower = text.lowercased()
         let htmlSignals = [
             "<!doctype", "<html", "<head", "<body", "<script", "<iframe", "<canvas",

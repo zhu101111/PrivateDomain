@@ -1228,7 +1228,10 @@ struct RichMessageWebView: UIViewRepresentable {
                   requestAnimationFrame(() => { pending = false; fitFrame(frame); });
                 };
                 new ResizeObserver(schedule).observe(doc.body);
-                new MutationObserver(schedule).observe(doc.body, {childList:true, subtree:true, attributes:true, characterData:true});
+                new MutationObserver(schedule).observe(doc.body, {
+                  childList: true, subtree: true, attributes: true,
+                  attributeFilter: ['open', 'class', 'style', 'hidden'], characterData: true
+                });
                 doc.addEventListener('load', schedule, true);
                 doc.addEventListener('transitionend', schedule, true);
                 fitFrame(frame);

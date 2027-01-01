@@ -45,12 +45,15 @@ struct ChatRoomView: View {
                 let isGenerating = store.isGeneratingSessionIds.contains(sessionId)
                 let groupChars = store.characters(for: session)
                 let isGroup = session.chatMode == .group || session.isGroupChat || groupChars.count > 1
+                let hasGalleryWallpaper = session.enableBackground && store.workspace.gallery.wallpaper.enabled && !store.workspace.gallery.wallpapers(for: groupChars.map(\.id)).isEmpty
                 let branchMessages = session.activeBranchMessages()
                 let siblingMap = session.siblingIdMapByParent()
                 let fontScale = CGFloat(max(70, min(160, session.fontScalePercent))) / 100.0
+                let hasDepthBoundedRegex = store.hasDepthBoundedDisplayRegex()
+                let statusBarSpeakers = store.statusBarSpeakers(for: session, messages: branchMessages)
 
                 ZStack {
-                    backgroundLayer(theme: theme, enableBackground: session.enableBackground, characters: groupChars.map(\.id))
+                    backgroundLayer(theme: theme, enableBackground: session.enableBackground, characters: groupChars.map(\.id), hasGalleryWallpaper: hasGalleryWallpaper)
 
                     VStack(spacing: 0) {
                         minimalTopBar(session: session, theme: theme, isGroup: isGroup)
@@ -104,10 +107,13 @@ struct ChatRoomView: View {
                                         let streaming = store.streamingMessageIDs[sessionId] == msg.id
                                         let displayText = streaming
                                             ? RegexEngine.storyDisplay(msg.content)
-                                            : store.renderedDisplayContent(for: msg, in: session, depthFromBottom: depthFromBottom)
+                                            : store.renderedDisplayContent(for: msg, in: session, depthFromBottom: depthFromBottom, hasDepthBoundedRegex: hasDepthBoundedRegex)
+                                        let bubbleMsg = (msg.role == .assistant && !msg.renderedHTML.isEmpty && statusBarSpeakers.contains(msg.speakerCharacterId ?? session.primaryCharacterId))
+                                            ? { var copy = msg; copy.renderedHTML = ""; return copy }()
+                                            : msg
                                         MessageBubbleView(
                                             preview: streaming ? store.storyPreview(for: sessionId) : .idle,
-                                            message: store.bubbleMessage(msg, in: session),
+                                            message: bubbleMsg,
                                             renderedDisplayContent: displayText,
                                             avatarFileName: msg.role == .user ? store.resolvedPersona(for: session).avatarFileName : speakerCard?.displayPortrait,
                                             theme: theme,
@@ -208,7 +214,6 @@ struct ChatRoomView: View {
                                 .frame(maxWidth: 740)
                                 .frame(maxWidth: .infinity)
                             }
-                            .liquidScrollFade(axis: .vertical, leading: 14, trailing: 14)
                             .scrollDismissesKeyboard(.interactively)
                             // Only scroll to bottom when the active leaf message ID actually changes (never when loading earlier history or scrolling up!)
                             .onChange(of: branchMessages.last?.id) { leaf in
@@ -317,10 +322,11 @@ struct ChatRoomView: View {
                     Text("将同步回滚该节点之后的所有消息、群聊角色生死/场景位置、好感度等会话变量，以及关联的长记忆摘要。")
                 }
                 .environment(\.colorScheme, theme.canvasIsLight ? .light : .dark)
-                .task(id: theme.backgroundImageFileName) {
+                .task(id: hasGalleryWallpaper ? "__gallery__" : (theme.backgroundImageFileName ?? "")) {
                     bgImage = nil
+                    guard !hasGalleryWallpaper else { return }
                     if let url = store.storage.mediaURL(for: theme.backgroundImageFileName) {
-                        let image = await GalleryImageLoader.shared.image(at: url, pixels: 2560)
+                        let image = await GalleryImageLoader.shared.image(at: url, pixels: 2048)
                         if !Task.isCancelled { bgImage = image }
                     }
                 }
@@ -454,21 +460,23 @@ struct ChatRoomView: View {
         .accessibilityLabel(label)
     }
 
-    private func backgroundLayer(theme: ChatTheme, enableBackground: Bool, characters: [UUID]) -> some View {
+    private func backgroundLayer(theme: ChatTheme, enableBackground: Bool, characters: [UUID], hasGalleryWallpaper: Bool) -> some View {
         // Bound aspect-fill to the viewport so wide wallpapers cannot push controls offscreen.
         LinearGradient(colors: [Color(hex: theme.backgroundHex), Color(hex: theme.backgroundSecondaryHex)],
                        startPoint: .top, endPoint: .bottom)
             .overlay {
-                if enableBackground, let bg = bgImage, theme.backgroundImageFileName != nil {
-                    Image(uiImage: bg).resizable().scaledToFill()
-                        .overlay(Color.black.opacity(theme.backgroundDimOpacity))
-                } else if enableBackground && theme.showsHarbor {
-                    Image("MistHarbor").resizable().scaledToFill()
-                        .overlay(Color(hex: "#051221").opacity(theme.backgroundDimOpacity))
+                if enableBackground && !hasGalleryWallpaper {
+                    if let bg = bgImage, theme.backgroundImageFileName != nil {
+                        Image(uiImage: bg).resizable().scaledToFill()
+                            .overlay(Color.black.opacity(theme.backgroundDimOpacity))
+                    } else if theme.showsHarbor {
+                        Image("MistHarbor").resizable().scaledToFill()
+                            .overlay(Color(hex: "#051221").opacity(theme.backgroundDimOpacity))
+                    }
                 }
             }
             .overlay {
-                if enableBackground && store.workspace.gallery.wallpaper.enabled {
+                if hasGalleryWallpaper {
                     GalleryWallpaperView(characterIDs: characters, themeDim: theme.backgroundDimOpacity)
                         .id(sessionId)
                 }
@@ -532,7 +540,8 @@ struct ChatRoomView: View {
                         tint: theme.canvasAccent,
                         tintOpacity: theme.canvasIsLight ? 0.14 : 0.16,
                         isLight: theme.canvasIsLight,
-                        shadowRadius: 6
+                        shadowRadius: 0,
+                        useMaterial: false
                     )
                 }
 
@@ -581,7 +590,8 @@ struct ChatRoomView: View {
                             tint: Color(hex: theme.backgroundSecondaryHex),
                             tintOpacity: canSpeakNow ? (theme.canvasIsLight ? 0.78 : 0.62) : 0.36,
                             isLight: theme.canvasIsLight,
-                            shadowRadius: 6
+                            shadowRadius: 0,
+                            useMaterial: false
                         )
                     }
                     .disabled(isGenerating)
@@ -601,7 +611,6 @@ struct ChatRoomView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 3)
         }
-        .liquidScrollFade(axis: .horizontal, leading: 10, trailing: 16)
     }
 
 }
