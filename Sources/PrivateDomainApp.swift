@@ -32,6 +32,7 @@ struct PrivateDomainApp: App {
                 }
             }
                 .environmentObject(store)
+                .environment(\.avatarStorage, store.storage)
                 .onChange(of: phase) { value in
                     if value == .background {
                         Task {

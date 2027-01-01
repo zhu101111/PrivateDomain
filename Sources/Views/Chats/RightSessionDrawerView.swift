@@ -760,8 +760,8 @@ private struct SessionRegexMultiPickerSheet: View {
                                         Text(script.scriptName)
                                             .font(.subheadline.weight(.medium))
                                             .foregroundColor(script.disabled ? TavoPalette.textTertiary : TavoPalette.textPrimary)
-                                        if let oid = script.ownerCharacterId, let owner = store.character(for: oid) {
-                                            Text("专属 · \(owner.displayName)")
+                                        if let oid = script.ownerCharacterId {
+                                            Text("专属 · \(store.ownerLabel(for: oid))")
                                                 .font(.caption2.weight(.semibold))
                                                 .foregroundColor(TavoPalette.champagne)
                                                 .padding(.horizontal, 6)
@@ -1101,7 +1101,7 @@ private struct SessionLongMemorySheet: View {
 
 // MARK: - 8. Add Character to Group Chat
 
-private struct AddCharacterToSessionSheet: View {
+struct AddCharacterToSessionSheet: View {
     @EnvironmentObject private var store: TavernStore
     @Environment(\.dismiss) private var dismiss
     let sessionId: UUID

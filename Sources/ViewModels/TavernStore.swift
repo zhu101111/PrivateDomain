@@ -664,8 +664,8 @@ final class TavernStore: ObservableObject {
     func resolvedRegexGroupKey(for script: RegexScript) -> String {
         let explicit = script.groupName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !explicit.isEmpty { return explicit }
-        if let oid = script.ownerCharacterId, let owner = character(for: oid) {
-            return "\(owner.displayName) · 专属正则"
+        if let oid = script.ownerCharacterId {
+            return "\(ownerLabel(for: oid)) · 专属正则"
         }
         return "全局默认正则合集"
     }
@@ -3048,6 +3048,12 @@ final class TavernStore: ObservableObject {
         guard let idx = workspace.deletedCharacters.firstIndex(where: { $0.id == id }) else { return }
         let restored = workspace.deletedCharacters.remove(at: idx)
         workspace.characters.insert(restored, at: 0)
+        for i in workspace.gallery.items.indices {
+            let photo = workspace.gallery.items[i]
+            if restored.versionID(for: photo) != nil, !photo.boundCharacterIds.contains(id) {
+                workspace.gallery.items[i].boundCharacterIds.append(id)
+            }
+        }
         scheduleSave()
         showToast("已还原角色「\(restored.displayName)」")
     }

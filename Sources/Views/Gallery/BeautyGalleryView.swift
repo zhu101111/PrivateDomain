@@ -58,7 +58,7 @@ struct BeautyGalleryView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("美图库", selection: $bindingMode) {
-                    Text("浏览分类").tag(false)
+                    Text("分类浏览").tag(false)
                     Text("角色绑定").tag(true)
                 }
                 .pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 8)

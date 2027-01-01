@@ -34,7 +34,7 @@ struct LorebookListView: View {
                                             .foregroundColor(.accentColor)
                                             .clipShape(Capsule())
                                     }
-                                    if let owner = store.workspace.characters.first(where: { $0.allBoundLorebookIds.contains(book.id) }) {
+                                    if let owner = store.workspace.characters.first(where: { $0.allVersions.contains { $0.allBoundLorebookIds.contains(book.id) } }) {
                                         Text("专属 · \(owner.displayName)")
                                             .font(.caption2.weight(.semibold))
                                             .padding(.horizontal, 6)

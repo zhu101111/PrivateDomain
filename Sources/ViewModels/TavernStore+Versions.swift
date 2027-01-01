@@ -6,6 +6,11 @@ extension TavernStore {
         return root.resolvedCard(for: session?.lockedSlot(for: root))
     }
 
+    func ownerLabel(for slot: UUID) -> String {
+        guard let root = workspace.characters.first(where: { $0.hasSlot(slot) }) else { return "已卸下或删除" }
+        return root.slotCount > 1 ? "\(root.displayName) · \(root.label(for: slot))" : root.displayName
+    }
+
     func repairSessionVersions() {
         if workspace.repairVersionLocks() {
             scheduleSave(immediately: true)
@@ -95,6 +100,10 @@ extension TavernStore {
         guard let i = workspace.characters.firstIndex(where: { $0.id == root.id }) else { return root.id }
         workspace.gallery.edit([photo.id]) {
             if !$0.boundCharacterIds.contains(root.id) { $0.boundCharacterIds.append(root.id) }
+        }
+        if root.avatarFileName == photo.fileName && root.sourceFormat.hasPrefix("png(") {
+            scheduleSave()
+            return root.id
         }
         if let old = root.slot(for: photo) {
             scheduleSave()

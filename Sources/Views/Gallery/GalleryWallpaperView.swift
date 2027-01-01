@@ -11,19 +11,21 @@ struct GalleryDrawerControls: View {
         let photos = store.workspace.gallery.photos(for: ids)
         VelvetCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
-                Button {
-                    if photos.isEmpty { adding = true }
-                    else { viewing = GallerySelection(photos: photos) }
-                } label: {
-                    HStack {
-                        Label("看 TA 的美照 (\(photos.count))", systemImage: "photo.stack")
-                        Spacer()
-                        Image(systemName: photos.isEmpty ? "plus" : "chevron.right")
+                if photos.isEmpty || ids.count > 1 {
+                    Button {
+                        if photos.isEmpty { adding = true }
+                        else { viewing = GallerySelection(photos: photos) }
+                    } label: {
+                        HStack {
+                            Label(photos.isEmpty ? "添加美照" : "群聊美照 (\(photos.count))", systemImage: "photo.stack")
+                            Spacer()
+                            Image(systemName: photos.isEmpty ? "plus" : "chevron.right")
+                        }
+                        .font(.subheadline.bold()).foregroundColor(TavoPalette.champagne)
+                        .frame(minHeight: 36)
                     }
-                    .font(.subheadline.bold()).foregroundColor(TavoPalette.champagne)
-                    .frame(minHeight: 36)
+                    Divider()
                 }
-                Divider()
                 Toggle("显示背景", isOn: Binding(get: { session.enableBackground }, set: { value in
                     if let i = store.workspace.sessions.firstIndex(where: { $0.id == session.id }) {
                         store.workspace.sessions[i].enableBackground = value

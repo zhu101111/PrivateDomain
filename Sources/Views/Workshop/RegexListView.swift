@@ -63,8 +63,8 @@ struct RegexListView: View {
                                     Text(group.key)
                                         .font(.headline)
                                         .foregroundColor(group.enabledCount == 0 ? .secondary : .primary)
-                                    if let oid = group.ownerCharacterId, let owner = store.character(for: oid) {
-                                        Text("专属 · \(owner.displayName)")
+                                    if let oid = group.ownerCharacterId {
+                                        Text("专属 · \(store.ownerLabel(for: oid))")
                                             .font(.caption2.weight(.semibold))
                                             .foregroundColor(TavoPalette.champagne)
                                             .padding(.horizontal, 6)
@@ -318,7 +318,9 @@ private struct RegexEditorSheet: View {
                     Picker("归属范围", selection: $script.ownerCharacterId) {
                         Text("全局通用").tag(UUID?.none)
                         ForEach(store.workspace.characters) { card in
-                            Text("仅限角色：\(card.displayName)").tag(Optional(card.id))
+                            ForEach(card.slotIDs, id: \.self) { slot in
+                                    Text("仅限：\(store.ownerLabel(for: slot))").tag(Optional(slot))
+                                }
                         }
                     }
                 }

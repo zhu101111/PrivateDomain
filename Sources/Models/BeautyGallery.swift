@@ -52,8 +52,9 @@ struct GalleryPhoto: Identifiable, Codable, Hashable, Sendable {
 
     mutating func detach(_ card: CharacterCard) {
         boundCharacterIds.removeAll { $0 == card.id }
-        if !formerCharacterNames.contains(card.displayName) { formerCharacterNames.append(card.displayName) }
-        for slot in card.versions where slot.galleryPhotoId == id || slot.avatarFileName == fileName {
+        let matches = card.versions.filter { $0.galleryPhotoId == id || $0.avatarFileName == fileName }
+        if matches.isEmpty && !formerCharacterNames.contains(card.displayName) { formerCharacterNames.append(card.displayName) }
+        for slot in matches {
             let name = "\(card.displayName) · \(slot.label)"
             if !formerCharacterNames.contains(name) { formerCharacterNames.append(name) }
         }

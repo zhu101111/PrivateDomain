@@ -76,26 +76,50 @@ final class InterfacePreviewTests: XCTestCase {
         window.isHidden = false
         window.layoutIfNeeded()
 
-        @MainActor func waitForChannel(_ channel: Int) async throws {
-            let sample = CGSize(width: 4, height: 4)
-            let space = CGColorSpaceCreateDeviceRGB()
-            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
-                bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
-            let pixel = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
-            for _ in 0..<50 {
-                try await Task.sleep(nanoseconds: 100_000_000)
-                let image = UIGraphicsImageRenderer(size: sample).image { renderer in
-                    renderer.cgContext.translateBy(x: -window.bounds.midX, y: -window.bounds.midY)
-                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-                }
-                context.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 1, height: 1))
-                if pixel[channel] > 200 && pixel[1] < 50 && pixel[2 - channel] < 50 { return }
-            }
-            XCTFail("Expected wallpaper channel \(channel), saw RGB \(pixel[0]),\(pixel[1]),\(pixel[2])")
-        }
-        try await waitForChannel(0)
+        try await waitForChannel(0, in: window)
         store.wallpaperAdvance += 1
-        try await waitForChannel(2)
+        try await waitForChannel(2, in: window)
+    }
+
+    @MainActor private func waitForChannel(_ channel: Int, in window: UIWindow) async throws {
+        let sample = CGSize(width: 4, height: 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+            bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        let pixel = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        for _ in 0..<50 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            let image = UIGraphicsImageRenderer(size: sample).image { renderer in
+                renderer.cgContext.translateBy(x: -window.bounds.midX, y: -window.bounds.midY)
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            context.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            if pixel[channel] > 200 && pixel[1] < 50 && pixel[2 - channel] < 50 { return }
+        }
+        XCTFail("Expected image channel \(channel), saw RGB \(pixel[0]),\(pixel[1]),\(pixel[2])")
+    }
+
+    @MainActor func testPortraitUsesCorrectWorkspaceEvenWhenBothHaveTheSameFilename() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let name = UUID().uuidString + ".png"
+        for (channel, color) in [(0, UIColor.red), (2, UIColor.blue)] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let storage = StorageService(customRoot: root)
+            let bounds = CGRect(x: 0, y: 0, width: 40, height: 40)
+            let data = UIGraphicsImageRenderer(bounds: bounds).pngData { context in
+                color.setFill()
+                context.fill(bounds)
+            }
+            XCTAssertNotNil(storage.saveNamedMedia(data, fileName: name))
+            let view = AvatarView(fileName: name, fallbackTitle: "V", size: 164, shape: .rounded, fillContainer: true)
+                .frame(width: 120, height: 164).environment(\.avatarStorage, storage).ignoresSafeArea()
+            window.rootViewController = UIHostingController(rootView: view)
+            window.isHidden = false
+            window.layoutIfNeeded()
+            try await waitForChannel(channel, in: window)
+        }
     }
 
     @MainActor func testSampleScreens() async throws {
@@ -115,7 +139,7 @@ final class InterfacePreviewTests: XCTestCase {
         defer { window.isHidden = true }
 
         @MainActor func capture<V: View>(_ name: String, _ screen: V) async throws {
-            let content = screen.environmentObject(store).environment(\.locale, Locale(identifier: "zh_CN"))
+            let content = screen.environmentObject(store).environment(\.avatarStorage, store.storage).environment(\.locale, Locale(identifier: "zh_CN"))
                 .preferredColorScheme(.dark)
             let host = UIHostingController(rootView: content)
             window.rootViewController = host
@@ -254,7 +278,13 @@ final class InterfacePreviewTests: XCTestCase {
         let tag = GalleryCategory(name: "雾港夜景")
         store.workspace.gallery.categories = [tag]
         for (i, asset) in ["Wanqing", "Chenzhou", "MistHarbor"].enumerated() {
-            let data = try XCTUnwrap(UIImage(named: asset)?.pngData())
+            var data = try XCTUnwrap(UIImage(named: asset)?.pngData())
+            if i == 0 {
+                var card = cards[0].baseSnapshot
+                card.firstMessage = "灯塔刚亮，陪我去码头走走吧。"
+                data = try TavernFormatParser.exportCharacterPNG(card, avatarPNGData: data, embeddedLorebook: nil,
+                    embeddedRegexScripts: [RegexScript(scriptName: "灯塔", findRegex: "light")])
+            }
             let name = try XCTUnwrap(store.storage.saveMedia(data))
             var photo = GalleryPhoto(fileName: name)
             try GalleryMediaService.inspect(data).apply(to: &photo)
@@ -268,14 +298,9 @@ final class InterfacePreviewTests: XCTestCase {
         }
         store.workspace.gallery.wallpaper.enabled = true
         let first = store.workspace.gallery.items[0]
-        var version = cards[0].baseSnapshot
-        version.firstMessage = "灯塔刚亮，陪我去码头走走吧。"
-        version.avatarFileName = first.fileName
-        let slot = CharacterCardVersion(label: "灯塔版", galleryPhotoId: first.id, avatarFileName: first.fileName, snapshot: version)
-        store.workspace.gallery.items[0].hasEmbeddedCard = true
-        store.workspace.gallery.items[0].embeddedCardName = cards[0].displayName
-        store.workspace.characters[0].versions = [slot]
-        store.workspace.characters[0].activeVersionId = slot.id
+        let slot = try await store.mountVersion(photoId: first.id, characterId: cards[0].id, label: "灯塔版", activate: true)
+        XCTAssertEqual(store.workspace.characters[0].activeVersionId, slot)
+        try await capture("versions-invite", AddCharacterToSessionSheet(sessionId: instant.id))
         try await capture("versions-group", DrawerCreateGroupSheet(initialSelections: [cards[0].id: cards[0].id, cards[1].id: cards[1].id]) { _, _, _, _, _ in })
         try await capture("versions-compare", VersionComparison(root: store.workspace.characters[0], slot: cards[0].id))
         try await capture("gallery-detail", NavigationStack {

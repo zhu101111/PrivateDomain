@@ -27,6 +27,7 @@ extension CharacterCard {
     }
     var versionMedia: Set<String> {
         var names = Set([pinnedAvatarFileName].compactMap { $0 })
+        if sourceFormat.hasPrefix("png("), let file = avatarFileName { names.insert(file) }
         for slot in versions {
             if let file = slot.avatarFileName { names.insert(file) }
             if let file = slot.snapshot.avatarFileName { names.insert(file) }
@@ -55,7 +56,8 @@ extension CharacterCard {
 
     func resolvedCard(for versionId: UUID? = nil) -> CharacterCard {
         let desired = versionId ?? activeSlotID
-        let slot = versions.first { $0.id == (hasSlot(desired) ? desired : activeSlotID) }
+        let target = hasSlot(desired) ? desired : activeSlotID
+        let slot = versions.first { $0.id == target }
         var result = slot?.snapshot.baseSnapshot ?? baseSnapshot
         result.id = id
         result.isFavorite = isFavorite
@@ -69,6 +71,12 @@ extension CharacterCard {
             result.defaultThemeId = result.defaultThemeId ?? defaultThemeId
         }
         return result
+    }
+
+    func versionID(for photo: GalleryPhoto) -> UUID? {
+        if let slot = slot(for: photo) { return slot.id }
+        if photo.hasEmbeddedCard && avatarFileName == photo.fileName { return id }
+        return nil
     }
 
     func slot(for photo: GalleryPhoto) -> CharacterCardVersion? {

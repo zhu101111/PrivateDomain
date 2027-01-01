@@ -77,7 +77,10 @@ struct VersionComparison: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 15) {
-                Text(session == nil ? "切换生效版本" : "仅切换本对话到此版本").font(.headline)
+                VStack(spacing: 4) {
+                    Text(session == nil ? "切换生效版本" : "仅切换本对话到此版本").font(.headline)
+                    Text(root.displayName).font(.caption).foregroundColor(TavoPalette.plumMuted)
+                }
                 HStack {
                     details(source, title: session == nil ? "当前生效" : "本对话")
                     Image(systemName: "arrow.right").foregroundColor(TavoPalette.champagne)
@@ -107,7 +110,7 @@ struct VersionComparison: View {
         }
         .background(TavoPalette.ambientCanvasGradient.ignoresSafeArea())
         .preferredColorScheme(.dark).tint(TavoPalette.champagne)
-        .presentationDetents([.height(455), .large]).presentationDragIndicator(.visible)
+        .presentationDetents([.height(480), .large]).presentationDragIndicator(.visible)
     }
 }
 

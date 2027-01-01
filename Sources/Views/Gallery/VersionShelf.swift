@@ -128,9 +128,9 @@ struct VersionSourcePicker: View {
                                     Text(item.details).font(.caption).foregroundColor(TavoPalette.plumMuted)
                                 }
                                 Spacer()
-                                Image(systemName: root.slot(for: item) == nil ? "plus.circle" : "checkmark.circle.fill")
+                                Image(systemName: root.versionID(for: item) == nil ? "plus.circle" : "checkmark.circle.fill")
                             }
-                        }.disabled(root.slot(for: item) != nil)
+                        }.disabled(root.versionID(for: item) != nil)
                     }
                 }
             }

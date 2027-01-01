@@ -102,6 +102,9 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         tags: [String] = [],
         avatarFileName: String? = nil,
         assets: [CharacterAssetReference] = [],
+        versions: [CharacterCardVersion] = [],
+        activeVersionId: UUID? = nil,
+        syncAvatarOnVersionSwitch: Bool = true,
         embeddedLorebookId: UUID? = nil,
         boundLorebookIds: [UUID] = [],
         embeddedRegexIds: [UUID] = [],
@@ -133,6 +136,9 @@ struct CharacterCard: Identifiable, Codable, Hashable, Sendable {
         self.tags = tags
         self.avatarFileName = avatarFileName
         self.assets = assets
+        self.versions = versions
+        self.activeVersionId = activeVersionId
+        self.syncAvatarOnVersionSwitch = syncAvatarOnVersionSwitch
         self.embeddedLorebookId = embeddedLorebookId
         self.boundLorebookIds = boundLorebookIds
         self.embeddedRegexIds = embeddedRegexIds

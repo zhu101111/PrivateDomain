@@ -60,13 +60,24 @@ extension CharacterCard {
     }
 }
 
+private struct AvatarStorageKey: EnvironmentKey {
+    static let defaultValue = StorageService.shared
+}
+
+extension EnvironmentValues {
+    var avatarStorage: StorageService {
+        get { self[AvatarStorageKey.self] }
+        set { self[AvatarStorageKey.self] = newValue }
+    }
+}
+
 struct AvatarView: View {
     let fileName: String?
     let fallbackTitle: String
     var size: CGFloat = 48
     var shape: AvatarShapeStyle = .circle
     var fillContainer: Bool = false
-    var storage: StorageService = .shared
+    @Environment(\.avatarStorage) private var storage
 
     @State private var uiImage: UIImage?
 
@@ -77,7 +88,7 @@ struct AvatarView: View {
             } else if fillContainer {
                 content
                     .clipped()
-                    .task(id: fileName) { await loadImage() }
+                    .task(id: "\(storage.mediaDirectory.path)/\(fileName ?? "")") { await loadImage() }
             } else {
                 content
                     .frame(width: size, height: size)
@@ -86,7 +97,7 @@ struct AvatarView: View {
                         clipShape
                             .stroke(Color.white.opacity(0.14), lineWidth: 0.7)
                     )
-                    .task(id: fileName) { await loadImage() }
+                    .task(id: "\(storage.mediaDirectory.path)/\(fileName ?? "")") { await loadImage() }
             }
         }
     }
@@ -146,7 +157,7 @@ struct AvatarView: View {
             return
         }
         let targetMaxPx: CGFloat = fillContainer ? 640 : max(128, size * 3)
-        let cacheKey = "\(name)#\(Int(targetMaxPx))"
+        let cacheKey = "\(storage.mediaDirectory.path)/\(name)#\(Int(targetMaxPx))"
         if let cached = AvatarImageCache.shared.image(forKey: cacheKey) {
             if uiImage !== cached {
                 uiImage = cached

@@ -109,12 +109,6 @@ struct GalleryCountButton: View {
 }
 
 extension CharacterCard {
-    func versionID(for photo: GalleryPhoto) -> UUID? {
-        if let slot = slot(for: photo) { return slot.id }
-        if photo.hasEmbeddedCard && avatarFileName == photo.fileName { return id }
-        return nil
-    }
-
     func orderedPhotos(_ gallery: BeautyGallery) -> [GalleryPhoto] {
         let active = previewCard(activeSlotID).avatarFileName
         return gallery.photos(for: [id]).sorted { a, b in

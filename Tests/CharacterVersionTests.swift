@@ -142,6 +142,30 @@ final class CharacterVersionTests: XCTestCase {
         XCTAssertEqual(Set(try PNGChunkCodec.extractTextChunks(from: png).keys), ["chara", "ccv3"])
     }
 
+    @MainActor func testPNGImportDeduplicatesAndRestoresSlotWithoutDuplicatingCharacter() async throws {
+        let store = try await setupStore()
+        let root = store.workspace.characters[0]
+        let png = try TavernFormatParser.exportCharacterPNG(CharacterCard(name: root.name, description: "other"),
+            avatarPNGData: nil, embeddedLorebook: Lorebook(name: "other", entries: [
+                LorebookEntry(comment: "other", keys: [], content: "unique-book", isConstant: true)
+            ]))
+        try store.importRawData(png, fileName: "first.png")
+        try store.importRawData(png, fileName: "repeat.png")
+        XCTAssertEqual(store.workspace.characters.count, 2)
+        XCTAssertEqual(store.workspace.gallery.items.count, 1)
+        let updated = try XCTUnwrap(store.character(for: root.id))
+        XCTAssertEqual(updated.versions.count, root.versions.count + 1)
+        XCTAssertEqual(updated.activeSlotID, root.activeSlotID)
+        let slot = try XCTUnwrap(updated.versions.last)
+        let room = store.createSession(for: root, versionId: slot.id)
+        XCTAssertEqual(store.activeLorebooks(for: room).first?.entries.first?.content, "unique-book")
+        store.deleteCharacter(id: root.id)
+        XCTAssertTrue(store.workspace.gallery.items[0].boundCharacterIds.isEmpty)
+        store.restoreDeletedCharacter(id: root.id)
+        XCTAssertEqual(store.workspace.gallery.items[0].boundCharacterIds, [root.id])
+        XCTAssertEqual(store.resolvedCharacter(id: root.id, in: room)?.description, "other")
+    }
+
     func testVersionFilesSurviveGalleryRemovalBackupAndCollision() throws {
         let svc = storage()
         let data = Data(repeating: 42, count: 8 * 1024 * 1024 + 1)

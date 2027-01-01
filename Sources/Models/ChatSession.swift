@@ -569,6 +569,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         id: UUID = UUID(),
         title: String,
         characterIds: [UUID],
+        lockedVersionIds: [String: UUID]? = nil,
         isGroupChat: Bool = false,
         chatMode: ChatMode? = nil,
         speakingMode: GroupSpeakingMode = .directorAuto,
@@ -619,6 +620,7 @@ struct ChatSession: Identifiable, Codable, Hashable, Sendable {
         self.id = id
         self.title = title
         self.characterIds = characterIds
+        self.lockedVersionIds = lockedVersionIds
         let resolvedGroup = isGroupChat || (chatMode == .group) || characterIds.count > 1
         self.isGroupChat = resolvedGroup
         self.chatMode = chatMode ?? (resolvedGroup ? .group : .single)
